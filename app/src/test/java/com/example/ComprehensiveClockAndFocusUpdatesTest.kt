@@ -12,7 +12,9 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.local.AuthSessionEntity
 import com.example.data.local.DailyMetricsEntity
 import com.example.data.local.DateCountSummaryTuple
@@ -543,6 +545,233 @@ class ComprehensiveClockAndFocusUpdatesTest {
         testPeriod = ClockPeriod.PM
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("expanded_period_toggle").assertTextContains(ClockPeriod.PM.pillLabel)
+    }
+
+    // ---- TASK 5: Navigation Reset of Clock Side to Current Real-World Time ----
+
+    @Test
+    fun clockNavigation_allowsManualFlipOnClockScreen_andResetsToCurrentTimeSideAcrossNavigation() = runTest {
+        val testDispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(testDispatcher)
+        try {
+            val dao = InMemoryUpdateTestDao()
+            val today = LocalDate.of(2026, 12, 13)
+            val repo = WellnessRepository(dao, todayKey = today.toString())
+            val vm = WellnessViewModel(repo, PlaceholderAiCoachRepository(), initialToday = today, enableClockTicker = false)
+            val job = launch { vm.uiState.collect {} }
+            advanceUntilIdle()
+
+            // A. Morning split window (09:15 -> current-time side is AM split: isPmCoinSide = false)
+            vm.evaluateSchedulingForTest(LocalDateTime.of(2026, 12, 13, 9, 15, 0), 10_000L)
+            vm.openDailyPlanner(today)
+            advanceUntilIdle()
+            assertFalse(vm.uiState.value.isPmCoinSide)
+            assertEquals(ClockPeriod.AM, vm.uiState.value.expandedPeriod)
+
+            // Manual flip works back and forth while staying on clock screen
+            vm.toggleCoinFlip()
+            advanceUntilIdle()
+            assertTrue(vm.uiState.value.isPmCoinSide)
+            vm.toggleCoinFlip()
+            advanceUntilIdle()
+            assertFalse(vm.uiState.value.isPmCoinSide)
+
+            // Flip to inactive PM side, navigate to Your Goals tab, and return -> resets to AM side
+            vm.toggleCoinFlip()
+            advanceUntilIdle()
+            assertTrue(vm.uiState.value.isPmCoinSide)
+            vm.selectTab(com.example.data.model.DashboardTab.HABITS)
+            advanceUntilIdle()
+            vm.openDailyPlanner(today)
+            advanceUntilIdle()
+            assertFalse(vm.uiState.value.isPmCoinSide)
+            assertEquals(ClockPeriod.AM, vm.uiState.value.expandedPeriod)
+
+            // Flip to inactive PM side, navigate back to Calendar, and reopen -> resets to AM side
+            vm.toggleCoinFlip()
+            advanceUntilIdle()
+            assertTrue(vm.uiState.value.isPmCoinSide)
+            vm.backToCalendar()
+            advanceUntilIdle()
+            vm.openDailyPlanner(today)
+            advanceUntilIdle()
+            assertFalse(vm.uiState.value.isPmCoinSide)
+
+            // Flip to inactive PM side, open Profile and return -> resets to AM side
+            vm.toggleCoinFlip()
+            advanceUntilIdle()
+            assertTrue(vm.uiState.value.isPmCoinSide)
+            vm.openProfile()
+            advanceUntilIdle()
+            vm.closeProfile()
+            advanceUntilIdle()
+            assertFalse(vm.uiState.value.isPmCoinSide)
+
+            // Flip to inactive PM side, enter Focus Mode and minimize -> resets to AM side
+            vm.toggleCoinFlip()
+            advanceUntilIdle()
+            assertTrue(vm.uiState.value.isPmCoinSide)
+            vm.startManualFocusSession(
+                title = "Deep Read",
+                durationMins = 20,
+                fillHex = 0xFF8ABCE2L,
+                icon = BlockIcon.BOOK,
+                nowDateTime = LocalDateTime.of(2026, 12, 13, 9, 15, 0),
+                nowEpochMillis = 20_000L
+            )
+            advanceUntilIdle()
+            vm.minimizeFocusScreen()
+            advanceUntilIdle()
+            assertFalse(vm.uiState.value.isPmCoinSide)
+
+            // B. Afternoon PM window (14:30 -> current-time side is PM: isPmCoinSide = true)
+            vm.evaluateSchedulingForTest(LocalDateTime.of(2026, 12, 13, 14, 30, 0), 30_000L)
+            advanceUntilIdle()
+            assertTrue(vm.uiState.value.isPmCoinSide)
+            assertEquals(ClockPeriod.PM, vm.uiState.value.expandedPeriod)
+
+            // Flip to inactive AM side -> stays AM while on clock screen, resets to PM after navigating away and back
+            vm.toggleCoinFlip()
+            advanceUntilIdle()
+            assertFalse(vm.uiState.value.isPmCoinSide)
+            vm.selectTab(com.example.data.model.DashboardTab.STATS)
+            advanceUntilIdle()
+            vm.openDailyPlanner(today)
+            advanceUntilIdle()
+            assertTrue(vm.uiState.value.isPmCoinSide)
+            assertEquals(ClockPeriod.PM, vm.uiState.value.expandedPeriod)
+
+            // Late-night / early-morning window (01:28 -> PM side is front/current-time side)
+            vm.evaluateSchedulingForTest(LocalDateTime.of(2026, 12, 14, 1, 28, 0), 40_000L)
+            advanceUntilIdle()
+            assertTrue(vm.uiState.value.isPmCoinSide)
+            vm.toggleCoinFlip()
+            advanceUntilIdle()
+            assertFalse(vm.uiState.value.isPmCoinSide)
+            vm.openProfile()
+            advanceUntilIdle()
+            vm.closeProfile()
+            advanceUntilIdle()
+            assertTrue(vm.uiState.value.isPmCoinSide)
+
+            job.cancel()
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun clockNavigationUi_manualFlipWorksOnClockScreen_andResetsWhenReturningFromNavigation() {
+        val dao = InMemoryUpdateTestDao()
+        val today = LocalDate.of(2026, 12, 13)
+        val repo = WellnessRepository(dao, todayKey = today.toString())
+        val vm = WellnessViewModel(repo, PlaceholderAiCoachRepository(), initialToday = today, enableClockTicker = false)
+
+        composeTestRule.setContent {
+            val state = vm.uiState.collectAsStateWithLifecycle().value
+            val isClockScreenVisible = !state.isProfileOpen &&
+                state.currentTab == com.example.data.model.DashboardTab.HOME &&
+                state.isDailyPlannerOpen &&
+                !state.isFocusScreenVisible
+            androidx.compose.runtime.LaunchedEffect(isClockScreenVisible) {
+                if (!isClockScreenVisible) {
+                    vm.resetClockSideToCurrentTime()
+                }
+            }
+            SketchbookTheme {
+                androidx.compose.material3.Scaffold(
+                    bottomBar = {
+                        com.example.ui.components.ThreeItemBottomNavBar(
+                            currentTab = state.currentTab,
+                            onSelectTab = vm::selectTab
+                        )
+                    }
+                ) { padding ->
+                    androidx.compose.foundation.layout.Box(
+                        modifier = androidx.compose.ui.Modifier.padding(padding)
+                    ) {
+                        when {
+                            state.isProfileOpen -> {
+                                androidx.compose.material3.Text("Profile Screen")
+                            }
+                            state.currentTab == com.example.data.model.DashboardTab.HOME && state.isDailyPlannerOpen -> {
+                                com.example.ui.screens.HomeDashboardScreen(
+                                    uiState = state,
+                                    onOpenProfile = vm::openProfile,
+                                    onBackToCalendar = vm::backToCalendar,
+                                    onToggleCoinFlip = vm::toggleCoinFlip,
+                                    onOpenExpandedClock = vm::openExpandedClock,
+                                    onSelectBlock = vm::selectScheduleBlock,
+                                    onDragBlockTo = vm::dragSelectedBlockTo,
+                                    onDropBlock = vm::onDropDraggedBlock,
+                                    onAdjustDuration = vm::adjustSelectedDuration,
+                                    onResetPreview = vm::resetSelectedPreview,
+                                    onDoneEditing = vm::commitSelectedBlock,
+                                    onUpdateCalories = {},
+                                    onUpdateProtein = {},
+                                    onAddQuickMeal = { _, _ -> },
+                                    onUpdateWater = {},
+                                    onUpdateCaffeine = {},
+                                    onUpdateCigarettes = {},
+                                    onUpdateExtraHabit = { _, _ -> },
+                                    onQuickLog = {},
+                                    onSaveQuickLogs = {},
+                                    onToggleActivityCompleted = {},
+                                    onAddCustomActivity = { _, _, _, _, _ -> },
+                                    onUpdateActivity = { _, _, _, _, _, _ -> },
+                                    onDeleteActivity = {},
+                                    onAddClockBlock = { _, _, _, _, _, _ -> },
+                                    onUpdateScheduleBlock = { _, _, _, _, _, _ -> },
+                                    onReorderScheduleBlocks = { _, _ -> },
+                                    onDeleteScheduleBlock = {},
+                                    onUpdateGoalPercent = { _, _ -> }
+                                )
+                            }
+                            else -> {
+                                androidx.compose.material3.Text("Other Screen: ${state.currentTab.label}")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Set time to 09:15 (morning split -> AM face is current-time front face) and open clock screen
+        kotlinx.coroutines.runBlocking {
+            vm.evaluateSchedulingForTest(LocalDateTime.of(2026, 12, 13, 9, 15, 0), 10_000L)
+        }
+        vm.openDailyPlanner(today)
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("analog_clock_am").assertIsDisplayed()
+
+        // Flip manually on the clock screen -> switches to PM side and stays on PM side
+        composeTestRule.onNodeWithTag("coin_flip_pill").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("analog_clock_pm").assertIsDisplayed()
+
+        // Leave clock screen via bottom nav to Your Goals, then return to clock screen
+        composeTestRule.onNodeWithTag("bottom_nav_habits").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("Other Screen: Your Goals").assertIsDisplayed()
+
+        vm.openDailyPlanner(today)
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("analog_clock_am").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("analog_clock_pm").assertDoesNotExist()
+
+        // Flip manually again, navigate to Profile and back -> resets to AM side
+        composeTestRule.onNodeWithTag("coin_flip_pill").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("analog_clock_pm").assertIsDisplayed()
+
+        vm.openProfile()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("Profile Screen").assertIsDisplayed()
+
+        vm.closeProfile()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("analog_clock_am").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("analog_clock_pm").assertDoesNotExist()
     }
 }
 
