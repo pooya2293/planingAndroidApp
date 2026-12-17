@@ -87,6 +87,7 @@ class ClockDisplayConfigTest {
         listOf(
             Triple(12, 0, 1),
             Triple(14, 30, 0),
+            Triple(15, 0, 0),
             Triple(19, 45, 0),
             Triple(23, 59, 59)
         ).forEach { (h, m, s) ->
@@ -137,6 +138,7 @@ class ClockDisplayConfigTest {
     fun afterMidnight000000To055959_bothHalvesDisplayPm() {
         listOf(
             Triple(0, 0, 0),
+            Triple(1, 28, 0),
             Triple(3, 30, 0),
             Triple(5, 59, 59)
         ).forEach { (h, m, s) ->
@@ -151,7 +153,7 @@ class ClockDisplayConfigTest {
                 nowMinutes = m,
                 nowSeconds = s
             )
-            assertTrue("Primary PM face at $h:$m:$s must show hands", pmConfig.showHands)
+            assertFalse("PM face at $h:$m:$s must not show hands during AM", pmConfig.showHands)
             assertEquals("PM", pmConfig.leftLabel)
             assertEquals("PM", pmConfig.rightLabel)
             assertEquals(pmBlocks.size, pmConfig.wedges.size)
@@ -167,7 +169,7 @@ class ClockDisplayConfigTest {
                 nowMinutes = m,
                 nowSeconds = s
             )
-            assertTrue("Early AM face at $h:$m:$s shows hands for early-AM blocks", amConfig.showHands)
+            assertTrue("AM face at $h:$m:$s must show the current-time hands", amConfig.showHands)
             assertEquals("AM", amConfig.leftLabel)
             assertEquals("AM", amConfig.rightLabel)
             assertEquals(amBlocks.size, amConfig.wedges.size)

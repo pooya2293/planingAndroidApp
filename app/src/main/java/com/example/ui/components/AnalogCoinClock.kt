@@ -303,7 +303,7 @@ internal fun buildClockDisplayConfig(
         pillLabel = facePeriod.pillLabel,
         wedges = wedges,
         weatherSlots = sourceWeather,
-        showHands = if (facePeriod == ClockPeriod.PM) true else nowHours24 < 6,
+        showHands = if (facePeriod == ClockPeriod.PM) nowHours24 >= 12 else nowHours24 < 12,
         visibleSleepBoundaryMins24 = visibleSleepBoundary
     )
 }
