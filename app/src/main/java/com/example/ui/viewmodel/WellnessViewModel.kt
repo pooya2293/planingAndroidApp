@@ -686,32 +686,13 @@ class WellnessViewModel(
         }
     }
 
-    private fun currentDefaultExpandedPeriod(now: LocalDateTime = clockSnapshotFlow.value.dateTime): ClockPeriod =
-        if (isDefaultPmClockMode(now)) ClockPeriod.PM else ClockPeriod.AM
-
-    fun resetClockSideToCurrentTime() {
-        val cur = interactionFlow.value
-        val targetPeriod = currentDefaultExpandedPeriod()
-        if (cur.isPmSide != null || cur.expandedPeriod != targetPeriod) {
-            interactionFlow.value = cur.copy(
-                isPmSide = null,
-                expandedPeriod = targetPeriod
-            )
-        }
-    }
-
     // ---- Navigation (3 bottom tabs + Daily Planner + Profile overlay) ----
 
     fun selectTab(tab: DashboardTab) {
-        val targetPeriod = currentDefaultExpandedPeriod()
         interactionFlow.value = interactionFlow.value.copy(
             tab = tab,
             isProfileOpen = false,
             isDailyPlannerOpen = false,
-            isPmSide = null,
-            isExpandedOpen = false,
-            expandedPeriod = targetPeriod,
-            selectedWeatherIndex = null,
             selectedBlockId = null,
             selectedBlockPeriod = null,
             previewBlocks = null,
@@ -723,15 +704,10 @@ class WellnessViewModel(
     fun openDailyPlanner(date: LocalDate) {
         val dk = date.toString()
         selectedDateFlow.value = dk
-        val targetPeriod = currentDefaultExpandedPeriod()
         interactionFlow.value = interactionFlow.value.copy(
             tab = DashboardTab.HOME,
             isDailyPlannerOpen = true,
             isProfileOpen = false,
-            isPmSide = null,
-            isExpandedOpen = false,
-            expandedPeriod = targetPeriod,
-            selectedWeatherIndex = null,
             selectedBlockId = null,
             selectedBlockPeriod = null,
             previewBlocks = null,
@@ -741,15 +717,10 @@ class WellnessViewModel(
     }
 
     fun backToCalendar() {
-        val targetPeriod = currentDefaultExpandedPeriod()
         interactionFlow.value = interactionFlow.value.copy(
             tab = DashboardTab.HOME,
             isDailyPlannerOpen = false,
             isProfileOpen = false,
-            isPmSide = null,
-            isExpandedOpen = false,
-            expandedPeriod = targetPeriod,
-            selectedWeatherIndex = null,
             selectedBlockId = null,
             selectedBlockPeriod = null,
             previewBlocks = null,
@@ -759,25 +730,11 @@ class WellnessViewModel(
     }
 
     fun openProfile() {
-        val targetPeriod = currentDefaultExpandedPeriod()
-        interactionFlow.value = interactionFlow.value.copy(
-            isProfileOpen = true,
-            isPmSide = null,
-            isExpandedOpen = false,
-            expandedPeriod = targetPeriod,
-            selectedWeatherIndex = null
-        )
+        interactionFlow.value = interactionFlow.value.copy(isProfileOpen = true)
     }
 
     fun closeProfile() {
-        val targetPeriod = currentDefaultExpandedPeriod()
-        interactionFlow.value = interactionFlow.value.copy(
-            isProfileOpen = false,
-            isPmSide = null,
-            isExpandedOpen = false,
-            expandedPeriod = targetPeriod,
-            selectedWeatherIndex = null
-        )
+        interactionFlow.value = interactionFlow.value.copy(isProfileOpen = false)
     }
 
     // ---- Clock & Schedule Interactions (Date-Scoped) ----
@@ -1749,7 +1706,6 @@ class WellnessViewModel(
             promptBridge.onStartPromptResolved(prompt.block.id)
             val started = repository.startFocusSession(prompt.block.id, nowEpochMillis)
             if (started != null) {
-                resetClockSideToCurrentTime()
                 decisionStateFlow.value = decisionStateFlow.value.copy(
                     activeStartPrompt = null,
                     activeFocusBlockId = started.id,
@@ -1831,15 +1787,14 @@ class WellnessViewModel(
                 alternativeBlockId = altBlockId,
                 nowEpochMillis = nowEpochMillis
             )
-            if (replaced != null) {
-                resetClockSideToCurrentTime()
-                decisionStateFlow.value = decisionStateFlow.value.copy(
+            decisionStateFlow.value = if (replaced != null) {
+                decisionStateFlow.value.copy(
                     activeStartPrompt = null,
                     activeFocusBlockId = replaced.id,
                     isFocusScreenVisible = true
                 )
             } else {
-                decisionStateFlow.value = decisionStateFlow.value.copy(activeStartPrompt = null)
+                decisionStateFlow.value.copy(activeStartPrompt = null)
             }
         }
     }
@@ -1870,7 +1825,6 @@ class WellnessViewModel(
                 actualStopMins24 = actualStopMins24,
                 nowEpochMillis = actualStopEpochMillis
             )
-            resetClockSideToCurrentTime()
             decisionStateFlow.value = decisionStateFlow.value.copy(
                 activeFocusBlockId = null,
                 isFocusScreenVisible = false,
@@ -1889,13 +1843,11 @@ class WellnessViewModel(
     }
 
     fun minimizeFocusScreen() {
-        resetClockSideToCurrentTime()
         decisionStateFlow.value = decisionStateFlow.value.copy(isFocusScreenVisible = false)
     }
 
     fun openFocusModeIfActive() {
         if (uiState.value.activeFocusBlock != null) {
-            resetClockSideToCurrentTime()
             decisionStateFlow.value = decisionStateFlow.value.copy(isFocusScreenVisible = true)
         }
     }
@@ -1921,7 +1873,6 @@ class WellnessViewModel(
                 nowEpochMillis = nowEpochMillis
             )
             if (started != null) {
-                resetClockSideToCurrentTime()
                 decisionStateFlow.value = decisionStateFlow.value.copy(
                     activeStartPrompt = null,
                     activeFocusBlockId = started.id,
@@ -1988,7 +1939,6 @@ class WellnessViewModel(
         val prompt = decisionStateFlow.value.activeEndPrompt ?: return
         promptBridge.onEndPromptResolved(prompt.dateKey, prompt.block.id)
         repository.completeScheduleBlock(prompt.dateKey, prompt.block.id)
-        resetClockSideToCurrentTime()
         decisionStateFlow.value = decisionStateFlow.value.copy(
             activeEndPrompt = null,
             endPromptDeadlineEpochMillis = null,
@@ -2028,7 +1978,6 @@ class WellnessViewModel(
                     } else {
                         repository.startFocusSession(target.id, clockSnapshotFlow.value.epochMillis) ?: target
                     }
-                    resetClockSideToCurrentTime()
                     decisionStateFlow.value = decisionStateFlow.value.copy(
                         activeStartPrompt = null,
                         activeFocusBlockId = started.id,

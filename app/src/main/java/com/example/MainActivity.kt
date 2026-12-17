@@ -264,15 +264,6 @@ private fun AuthenticatedSketchbookShell(
     val isPureWhiteCalendar = !uiState.isProfileOpen &&
         uiState.currentTab == DashboardTab.HOME &&
         !uiState.isDailyPlannerOpen
-    val isClockScreenVisible = !uiState.isProfileOpen &&
-        uiState.currentTab == DashboardTab.HOME &&
-        uiState.isDailyPlannerOpen &&
-        !uiState.isFocusScreenVisible
-    LaunchedEffect(isClockScreenVisible) {
-        if (!isClockScreenVisible) {
-            viewModel.resetClockSideToCurrentTime()
-        }
-    }
 
     val ambientPlayer = remember { AmbientSoundPlayer() }
     DisposableEffect(Unit) {
