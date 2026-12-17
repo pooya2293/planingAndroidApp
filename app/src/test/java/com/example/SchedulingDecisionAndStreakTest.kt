@@ -21,6 +21,7 @@ import com.example.data.local.DailyMetricsEntity
 import com.example.data.local.DateCountSummaryTuple
 import com.example.data.local.DayMetricsEntity
 import com.example.data.local.GoalEntity
+import com.example.data.local.LegacyMigrationStateEntity
 import com.example.data.local.LocalAccountEntity
 import com.example.data.local.ScheduleBlockEntity
 import com.example.data.local.UpcomingActivityEntity
@@ -320,14 +321,14 @@ class SchedulingDecisionAndStreakTest {
         vm.cancelExtendRequest()
         advanceUntilIdle()
         assertNull(vm.uiState.value.activeEndPrompt?.pendingExtensionMins)
-        assertEquals("10:00", dao.getBlockById("b1")?.endTime)
+        assertEquals("10:00", dao.getBlockById("default", "b1")?.endTime)
 
         // 6. Confirming +30m extends b1 to 10:30 and cleanly shifts colliding b2 (10:15-11:15 -> 10:30-11:30)
         vm.requestExtendMinutes(30)
         vm.confirmExtendActivity()
         advanceUntilIdle()
-        val extendedB1 = dao.getBlockById("b1")!!
-        val shiftedB2 = dao.getBlockById("b2")!!
+        val extendedB1 = dao.getBlockById("default", "b1")!!
+        val shiftedB2 = dao.getBlockById("default", "b2")!!
         assertEquals("10:30", extendedB1.endTime)
         assertFalse(extendedB1.endPromptSent)
         assertEquals("10:30", shiftedB2.startTime)
@@ -343,14 +344,14 @@ class SchedulingDecisionAndStreakTest {
         advanceUntilIdle()
         assertNull(vm.uiState.value.activeEndPrompt)
         assertFalse(vm.uiState.value.isFocusScreenVisible)
-        assertTrue(dao.getBlockById("b1")!!.isCompleted)
+        assertTrue(dao.getBlockById("default", "b1")!!.isCompleted)
         assertEquals(1, vm.uiState.value.metrics.streakDays)
 
         // 8. Ignoring b2's start prompt until after its end (11:30) marks b2 MISSED and flags clock wedge isMissed=true
         val missCheckEpoch = ScheduleNotificationScheduler.blockMinsToEpochMillis(today, 11 * 60 + 35, zone)
         vm.evaluateSchedulingForTest(today.atTime(11, 35), missCheckEpoch)
         advanceUntilIdle()
-        val missedB2 = dao.getBlockById("b2")!!
+        val missedB2 = dao.getBlockById("default", "b2")!!
         assertEquals(BlockExecutionStatus.MISSED.name, missedB2.executionStatus)
         assertFalse(missedB2.isCompleted)
 
@@ -393,7 +394,7 @@ class SchedulingDecisionAndStreakTest {
         // Since 14:00..15:00 is occupied by b2, postponed b1 shifts cleanly to 15:00..16:00 without overlap or duplicate
         assertEquals("15:00", postponed!!.start)
         assertEquals("16:00", postponed.end)
-        assertEquals(2, dao.getBlocksForDateOnce(dk).size)
+        assertEquals(2, dao.getBlocksForDateOnce("default", dk).size)
 
         // Alternative Action 2: Replace current (b2 at 14:00..15:00) with b1 (Deep Work) -> opens Focus Mode in 14:00..15:00, no duplicate
         val replaced = repo.replaceCurrentWithAlternative(
@@ -407,7 +408,7 @@ class SchedulingDecisionAndStreakTest {
         assertEquals("15:00", replaced.end)
         assertEquals("Deep Work", replaced.label)
         assertEquals(BlockExecutionStatus.IN_PROGRESS, replaced.effectiveStatus)
-        assertEquals(1, dao.getBlocksForDateOnce(dk).size)
+        assertEquals(1, dao.getBlocksForDateOnce("default", dk).size)
     }
 
     @Test
@@ -616,116 +617,156 @@ class SchedulingDecisionAndStreakTest {
 private fun <T> rememberState(initial: T) = androidx.compose.runtime.remember { mutableStateOf(initial) }
 
 private class InMemorySchedulingDao : WellnessDao {
-    private val metricsFlow = MutableStateFlow<DailyMetricsEntity?>(null)
-    private val dayMetricsFlow = MutableStateFlow<Map<String, DayMetricsEntity>>(emptyMap())
+    private val metricsFlow = MutableStateFlow<Map<String, DailyMetricsEntity>>(emptyMap())
+    private val dayMetricsFlow = MutableStateFlow<Map<Pair<String, String>, DayMetricsEntity>>(emptyMap())
     private val blocksFlow = MutableStateFlow<List<ScheduleBlockEntity>>(emptyList())
     private val activitiesFlow = MutableStateFlow<List<UpcomingActivityEntity>>(emptyList())
     private val goalsFlow = MutableStateFlow<List<GoalEntity>>(emptyList())
+    private val legacyMigrationFlow = MutableStateFlow<LegacyMigrationStateEntity?>(null)
     private val accountsFlow = MutableStateFlow<Map<String, LocalAccountEntity>>(emptyMap())
     private val sessionFlow = MutableStateFlow<AuthSessionEntity?>(null)
 
-    override fun observeMetrics(): Flow<DailyMetricsEntity?> = metricsFlow
-    override suspend fun getMetricsOnce(): DailyMetricsEntity? = metricsFlow.value
+    override fun observeMetrics(ownerKey: String): Flow<DailyMetricsEntity?> = metricsFlow.map { it[ownerKey] }
+    override suspend fun getMetricsOnce(ownerKey: String): DailyMetricsEntity? = metricsFlow.value[ownerKey]
     override suspend fun upsertMetrics(entity: DailyMetricsEntity) {
-        metricsFlow.value = entity
+        metricsFlow.value = metricsFlow.value + (entity.ownerKey to entity)
     }
 
-    override fun observeDayMetrics(dateKey: String): Flow<DayMetricsEntity?> =
-        dayMetricsFlow.map { it[dateKey] }
+    override fun observeDayMetrics(ownerKey: String, dateKey: String): Flow<DayMetricsEntity?> =
+        dayMetricsFlow.map { it[ownerKey to dateKey] }
 
-    override suspend fun getDayMetricsOnce(dateKey: String): DayMetricsEntity? =
-        dayMetricsFlow.value[dateKey]
+    override suspend fun getDayMetricsOnce(ownerKey: String, dateKey: String): DayMetricsEntity? =
+        dayMetricsFlow.value[ownerKey to dateKey]
+
+    override suspend fun getAllDayMetricsOnce(ownerKey: String): List<DayMetricsEntity> =
+        dayMetricsFlow.value.values.filter { it.ownerKey == ownerKey }.sortedBy { it.dateKey }
 
     override suspend fun upsertDayMetrics(entity: DayMetricsEntity) {
-        dayMetricsFlow.value = dayMetricsFlow.value + (entity.dateKey to entity)
+        dayMetricsFlow.value = dayMetricsFlow.value + ((entity.ownerKey to entity.dateKey) to entity)
     }
 
-    override fun observeScheduleBlocksForDate(dateKey: String): Flow<List<ScheduleBlockEntity>> =
+    override suspend fun upsertDayMetricsList(entities: List<DayMetricsEntity>) {
+        val next = dayMetricsFlow.value.toMutableMap()
+        entities.forEach { next[it.ownerKey to it.dateKey] = it }
+        dayMetricsFlow.value = next
+    }
+
+    override suspend fun deleteDayMetricsByDateKeys(ownerKey: String, dateKeys: List<String>) {
+        val set = dateKeys.toSet()
+        dayMetricsFlow.value = dayMetricsFlow.value.filterKeys { !(it.first == ownerKey && it.second in set) }
+    }
+
+    override fun observeScheduleBlocksForDate(ownerKey: String, dateKey: String): Flow<List<ScheduleBlockEntity>> =
         blocksFlow.map { list ->
-            list.filter { it.dateKey == dateKey }.sortedWith(compareBy({ it.sortOrder }, { it.startTime }))
+            list.filter { it.ownerKey == ownerKey && it.dateKey == dateKey }
+                .sortedWith(compareBy({ it.sortOrder }, { it.startTime }))
         }
 
-    override suspend fun getBlocksForDateOnce(dateKey: String): List<ScheduleBlockEntity> =
-        blocksFlow.value.filter { it.dateKey == dateKey }.sortedWith(compareBy({ it.sortOrder }, { it.startTime }))
+    override suspend fun getBlocksForDateOnce(ownerKey: String, dateKey: String): List<ScheduleBlockEntity> =
+        blocksFlow.value.filter { it.ownerKey == ownerKey && it.dateKey == dateKey }
+            .sortedWith(compareBy({ it.sortOrder }, { it.startTime }))
 
-    override suspend fun getBlockById(id: String): ScheduleBlockEntity? =
-        blocksFlow.value.firstOrNull { it.id == id }
+    override suspend fun getBlockById(ownerKey: String, id: String): ScheduleBlockEntity? =
+        blocksFlow.value.firstOrNull { it.ownerKey == ownerKey && it.id == id }
 
-    override suspend fun countAllScheduleBlocks(): Int = blocksFlow.value.size
+    override suspend fun countAllScheduleBlocks(ownerKey: String): Int =
+        blocksFlow.value.count { it.ownerKey == ownerKey }
 
-    override suspend fun countScheduleBlocksForDate(dateKey: String): Int =
-        blocksFlow.value.count { it.dateKey == dateKey }
+    override suspend fun countScheduleBlocksForDate(ownerKey: String, dateKey: String): Int =
+        blocksFlow.value.count { it.ownerKey == ownerKey && it.dateKey == dateKey }
 
     override suspend fun insertScheduleBlocks(blocks: List<ScheduleBlockEntity>) {
-        val byId = blocksFlow.value.associateBy { it.id }.toMutableMap()
-        blocks.forEach { byId[it.id] = it }
-        blocksFlow.value = byId.values.toList()
+        val byKey = blocksFlow.value.associateBy { it.ownerKey to it.id }.toMutableMap()
+        blocks.forEach { byKey[it.ownerKey to it.id] = it }
+        blocksFlow.value = byKey.values.toList()
     }
 
-    override fun observeAllScheduleBlocks(): Flow<List<ScheduleBlockEntity>> =
+    override fun observeAllScheduleBlocks(ownerKey: String): Flow<List<ScheduleBlockEntity>> =
         blocksFlow.map { list ->
-            list.sortedWith(compareBy({ it.dateKey }, { it.sortOrder }, { it.startTime }))
+            list.filter { it.ownerKey == ownerKey }
+                .sortedWith(compareBy({ it.dateKey }, { it.sortOrder }, { it.startTime }))
         }
 
-    override suspend fun getScheduleBlocksForDatesOnce(dateKeys: List<String>): List<ScheduleBlockEntity> {
+    override suspend fun getAllScheduleBlocksOnce(ownerKey: String): List<ScheduleBlockEntity> =
+        blocksFlow.value.filter { it.ownerKey == ownerKey }
+            .sortedWith(compareBy({ it.dateKey }, { it.sortOrder }, { it.startTime }))
+
+    override suspend fun getScheduleBlocksForDatesOnce(ownerKey: String, dateKeys: List<String>): List<ScheduleBlockEntity> {
         val keySet = dateKeys.toSet()
-        return blocksFlow.value.filter { it.dateKey in keySet }
+        return blocksFlow.value.filter { it.ownerKey == ownerKey && it.dateKey in keySet }
             .sortedWith(compareBy({ it.dateKey }, { it.sortOrder }, { it.startTime }))
     }
 
-    override suspend fun deleteBlocksByDateAndPeriod(dateKey: String, periodName: String) {
-        blocksFlow.value = blocksFlow.value.filterNot { it.dateKey == dateKey && it.periodName == periodName }
+    override suspend fun deleteBlocksByDateAndPeriod(ownerKey: String, dateKey: String, periodName: String) {
+        blocksFlow.value = blocksFlow.value.filterNot {
+            it.ownerKey == ownerKey && it.dateKey == dateKey && it.periodName == periodName
+        }
     }
 
-    override suspend fun deleteBlocksByDateAndIdOrPrefix(dateKey: String, id: String, prefix: String) {
+    override suspend fun deleteBlocksByDateAndIdOrPrefix(ownerKey: String, dateKey: String, id: String, prefix: String) {
         val rawPrefix = prefix.removeSuffix("%")
         blocksFlow.value = blocksFlow.value.filterNot {
-            it.dateKey == dateKey && (it.id == id || it.id.startsWith(rawPrefix))
+            it.ownerKey == ownerKey && it.dateKey == dateKey && (it.id == id || it.id.startsWith(rawPrefix))
         }
     }
 
-    override fun observeUpcomingActivitiesForDate(dateKey: String): Flow<List<UpcomingActivityEntity>> =
+    override suspend fun deleteScheduleBlocksByIds(ownerKey: String, ids: List<String>) {
+        val set = ids.toSet()
+        blocksFlow.value = blocksFlow.value.filterNot { it.ownerKey == ownerKey && it.id in set }
+    }
+
+    override fun observeUpcomingActivitiesForDate(ownerKey: String, dateKey: String): Flow<List<UpcomingActivityEntity>> =
         activitiesFlow.map { list ->
-            list.filter { it.dateKey == dateKey }.sortedBy { it.sortOrder }
+            list.filter { it.ownerKey == ownerKey && it.dateKey == dateKey }.sortedBy { it.sortOrder }
         }
 
-    override fun observeAllUpcomingActivities(): Flow<List<UpcomingActivityEntity>> =
+    override fun observeAllUpcomingActivities(ownerKey: String): Flow<List<UpcomingActivityEntity>> =
         activitiesFlow.map { list ->
-            list.sortedWith(compareBy({ it.dateKey }, { it.sortOrder }))
+            list.filter { it.ownerKey == ownerKey }.sortedWith(compareBy({ it.dateKey }, { it.sortOrder }))
         }
 
-    override suspend fun getUpcomingActivitiesForDateOnce(dateKey: String): List<UpcomingActivityEntity> =
-        activitiesFlow.value.filter { it.dateKey == dateKey }.sortedBy { it.sortOrder }
+    override suspend fun getAllUpcomingActivitiesOnce(ownerKey: String): List<UpcomingActivityEntity> =
+        activitiesFlow.value.filter { it.ownerKey == ownerKey }.sortedWith(compareBy({ it.dateKey }, { it.sortOrder }))
 
-    override suspend fun getUpcomingActivityById(id: String): UpcomingActivityEntity? =
-        activitiesFlow.value.firstOrNull { it.id == id }
+    override suspend fun getUpcomingActivitiesForDateOnce(ownerKey: String, dateKey: String): List<UpcomingActivityEntity> =
+        activitiesFlow.value.filter { it.ownerKey == ownerKey && it.dateKey == dateKey }.sortedBy { it.sortOrder }
 
-    override suspend fun countAllUpcomingActivities(): Int = activitiesFlow.value.size
+    override suspend fun getUpcomingActivityById(ownerKey: String, id: String): UpcomingActivityEntity? =
+        activitiesFlow.value.firstOrNull { it.ownerKey == ownerKey && it.id == id }
 
-    override suspend fun countUpcomingActivitiesForDate(dateKey: String): Int =
-        activitiesFlow.value.count { it.dateKey == dateKey }
+    override suspend fun countAllUpcomingActivities(ownerKey: String): Int =
+        activitiesFlow.value.count { it.ownerKey == ownerKey }
+
+    override suspend fun countUpcomingActivitiesForDate(ownerKey: String, dateKey: String): Int =
+        activitiesFlow.value.count { it.ownerKey == ownerKey && it.dateKey == dateKey }
 
     override suspend fun insertUpcomingActivities(activities: List<UpcomingActivityEntity>) {
-        val byId = activitiesFlow.value.associateBy { it.id }.toMutableMap()
-        activities.forEach { byId[it.id] = it }
-        activitiesFlow.value = byId.values.toList()
+        val byKey = activitiesFlow.value.associateBy { it.ownerKey to it.id }.toMutableMap()
+        activities.forEach { byKey[it.ownerKey to it.id] = it }
+        activitiesFlow.value = byKey.values.toList()
     }
 
     override suspend fun upsertUpcomingActivity(activity: UpcomingActivityEntity) {
-        val byId = activitiesFlow.value.associateBy { it.id }.toMutableMap()
-        byId[activity.id] = activity
-        activitiesFlow.value = byId.values.toList()
+        val byKey = activitiesFlow.value.associateBy { it.ownerKey to it.id }.toMutableMap()
+        byKey[activity.ownerKey to activity.id] = activity
+        activitiesFlow.value = byKey.values.toList()
     }
 
-    override suspend fun deleteUpcomingActivity(id: String) {
-        activitiesFlow.value = activitiesFlow.value.filterNot { it.id == id }
+    override suspend fun deleteUpcomingActivity(ownerKey: String, id: String) {
+        activitiesFlow.value = activitiesFlow.value.filterNot { it.ownerKey == ownerKey && it.id == id }
+    }
+
+    override suspend fun deleteUpcomingActivitiesByIds(ownerKey: String, ids: List<String>) {
+        val set = ids.toSet()
+        activitiesFlow.value = activitiesFlow.value.filterNot { it.ownerKey == ownerKey && it.id in set }
     }
 
     override fun observeActivitySummariesInRange(
+        ownerKey: String,
         startDateKey: String,
         endDateKey: String
     ): Flow<List<DateCountSummaryTuple>> = activitiesFlow.map { list ->
-        list.filter { it.dateKey >= startDateKey && it.dateKey <= endDateKey }
+        list.filter { it.ownerKey == ownerKey && it.dateKey >= startDateKey && it.dateKey <= endDateKey }
             .groupBy { it.dateKey }
             .map { (dk, items) ->
                 DateCountSummaryTuple(dk, items.size, items.count { it.isCompleted })
@@ -733,26 +774,47 @@ private class InMemorySchedulingDao : WellnessDao {
     }
 
     override fun observeBlockSummariesInRange(
+        ownerKey: String,
         startDateKey: String,
         endDateKey: String
     ): Flow<List<DateCountSummaryTuple>> = blocksFlow.map { list ->
-        list.filter { it.dateKey >= startDateKey && it.dateKey <= endDateKey }
+        list.filter { it.ownerKey == ownerKey && it.dateKey >= startDateKey && it.dateKey <= endDateKey }
             .groupBy { it.dateKey }
             .map { (dk, items) ->
                 DateCountSummaryTuple(dk, items.size, items.count { it.isCompleted })
             }
     }
 
-    override fun observeGoals(): Flow<List<GoalEntity>> = goalsFlow
-    override suspend fun countGoals(): Int = goalsFlow.value.size
+    override fun observeGoals(ownerKey: String): Flow<List<GoalEntity>> =
+        goalsFlow.map { list -> list.filter { it.ownerKey == ownerKey }.sortedBy { it.sortOrder } }
+
+    override suspend fun getAllGoalsOnce(ownerKey: String): List<GoalEntity> =
+        goalsFlow.value.filter { it.ownerKey == ownerKey }.sortedBy { it.sortOrder }
+
+    override suspend fun countGoals(ownerKey: String): Int =
+        goalsFlow.value.count { it.ownerKey == ownerKey }
+
     override suspend fun insertGoals(goals: List<GoalEntity>) {
-        goalsFlow.value = goals
+        val byKey = goalsFlow.value.associateBy { it.ownerKey to it.id }.toMutableMap()
+        goals.forEach { byKey[it.ownerKey to it.id] = it }
+        goalsFlow.value = byKey.values.toList()
     }
 
     override suspend fun upsertGoal(goal: GoalEntity) {
-        val byId = goalsFlow.value.associateBy { it.id }.toMutableMap()
-        byId[goal.id] = goal
-        goalsFlow.value = byId.values.toList()
+        val byKey = goalsFlow.value.associateBy { it.ownerKey to it.id }.toMutableMap()
+        byKey[goal.ownerKey to goal.id] = goal
+        goalsFlow.value = byKey.values.toList()
+    }
+
+    override suspend fun deleteGoalsByIds(ownerKey: String, ids: List<String>) {
+        val set = ids.toSet()
+        goalsFlow.value = goalsFlow.value.filterNot { it.ownerKey == ownerKey && it.id in set }
+    }
+
+    override fun observeLegacyMigrationState(): Flow<LegacyMigrationStateEntity?> = legacyMigrationFlow
+    override suspend fun getLegacyMigrationStateOnce(): LegacyMigrationStateEntity? = legacyMigrationFlow.value
+    override suspend fun upsertLegacyMigrationState(state: LegacyMigrationStateEntity) {
+        legacyMigrationFlow.value = state
     }
 
     override suspend fun getLocalAccountById(id: String): LocalAccountEntity? = accountsFlow.value[id]

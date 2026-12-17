@@ -1,11 +1,20 @@
 package com.example
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
@@ -19,12 +28,14 @@ import com.example.icons.IconRemoteDataSource
 import com.example.icons.IconSearchRepository
 import com.example.ui.components.EditActivityDialog
 import com.example.ui.components.InlineAddActivityForm
+import com.example.ui.components.TimeWheelPickerCard
 import com.example.ui.components.formatTime12Label
 import com.example.ui.components.from12HourParts
 import com.example.ui.components.to12HourParts
 import com.example.ui.theme.SketchbookTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -224,5 +235,170 @@ class TimeWheelPickerUiTest {
         assertEquals("Morning Run", submittedTitle)
         assertEquals("03:00", submittedStart)
         assertEquals("03:45", submittedEnd)
+    }
+
+    @Test
+    fun time12Conversion_handlesFullDayMidnightToNoonToMidnightBoundaries() {
+        assertEquals("11:59 PM", formatTime12Label(23 * 60 + 59))
+        assertEquals("12:00 AM", formatTime12Label(0))
+        assertEquals("12:01 AM", formatTime12Label(1))
+        assertEquals("12:59 AM", formatTime12Label(59))
+        assertEquals("01:00 AM", formatTime12Label(60))
+        assertEquals("11:59 AM", formatTime12Label(11 * 60 + 59))
+        assertEquals("12:00 PM", formatTime12Label(12 * 60))
+        assertEquals("12:01 PM", formatTime12Label(12 * 60 + 1))
+        assertEquals("01:00 PM", formatTime12Label(13 * 60))
+        assertEquals("12:00 AM", formatTime12Label(1440))
+    }
+
+    @Test
+    fun timeWheelPickerCard_transitionsCleanlyAcrossMidnightTo12Am_andNoonTo12Pm() {
+        var externalMins by mutableIntStateOf(15 * 60 + 30) // 03:30 PM
+        val emittedChanges = mutableListOf<Int>()
+
+        composeTestRule.setContent {
+            SketchbookTheme {
+                TimeWheelPickerCard(
+                    label = "Start",
+                    totalMins24 = externalMins,
+                    accentColor = Color(0xFF8ABCE2L),
+                    testTagPrefix = "day_rollover",
+                    onTimeChanged = {
+                        emittedChanges += it
+                        externalMins = it
+                    }
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        // Initially 03:30 PM
+        composeTestRule.onNodeWithText("03:30 PM").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("day_rollover_pm_button").assertIsSelected()
+        composeTestRule.onNodeWithTag("day_rollover_am_button").assertIsNotSelected()
+
+        // Transition directly to 00:00 (midnight new day) -> must settle at 12:00 AM without spurious callbacks
+        externalMins = 0
+        composeTestRule.waitForIdle()
+
+        assertTrue(
+            "Expected no spurious onTimeChanged callbacks during programmatic midnight reset, got $emittedChanges",
+            emittedChanges.isEmpty()
+        )
+        assertEquals(0, externalMins)
+        composeTestRule.onNodeWithText("12:00 AM").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("day_rollover_am_button").assertIsSelected()
+        composeTestRule.onNodeWithTag("day_rollover_pm_button").assertIsNotSelected()
+
+        // Progress after midnight until noon: AM must remain selected
+        externalMins = 1
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("12:01 AM").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("day_rollover_am_button").assertIsSelected()
+        composeTestRule.onNodeWithTag("day_rollover_pm_button").assertIsNotSelected()
+
+        externalMins = 11 * 60 + 59
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("11:59 AM").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("day_rollover_am_button").assertIsSelected()
+        composeTestRule.onNodeWithTag("day_rollover_pm_button").assertIsNotSelected()
+
+        // Exactly 12:00 noon -> must switch to PM
+        externalMins = 12 * 60
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("12:00 PM").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("day_rollover_pm_button").assertIsSelected()
+        composeTestRule.onNodeWithTag("day_rollover_am_button").assertIsNotSelected()
+
+        // Midnight transition from 11:59 PM (1439) -> 00:00 (0)
+        externalMins = 23 * 60 + 59
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("11:59 PM").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("day_rollover_pm_button").assertIsSelected()
+
+        externalMins = 0
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("12:00 AM").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("day_rollover_am_button").assertIsSelected()
+        composeTestRule.onNodeWithTag("day_rollover_pm_button").assertIsNotSelected()
+        assertTrue(emittedChanges.isEmpty())
+    }
+
+    @Test
+    fun inlineAddActivityForm_manualSelectionOf0000Midnight_updatesAmPmAndSubmitsCorrectly() {
+        var submittedStart = ""
+        var submittedEnd = ""
+
+        composeTestRule.setContent {
+            SketchbookTheme {
+                InlineAddActivityForm(
+                    testTagPrefix = "manual_midnight",
+                    onCancel = {},
+                    onSubmit = { _, start, end, _, _ ->
+                        submittedStart = start
+                        submittedEnd = end
+                    },
+                    iconRepository = offlineIconRepo
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        // First test End picker reaching 12:00 AM (24:00) even when Start is 03:00 PM
+        composeTestRule.onNodeWithTag("manual_midnight_end_am_button").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("12:00 AM").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("manual_midnight_end_am_button").assertIsSelected()
+        composeTestRule.onNodeWithTag("manual_midnight_end_pm_button").assertIsNotSelected()
+
+        // Now manually set Start to 00:00 (12:00 AM): toggle Start to AM, scroll hour wheel to 12
+        composeTestRule.onNodeWithTag("manual_midnight_start_am_button").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("manual_midnight_start_hour_wheel").performTouchInput { swipeDown() }
+        composeTestRule.waitForIdle()
+        // Scroll cleanly to an item labeled "12" inside the Start hour wheel and tap it if needed
+        composeTestRule.onNodeWithTag("manual_midnight_start_hour_wheel")
+            .performScrollToNode(hasText("12"))
+        composeTestRule.waitForIdle()
+
+        // Also explicitly verify manual submission in InlineAddActivityForm with End = 12:00 AM (24:00)
+        composeTestRule.onNodeWithTag("manual_midnight_activity_title_input").performTextInput("Late Night")
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("submit_manual_midnight_activity").performClick()
+        composeTestRule.waitForIdle()
+        assertEquals("24:00", submittedEnd)
+        assertTrue(submittedStart.isNotEmpty())
+    }
+
+    @Test
+    fun timeWheelPickerCard_togglingAmAtNoonSelects0000Midnight1200Am() {
+        var startMins by mutableIntStateOf(12 * 60) // 12:00 PM
+
+        composeTestRule.setContent {
+            SketchbookTheme {
+                val mins = remember { mutableIntStateOf(12 * 60) }
+                TimeWheelPickerCard(
+                    label = "Start",
+                    totalMins24 = mins.intValue,
+                    accentColor = Color(0xFF8ABCE2L),
+                    testTagPrefix = "manual_0000",
+                    onTimeChanged = {
+                        mins.intValue = it
+                        startMins = it
+                    }
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("12:00 PM").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("manual_0000_pm_button").assertIsSelected()
+        composeTestRule.onNodeWithTag("manual_0000_am_button").assertIsNotSelected()
+
+        composeTestRule.onNodeWithTag("manual_0000_am_button").performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(0, startMins)
+        composeTestRule.onNodeWithText("12:00 AM").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("manual_0000_am_button").assertIsSelected()
+        composeTestRule.onNodeWithTag("manual_0000_pm_button").assertIsNotSelected()
     }
 }

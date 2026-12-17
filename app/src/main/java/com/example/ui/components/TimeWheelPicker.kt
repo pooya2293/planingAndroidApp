@@ -27,9 +27,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,6 +47,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected as semanticsSelected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -60,7 +62,7 @@ import com.example.ui.theme.SurfaceContainer
 import com.example.ui.theme.SurfaceLow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.filterNotNull
 import java.util.Locale
 import kotlin.math.abs
 
@@ -126,14 +128,18 @@ internal fun TimeWheelPickerCard(
     onTimeChanged: (Int) -> Unit
 ) {
     val parts = to12HourParts(totalMins24)
-    val currentHour by rememberUpdatedState(parts.hour12)
-    val currentMinute by rememberUpdatedState(parts.minute)
-    val currentIsPm by rememberUpdatedState(parts.isPm)
+    val latestPartsRef = remember { arrayOf(parts) }
+    latestPartsRef[0] = parts
 
     val itemHeight = if (compact) 32.dp else 36.dp
     val wheelHeight = itemHeight * 3
 
-    fun emitUpdated(hour12: Int, minute: Int, isPm: Boolean) {
+    fun emitUpdated(
+        hour12: Int,
+        minute: Int,
+        isPm: Boolean,
+        preferMidnightEndOnAmToggle: Boolean = false
+    ) {
         val raw = from12HourParts(
             hour12 = hour12,
             minute = minute,
@@ -141,7 +147,19 @@ internal fun TimeWheelPickerCard(
             isEndTime = isEndTime,
             startMins24 = minValidMins24
         )
-        val clamped = raw.coerceIn(minValidMins24, maxValidMins24)
+        val clamped = if (
+            preferMidnightEndOnAmToggle &&
+            isEndTime &&
+            !isPm &&
+            raw < minValidMins24 &&
+            minValidMins24 >= 720 &&
+            maxValidMins24 >= 1440
+        ) {
+            1440
+        } else {
+            raw.coerceIn(minValidMins24, maxValidMins24)
+        }
+        latestPartsRef[0] = to12HourParts(clamped)
         onTimeChanged(clamped)
     }
 
@@ -229,10 +247,11 @@ internal fun TimeWheelPickerCard(
                             testTag = "${testTagPrefix}_hour_wheel",
                             accessibilityLabel = "$label hour",
                             onValueSelected = { newHour ->
+                                val latest = latestPartsRef[0]
                                 emitUpdated(
                                     hour12 = newHour,
-                                    minute = currentMinute,
-                                    isPm = currentIsPm
+                                    minute = latest.minute,
+                                    isPm = latest.isPm
                                 )
                             },
                             modifier = Modifier
@@ -259,10 +278,11 @@ internal fun TimeWheelPickerCard(
                             testTag = "${testTagPrefix}_minute_wheel",
                             accessibilityLabel = "$label minute",
                             onValueSelected = { newMin ->
+                                val latest = latestPartsRef[0]
                                 emitUpdated(
-                                    hour12 = currentHour,
+                                    hour12 = latest.hour12,
                                     minute = newMin,
-                                    isPm = currentIsPm
+                                    isPm = latest.isPm
                                 )
                             },
                             modifier = Modifier
@@ -311,11 +331,13 @@ internal fun TimeWheelPickerCard(
                         selected = !parts.isPm,
                         testTag = "${testTagPrefix}_am_button",
                         onClick = {
-                            if (parts.isPm) {
+                            val latest = latestPartsRef[0]
+                            if (latest.isPm) {
                                 emitUpdated(
-                                    hour12 = currentHour,
-                                    minute = currentMinute,
-                                    isPm = false
+                                    hour12 = latest.hour12,
+                                    minute = latest.minute,
+                                    isPm = false,
+                                    preferMidnightEndOnAmToggle = true
                                 )
                             }
                         },
@@ -328,10 +350,11 @@ internal fun TimeWheelPickerCard(
                         selected = parts.isPm,
                         testTag = "${testTagPrefix}_pm_button",
                         onClick = {
-                            if (!parts.isPm) {
+                            val latest = latestPartsRef[0]
+                            if (!latest.isPm) {
                                 emitUpdated(
-                                    hour12 = currentHour,
-                                    minute = currentMinute,
+                                    hour12 = latest.hour12,
+                                    minute = latest.minute,
                                     isPm = true
                                 )
                             }
@@ -357,6 +380,7 @@ private fun AmPmWheelToggleCell(
     Box(
         modifier = modifier
             .testTag(testTag)
+            .semantics { semanticsSelected = selected }
             .clip(RoundedCornerShape(10.dp))
             .background(if (selected) InkNavy else Color.Transparent)
             .clickable(onClick = onClick),
@@ -389,13 +413,13 @@ private fun CombinationWheelColumn(
     val initialSlotOffset = values.indexOf(selectedValue).coerceAtLeast(0)
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = midCycleBase + initialSlotOffset)
     val snapFlingBehavior = rememberSnapFlingBehavior(lazyListState = listState)
-    val coroutineScope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
     val itemHeightPx = with(density) { itemHeight.toPx() }.coerceAtLeast(1f)
     val cameraDistancePx = 12f * density.density
     val latestOnValueSelected by rememberUpdatedState(onValueSelected)
     val latestSelectedValue by rememberUpdatedState(selectedValue)
+    var isProgrammaticScroll by remember { mutableStateOf(false) }
 
     // Consume leftover vertical scroll so dragging a wheel inside a scrollable dialog never steals focus.
     val wheelNestedScroll = remember {
@@ -412,11 +436,12 @@ private fun CombinationWheelColumn(
         derivedStateOf { computeCenteredVirtualIndex(listState) }
     }
 
-    // Notify parent cleanly as centered slot changes and provide subtle combination-lock haptic tick
+    // Notify parent cleanly as centered slot changes during user interaction (never during programmatic sync)
     LaunchedEffect(listState) {
-        snapshotFlow { centeredVirtualIndex }
+        snapshotFlow { if (isProgrammaticScroll) null else centeredVirtualIndex }
             .distinctUntilChanged()
             .drop(1)
+            .filterNotNull()
             .collect { virtualIdx ->
                 if (virtualIdx in 0 until totalVirtualItems) {
                     val value = values[virtualIdx % count]
@@ -428,7 +453,7 @@ private fun CombinationWheelColumn(
             }
     }
 
-    // Sync wheel smoothly if external constraints (or min/max clamping) update selectedValue
+    // Sync wheel smoothly if external updates (e.g. midnight rollover or clamping) change selectedValue
     val isScrolling by remember(listState) {
         derivedStateOf { listState.isScrollInProgress }
     }
@@ -444,7 +469,12 @@ private fun CombinationWheelColumn(
                         cycleSize = count,
                         totalItems = totalVirtualItems
                     )
-                    listState.animateScrollToItem(nearestTarget)
+                    isProgrammaticScroll = true
+                    try {
+                        listState.animateScrollToItem(nearestTarget)
+                    } finally {
+                        isProgrammaticScroll = false
+                    }
                 }
             }
         }
@@ -492,8 +522,10 @@ private fun CombinationWheelColumn(
                     .fillMaxWidth()
                     .height(itemHeight)
                     .clickable(enabled = !isCentered) {
-                        coroutineScope.launch {
-                            listState.animateScrollToItem(virtualIdx)
+                        val tappedValue = values[virtualIdx % count]
+                        if (tappedValue != latestSelectedValue) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            latestOnValueSelected(tappedValue)
                         }
                     }
                     .graphicsLayer {
