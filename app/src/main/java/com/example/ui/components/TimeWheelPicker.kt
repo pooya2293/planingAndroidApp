@@ -1,0 +1,555 @@
+package com.example.ui.components
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.ui.theme.CardWhite
+import com.example.ui.theme.InkMuted
+import com.example.ui.theme.InkNavy
+import com.example.ui.theme.SoftBorderBlue
+import com.example.ui.theme.SurfaceContainer
+import com.example.ui.theme.SurfaceLow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.launch
+import java.util.Locale
+import kotlin.math.abs
+
+internal data class Time12Parts(
+    val hour12: Int,
+    val minute: Int,
+    val isPm: Boolean
+)
+
+internal fun to12HourParts(totalMins24: Int): Time12Parts {
+    val clamped = totalMins24.coerceIn(0, 1440)
+    if (clamped == 1440) {
+        return Time12Parts(hour12 = 12, minute = 0, isPm = false)
+    }
+    val h24 = clamped / 60
+    val m = clamped % 60
+    val isPm = h24 >= 12
+    val h12 = when (h24 % 12) {
+        0 -> 12
+        else -> h24 % 12
+    }
+    return Time12Parts(hour12 = h12, minute = m, isPm = isPm)
+}
+
+internal fun from12HourParts(
+    hour12: Int,
+    minute: Int,
+    isPm: Boolean,
+    isEndTime: Boolean = false,
+    startMins24: Int = 0
+): Int {
+    val normalizedHour = hour12.coerceIn(1, 12)
+    val hMod12 = if (normalizedHour == 12) 0 else normalizedHour
+    val h24 = if (isPm) hMod12 + 12 else hMod12
+    val rawMins = (h24 * 60 + minute.coerceIn(0, 59)).coerceIn(0, 1439)
+    return if (isEndTime && rawMins == 0 && startMins24 > 0) 1440 else rawMins
+}
+
+internal fun formatTime12Label(totalMins24: Int): String {
+    val parts = to12HourParts(totalMins24)
+    val period = if (parts.isPm) "PM" else "AM"
+    return String.format(Locale.US, "%02d:%02d %s", parts.hour12, parts.minute, period)
+}
+
+private const val WHEEL_LOOP_CYCLES = 200
+private val HOUR_VALUES: List<Int> = (1..12).toList()
+private val MINUTE_VALUES: List<Int> = (0..59).toList()
+
+/**
+ * Tactile vertical combination-lock Wheel Picker for selecting activity Start or End time.
+ * Features independent circular Hour (1..12) and Minute (00..59) wheels plus a stacked AM/PM selector.
+ */
+@Composable
+internal fun TimeWheelPickerCard(
+    label: String,
+    totalMins24: Int,
+    accentColor: Color,
+    testTagPrefix: String,
+    isEndTime: Boolean = false,
+    minValidMins24: Int = 0,
+    maxValidMins24: Int = 1440,
+    compact: Boolean = false,
+    onTimeChanged: (Int) -> Unit
+) {
+    val parts = to12HourParts(totalMins24)
+    val currentHour by rememberUpdatedState(parts.hour12)
+    val currentMinute by rememberUpdatedState(parts.minute)
+    val currentIsPm by rememberUpdatedState(parts.isPm)
+
+    val itemHeight = if (compact) 32.dp else 36.dp
+    val wheelHeight = itemHeight * 3
+
+    fun emitUpdated(hour12: Int, minute: Int, isPm: Boolean) {
+        val raw = from12HourParts(
+            hour12 = hour12,
+            minute = minute,
+            isPm = isPm,
+            isEndTime = isEndTime,
+            startMins24 = minValidMins24
+        )
+        val clamped = raw.coerceIn(minValidMins24, maxValidMins24)
+        onTimeChanged(clamped)
+    }
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("${testTagPrefix}_wheel_card"),
+        shape = RoundedCornerShape(16.dp),
+        color = SurfaceLow,
+        border = BorderStroke(1.dp, SoftBorderBlue)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = if (compact) 8.dp else 10.dp),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = InkNavy
+                )
+                Surface(
+                    modifier = Modifier.testTag("${testTagPrefix}_time_badge"),
+                    shape = RoundedCornerShape(10.dp),
+                    color = CardWhite,
+                    border = BorderStroke(1.dp, SoftBorderBlue)
+                ) {
+                    Text(
+                        text = formatTime12Label(totalMins24),
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontFeatureSettings = "tnum"
+                        ),
+                        color = InkNavy,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(wheelHeight),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)
+            ) {
+                // Hour & Minute circular combination-lock wheels inside a unified highlight track
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    // Center mechanical selection band
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(itemHeight)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(CardWhite)
+                            .border(
+                                width = 1.2.dp,
+                                color = SoftBorderBlue,
+                                shape = RoundedCornerShape(12.dp)
+                            )
+                            .background(accentColor.copy(alpha = 0.10f))
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        CombinationWheelColumn(
+                            values = HOUR_VALUES,
+                            selectedValue = parts.hour12,
+                            formatValue = { String.format(Locale.US, "%02d", it) },
+                            itemHeight = itemHeight,
+                            testTag = "${testTagPrefix}_hour_wheel",
+                            accessibilityLabel = "$label hour",
+                            onValueSelected = { newHour ->
+                                emitUpdated(
+                                    hour12 = newHour,
+                                    minute = currentMinute,
+                                    isPm = currentIsPm
+                                )
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                        )
+
+                        Text(
+                            text = ":",
+                            style = MaterialTheme.typography.titleLarge.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontSize = if (compact) 18.sp else 20.sp
+                            ),
+                            color = InkNavy,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(horizontal = 2.dp)
+                        )
+
+                        CombinationWheelColumn(
+                            values = MINUTE_VALUES,
+                            selectedValue = parts.minute,
+                            formatValue = { String.format(Locale.US, "%02d", it) },
+                            itemHeight = itemHeight,
+                            testTag = "${testTagPrefix}_minute_wheel",
+                            accessibilityLabel = "$label minute",
+                            onValueSelected = { newMin ->
+                                emitUpdated(
+                                    hour12 = currentHour,
+                                    minute = newMin,
+                                    isPm = currentIsPm
+                                )
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                        )
+                    }
+
+                    // Soft top & bottom fade masks for combination-lock drum curvature
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(itemHeight * 0.72f)
+                            .align(Alignment.TopCenter)
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(SurfaceLow.copy(alpha = 0.85f), Color.Transparent)
+                                )
+                            )
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(itemHeight * 0.72f)
+                            .align(Alignment.BottomCenter)
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(Color.Transparent, SurfaceLow.copy(alpha = 0.85f))
+                                )
+                            )
+                    )
+                }
+
+                // Easy-to-tap stacked AM / PM selector
+                Column(
+                    modifier = Modifier
+                        .width(56.dp)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(SurfaceContainer)
+                        .border(1.dp, SoftBorderBlue, RoundedCornerShape(12.dp)),
+                    verticalArrangement = Arrangement.SpaceEvenly
+                ) {
+                    AmPmWheelToggleCell(
+                        text = "AM",
+                        selected = !parts.isPm,
+                        testTag = "${testTagPrefix}_am_button",
+                        onClick = {
+                            if (parts.isPm) {
+                                emitUpdated(
+                                    hour12 = currentHour,
+                                    minute = currentMinute,
+                                    isPm = false
+                                )
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                    )
+                    AmPmWheelToggleCell(
+                        text = "PM",
+                        selected = parts.isPm,
+                        testTag = "${testTagPrefix}_pm_button",
+                        onClick = {
+                            if (!parts.isPm) {
+                                emitUpdated(
+                                    hour12 = currentHour,
+                                    minute = currentMinute,
+                                    isPm = true
+                                )
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AmPmWheelToggleCell(
+    text: String,
+    selected: Boolean,
+    testTag: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .testTag(testTag)
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (selected) InkNavy else Color.Transparent)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelLarge.copy(
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+            ),
+            color = if (selected) Color.White else InkMuted
+        )
+    }
+}
+
+@Composable
+private fun CombinationWheelColumn(
+    values: List<Int>,
+    selectedValue: Int,
+    formatValue: (Int) -> String,
+    itemHeight: Dp,
+    testTag: String,
+    accessibilityLabel: String,
+    onValueSelected: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val count = values.size
+    val totalVirtualItems = count * WHEEL_LOOP_CYCLES
+    val midCycleBase = (WHEEL_LOOP_CYCLES / 2) * count
+    val initialSlotOffset = values.indexOf(selectedValue).coerceAtLeast(0)
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = midCycleBase + initialSlotOffset)
+    val snapFlingBehavior = rememberSnapFlingBehavior(lazyListState = listState)
+    val coroutineScope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val itemHeightPx = with(density) { itemHeight.toPx() }.coerceAtLeast(1f)
+    val cameraDistancePx = 12f * density.density
+    val latestOnValueSelected by rememberUpdatedState(onValueSelected)
+    val latestSelectedValue by rememberUpdatedState(selectedValue)
+
+    // Consume leftover vertical scroll so dragging a wheel inside a scrollable dialog never steals focus.
+    val wheelNestedScroll = remember {
+        object : NestedScrollConnection {
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource
+            ): Offset = Offset(x = 0f, y = available.y)
+        }
+    }
+
+    val centeredVirtualIndex by remember(listState) {
+        derivedStateOf { computeCenteredVirtualIndex(listState) }
+    }
+
+    // Notify parent cleanly as centered slot changes and provide subtle combination-lock haptic tick
+    LaunchedEffect(listState) {
+        snapshotFlow { centeredVirtualIndex }
+            .distinctUntilChanged()
+            .drop(1)
+            .collect { virtualIdx ->
+                if (virtualIdx in 0 until totalVirtualItems) {
+                    val value = values[virtualIdx % count]
+                    if (value != latestSelectedValue) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        latestOnValueSelected(value)
+                    }
+                }
+            }
+    }
+
+    // Sync wheel smoothly if external constraints (or min/max clamping) update selectedValue
+    val isScrolling by remember(listState) {
+        derivedStateOf { listState.isScrollInProgress }
+    }
+    LaunchedEffect(selectedValue, isScrolling) {
+        if (!isScrolling) {
+            val targetOffset = values.indexOf(selectedValue)
+            if (targetOffset >= 0) {
+                val curIdx = computeCenteredVirtualIndex(listState).coerceIn(0, totalVirtualItems - 1)
+                if (values[curIdx % count] != selectedValue) {
+                    val nearestTarget = nearestVirtualIndex(
+                        currentIndex = curIdx,
+                        targetMod = targetOffset,
+                        cycleSize = count,
+                        totalItems = totalVirtualItems
+                    )
+                    listState.animateScrollToItem(nearestTarget)
+                }
+            }
+        }
+    }
+
+    LazyColumn(
+        state = listState,
+        flingBehavior = snapFlingBehavior,
+        contentPadding = PaddingValues(vertical = itemHeight),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = modifier
+            .testTag(testTag)
+            .semantics { contentDescription = accessibilityLabel }
+            .nestedScroll(wheelNestedScroll)
+    ) {
+        items(
+            count = totalVirtualItems,
+            key = { it }
+        ) { virtualIdx ->
+            val itemValue = values[virtualIdx % count]
+            val formatted = formatValue(itemValue)
+
+            val distanceSlots by remember(virtualIdx, listState) {
+                derivedStateOf {
+                    val layoutInfo = listState.layoutInfo
+                    val info = layoutInfo.visibleItemsInfo.firstOrNull { it.index == virtualIdx }
+                    if (info == null) {
+                        (virtualIdx - centeredVirtualIndex).toFloat()
+                    } else {
+                        val viewportCenter = (layoutInfo.viewportStartOffset + layoutInfo.viewportEndOffset) / 2f
+                        val itemCenter = info.offset + info.size / 2f
+                        (itemCenter - viewportCenter) / itemHeightPx
+                    }
+                }
+            }
+
+            val absDist = abs(distanceSlots)
+            val isCentered = absDist < 0.45f
+            val itemAlpha = (1f - absDist * 0.64f).coerceIn(0.28f, 1f)
+            val itemScale = (1f - absDist * 0.14f).coerceIn(0.82f, 1f)
+            val tiltDegrees = (-distanceSlots * 26f).coerceIn(-42f, 42f)
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(itemHeight)
+                    .clickable(enabled = !isCentered) {
+                        coroutineScope.launch {
+                            listState.animateScrollToItem(virtualIdx)
+                        }
+                    }
+                    .graphicsLayer {
+                        alpha = itemAlpha
+                        scaleX = itemScale
+                        scaleY = itemScale
+                        rotationX = tiltDegrees
+                        cameraDistance = cameraDistancePx
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = formatted,
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontSize = if (isCentered) 20.sp else 16.sp,
+                        fontWeight = if (isCentered) FontWeight.Bold else FontWeight.Medium,
+                        fontFeatureSettings = "tnum"
+                    ),
+                    color = if (isCentered) InkNavy else InkMuted,
+                    textAlign = TextAlign.Center
+                )
+            }
+        }
+    }
+}
+
+private fun computeCenteredVirtualIndex(listState: LazyListState): Int {
+    val layoutInfo = listState.layoutInfo
+    val visible = layoutInfo.visibleItemsInfo
+    if (visible.isEmpty()) return listState.firstVisibleItemIndex
+    val viewportCenter = (layoutInfo.viewportStartOffset + layoutInfo.viewportEndOffset) / 2
+    var bestIdx = listState.firstVisibleItemIndex
+    var bestDist = Int.MAX_VALUE
+    for (item in visible) {
+        val itemCenter = item.offset + item.size / 2
+        val dist = abs(itemCenter - viewportCenter)
+        if (dist < bestDist) {
+            bestDist = dist
+            bestIdx = item.index
+        }
+    }
+    return bestIdx
+}
+
+private fun nearestVirtualIndex(
+    currentIndex: Int,
+    targetMod: Int,
+    cycleSize: Int,
+    totalItems: Int
+): Int {
+    val cycleBase = currentIndex - (currentIndex % cycleSize)
+    val candidates = listOf(
+        cycleBase + targetMod,
+        cycleBase + cycleSize + targetMod,
+        cycleBase - cycleSize + targetMod
+    ).filter { it in 0 until totalItems }
+    return candidates.minByOrNull { abs(it - currentIndex) }
+        ?: ((WHEEL_LOOP_CYCLES / 2) * cycleSize + targetMod)
+}

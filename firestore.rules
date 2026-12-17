@@ -1,0 +1,408 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: default-deny everything unless explicitly allowed
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidDateKey(dk) {
+      return dk is string && dk.size() >= 8 && dk.size() <= 20;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function hasValidTimestamps(data) {
+      return data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    function isValidOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() >= 1 && data[field].size() <= maxLen);
+    }
+
+    function isValidOptionalIntNonNeg(data, field) {
+      return !(field in data) || (data[field] is int && data[field] >= 0);
+    }
+
+    function isValidUserProfile(data) {
+      return data.userId is string &&
+             data.userId == request.auth.uid &&
+             data.username is string &&
+             data.username.size() >= 3 &&
+             data.username.size() <= 30 &&
+             data.authProvider in ['google', 'password'] &&
+             (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 1000)) &&
+             hasValidTimestamps(data);
+    }
+
+    function isValidUserSettings(data) {
+      return data.userId is string &&
+             data.userId == request.auth.uid &&
+             data.streakDays is int && data.streakDays >= 0 && data.streakDays <= 100000 &&
+             data.earnedUsd is number && data.earnedUsd >= 0 && data.earnedUsd <= 10000000 &&
+             data.bedtimeMins is int && data.bedtimeMins >= 0 && data.bedtimeMins <= 1440 &&
+             data.locationName is string && data.locationName.size() >= 1 && data.locationName.size() <= 120 &&
+             data.weeklyHolidaysCsv is string && data.weeklyHolidaysCsv.size() <= 120 &&
+             data.streakDailyRequirement is int && data.streakDailyRequirement >= 1 && data.streakDailyRequirement <= 12 &&
+             data.waterMaxLiters is number && data.waterMaxLiters >= 0.5 && data.waterMaxLiters <= 25 &&
+             data.caffeineMax is int && data.caffeineMax >= 1 && data.caffeineMax <= 50 &&
+             data.cigMax is int && data.cigMax >= 1 && data.cigMax <= 100 &&
+             data.defaultGoalTreeSeeded is bool &&
+             data.defaultScheduleSeeded is bool &&
+             hasValidTimestamps(data);
+    }
+
+    function isValidDayMetrics(data) {
+      return data.userId is string &&
+             data.userId == request.auth.uid &&
+             isValidDateKey(data.dateKey) &&
+             data.calories is int && data.calories >= 0 && data.calories <= 100000 &&
+             data.proteinGrams is int && data.proteinGrams >= 0 && data.proteinGrams <= 10000 &&
+             data.waterLiters is number && data.waterLiters >= 0 && data.waterLiters <= 25 &&
+             data.waterMaxLiters is number && data.waterMaxLiters >= 0.5 && data.waterMaxLiters <= 25 &&
+             data.caffeineCount is int && data.caffeineCount >= 0 && data.caffeineCount <= 50 &&
+             data.caffeineMax is int && data.caffeineMax >= 1 && data.caffeineMax <= 50 &&
+             data.cigCount is int && data.cigCount >= 0 && data.cigCount <= 100 &&
+             data.cigMax is int && data.cigMax >= 1 && data.cigMax <= 100 &&
+             data.activeQuickLogIdsCsv is string && data.activeQuickLogIdsCsv.size() <= 120 &&
+             data.habitCountsCsv is string && data.habitCountsCsv.size() <= 500 &&
+             hasValidTimestamps(data);
+    }
+
+    function isValidScheduleBlock(data) {
+      return data.userId is string &&
+             data.userId == request.auth.uid &&
+             isValidDateKey(data.dateKey) &&
+             data.periodName in ['AM', 'PM'] &&
+             data.startTime is string && data.startTime.size() >= 4 && data.startTime.size() <= 8 &&
+             data.endTime is string && data.endTime.size() >= 4 && data.endTime.size() <= 8 &&
+             data.label is string && data.label.size() >= 1 && data.label.size() <= 140 &&
+             data.fillHex is int && data.fillHex >= 0 &&
+             data.iconKey is string && data.iconKey.size() >= 1 && data.iconKey.size() <= 120 &&
+             data.completed is bool &&
+             data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 10000 &&
+             data.executionStatus in ['SCHEDULED', 'IN_PROGRESS', 'COMPLETED', 'MISSED'] &&
+             isValidOptionalIntNonNeg(data, 'focusStartedAtMillis') &&
+             data.focusElapsedMs is int && data.focusElapsedMs >= 0 &&
+             data.focusPaused is bool &&
+             data.startPromptSent is bool &&
+             data.endPromptSent is bool &&
+             data.manualFocus is bool &&
+             isValidOptionalString(data, 'activityId', 128) &&
+             isValidOptionalString(data, 'goalId', 128) &&
+             isValidOptionalString(data, 'scheduledActivityId', 128) &&
+             hasValidTimestamps(data);
+    }
+
+    function isValidUpcomingActivity(data) {
+      return data.userId is string &&
+             data.userId == request.auth.uid &&
+             isValidDateKey(data.dateKey) &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+             data.durationLabel is string && data.durationLabel.size() >= 1 && data.durationLabel.size() <= 40 &&
+             data.progressFraction is number && data.progressFraction >= 0 && data.progressFraction <= 1 &&
+             data.fillHex is int && data.fillHex >= 0 &&
+             data.iconKey is string && data.iconKey.size() >= 1 && data.iconKey.size() <= 120 &&
+             data.completed is bool &&
+             isValidOptionalString(data, 'linkedBlockId', 128) &&
+             data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 10000 &&
+             isValidOptionalString(data, 'activityId', 128) &&
+             isValidOptionalString(data, 'goalId', 128) &&
+             isValidOptionalString(data, 'scheduledActivityId', 128) &&
+             hasValidTimestamps(data);
+    }
+
+    function isValidGoalItem(data) {
+      return data.userId is string &&
+             data.userId == request.auth.uid &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
+             data.percent is int && data.percent >= 0 && data.percent <= 100 &&
+             data.fillHex is int && data.fillHex >= 0 &&
+             data.iconKey is string && data.iconKey.size() >= 1 && data.iconKey.size() <= 120 &&
+             data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 1000 &&
+             hasValidTimestamps(data);
+    }
+
+    function isValidGoalNode(data) {
+      return data.userId is string &&
+             data.userId == request.auth.uid &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
+             isValidOptionalString(data, 'parentGoalId', 128) &&
+             data.level is int && data.level >= 1 && data.level <= 5 &&
+             data.fillHex is int && data.fillHex >= 0 &&
+             data.iconKey is string && data.iconKey.size() >= 1 && data.iconKey.size() <= 120 &&
+             data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 1000 &&
+             hasValidTimestamps(data);
+    }
+
+    function isValidGoalActivity(data) {
+      return data.userId is string &&
+             data.userId == request.auth.uid &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+             isValidId(data.goalId) &&
+             data.description is string && data.description.size() <= 500 &&
+             data.status in ['ACTIVE', 'NOT_STARTED', 'IN_PROGRESS', 'COMPLETED'] &&
+             data.fillHex is int && data.fillHex >= 0 &&
+             data.iconKey is string && data.iconKey.size() >= 1 && data.iconKey.size() <= 120 &&
+             data.defaultDurationMins is int && data.defaultDurationMins >= 1 && data.defaultDurationMins <= 360 &&
+             data.archived is bool &&
+             data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 10000 &&
+             hasValidTimestamps(data);
+    }
+
+    function isValidScheduledActivity(data) {
+      return data.userId is string &&
+             data.userId == request.auth.uid &&
+             isValidId(data.activityId) &&
+             isValidDateKey(data.date) &&
+             data.startTime is string && data.startTime.size() >= 4 && data.startTime.size() <= 8 &&
+             data.endTime is string && data.endTime.size() >= 4 && data.endTime.size() <= 8 &&
+             isValidOptionalString(data, 'linkedBlockBaseId', 128) &&
+             hasValidTimestamps(data);
+    }
+
+    match /users/{userId} {
+      allow get: if isOwner(userId);
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+
+      allow create: if isOwner(userId) &&
+                       incoming().keys().hasAll(['userId', 'username', 'authProvider', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'username', 'photoUrl', 'authProvider', 'createdAt', 'updatedAt']) &&
+                       isValidUserProfile(incoming());
+
+      allow update: if isOwner(userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().authProvider == existing().authProvider &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['username', 'photoUrl', 'updatedAt']);
+
+      allow delete: if isOwner(userId);
+
+      match /settings/{settingId} {
+        allow get, list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(settingId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'streakDays', 'earnedUsd', 'bedtimeMins', 'locationName',
+                           'weeklyHolidaysCsv', 'streakDailyRequirement', 'waterMaxLiters',
+                           'caffeineMax', 'cigMax', 'defaultGoalTreeSeeded', 'defaultScheduleSeeded',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'streakDays', 'earnedUsd', 'bedtimeMins', 'locationName',
+                           'weeklyHolidaysCsv', 'streakDailyRequirement', 'waterMaxLiters',
+                           'caffeineMax', 'cigMax', 'defaultGoalTreeSeeded', 'defaultScheduleSeeded',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidUserSettings(incoming());
+        allow update: if isOwner(userId) && isValidId(settingId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidUserSettings(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'streakDays', 'earnedUsd', 'bedtimeMins', 'locationName',
+                           'weeklyHolidaysCsv', 'streakDailyRequirement', 'waterMaxLiters',
+                           'caffeineMax', 'cigMax', 'defaultGoalTreeSeeded', 'defaultScheduleSeeded',
+                           'updatedAt'
+                         ]);
+        allow delete: if isOwner(userId) && isValidId(settingId);
+      }
+
+      match /dayMetrics/{dateKey} {
+        allow get, list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(dateKey) &&
+                         incoming().dateKey == dateKey &&
+                         incoming().keys().hasAll([
+                           'userId', 'dateKey', 'calories', 'proteinGrams', 'waterLiters',
+                           'waterMaxLiters', 'caffeineCount', 'caffeineMax', 'cigCount', 'cigMax',
+                           'activeQuickLogIdsCsv', 'habitCountsCsv', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'dateKey', 'calories', 'proteinGrams', 'waterLiters',
+                           'waterMaxLiters', 'caffeineCount', 'caffeineMax', 'cigCount', 'cigMax',
+                           'activeQuickLogIdsCsv', 'habitCountsCsv', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidDayMetrics(incoming());
+        allow update: if isOwner(userId) && isValidId(dateKey) &&
+                         incoming().userId == existing().userId &&
+                         incoming().dateKey == existing().dateKey &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidDayMetrics(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'calories', 'proteinGrams', 'waterLiters', 'waterMaxLiters',
+                           'caffeineCount', 'caffeineMax', 'cigCount', 'cigMax',
+                           'activeQuickLogIdsCsv', 'habitCountsCsv', 'updatedAt'
+                         ]);
+        allow delete: if isOwner(userId) && isValidId(dateKey);
+      }
+
+      match /scheduleBlocks/{blockId} {
+        allow get, list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(blockId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'dateKey', 'periodName', 'startTime', 'endTime', 'label',
+                           'fillHex', 'iconKey', 'completed', 'sortOrder', 'executionStatus',
+                           'focusElapsedMs', 'focusPaused', 'startPromptSent', 'endPromptSent',
+                           'manualFocus', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'dateKey', 'periodName', 'startTime', 'endTime', 'label',
+                           'fillHex', 'iconKey', 'completed', 'sortOrder', 'executionStatus',
+                           'focusStartedAtMillis', 'focusElapsedMs', 'focusPaused',
+                           'startPromptSent', 'endPromptSent', 'manualFocus',
+                           'activityId', 'goalId', 'scheduledActivityId', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidScheduleBlock(incoming());
+        allow update: if isOwner(userId) && isValidId(blockId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidScheduleBlock(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'dateKey', 'periodName', 'startTime', 'endTime', 'label',
+                           'fillHex', 'iconKey', 'completed', 'sortOrder', 'executionStatus',
+                           'focusStartedAtMillis', 'focusElapsedMs', 'focusPaused',
+                           'startPromptSent', 'endPromptSent', 'manualFocus',
+                           'activityId', 'goalId', 'scheduledActivityId', 'updatedAt'
+                         ]);
+        allow delete: if isOwner(userId) && isValidId(blockId);
+      }
+
+      match /upcomingActivities/{activityId} {
+        allow get, list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(activityId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'dateKey', 'title', 'durationLabel', 'progressFraction',
+                           'fillHex', 'iconKey', 'completed', 'sortOrder', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'dateKey', 'title', 'durationLabel', 'progressFraction',
+                           'fillHex', 'iconKey', 'completed', 'linkedBlockId', 'sortOrder',
+                           'activityId', 'goalId', 'scheduledActivityId', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidUpcomingActivity(incoming());
+        allow update: if isOwner(userId) && isValidId(activityId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidUpcomingActivity(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'dateKey', 'title', 'durationLabel', 'progressFraction',
+                           'fillHex', 'iconKey', 'completed', 'linkedBlockId', 'sortOrder',
+                           'activityId', 'goalId', 'scheduledActivityId', 'updatedAt'
+                         ]);
+        allow delete: if isOwner(userId) && isValidId(activityId);
+      }
+
+      match /goals/{goalId} {
+        allow get, list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(goalId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'title', 'percent', 'fillHex', 'iconKey', 'sortOrder',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'title', 'percent', 'fillHex', 'iconKey', 'sortOrder',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidGoalItem(incoming());
+        allow update: if isOwner(userId) && isValidId(goalId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidGoalItem(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'title', 'percent', 'fillHex', 'iconKey', 'sortOrder', 'updatedAt'
+                         ]);
+        allow delete: if isOwner(userId) && isValidId(goalId);
+      }
+
+      match /goalNodes/{nodeId} {
+        allow get, list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(nodeId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'title', 'level', 'fillHex', 'iconKey', 'sortOrder',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'title', 'parentGoalId', 'level', 'fillHex', 'iconKey',
+                           'sortOrder', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidGoalNode(incoming());
+        allow update: if isOwner(userId) && isValidId(nodeId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidGoalNode(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'title', 'parentGoalId', 'level', 'fillHex', 'iconKey', 'sortOrder', 'updatedAt'
+                         ]);
+        allow delete: if isOwner(userId) && isValidId(nodeId);
+      }
+
+      match /goalActivities/{activityId} {
+        allow get, list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(activityId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'title', 'goalId', 'description', 'status', 'fillHex',
+                           'iconKey', 'defaultDurationMins', 'archived', 'sortOrder',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'title', 'goalId', 'description', 'status', 'fillHex',
+                           'iconKey', 'defaultDurationMins', 'archived', 'sortOrder',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidGoalActivity(incoming());
+        allow update: if isOwner(userId) && isValidId(activityId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidGoalActivity(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'title', 'goalId', 'description', 'status', 'fillHex',
+                           'iconKey', 'defaultDurationMins', 'archived', 'sortOrder', 'updatedAt'
+                         ]);
+        allow delete: if isOwner(userId) && isValidId(activityId);
+      }
+
+      match /scheduledActivities/{scheduledId} {
+        allow get, list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(scheduledId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'activityId', 'date', 'startTime', 'endTime',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'activityId', 'date', 'startTime', 'endTime',
+                           'linkedBlockBaseId', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidScheduledActivity(incoming());
+        allow update: if isOwner(userId) && isValidId(scheduledId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidScheduledActivity(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'activityId', 'date', 'startTime', 'endTime', 'linkedBlockBaseId', 'updatedAt'
+                         ]);
+        allow delete: if isOwner(userId) && isValidId(scheduledId);
+      }
+    }
+  }
+}

@@ -1,0 +1,1997 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Daily Wellness Dashboard (Live Schedule) — Sketchbook Wellness</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="b6c1b88dcdbaf49d===../../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'ink-navy': '#1E3278',
+        'paper-cream': '#FAF6ED',
+        'paper-rule': '#E8E0CE',
+        'pastel-periwinkle': '#8DA4D0',
+        'pastel-sky': '#9CC3E6',
+        'pastel-amber': '#F2B863',
+        'light-primary': '#001A62',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-container': '#1E3278',
+        'light-on-primary-container': '#FFFFFF',
+        'light-secondary': '#485F87',
+        'light-on-secondary': '#FFFFFF',
+        'light-secondary-container': '#B8CFFE',
+        'light-on-secondary-container': '#173056',
+        'light-tertiary': '#321E00',
+        'light-on-tertiary': '#FFFFFF',
+        'light-tertiary-container': '#F2B863',
+        'light-on-tertiary-container': '#291800',
+        'light-error': '#BA1A1A',
+        'light-on-error': '#FFFFFF',
+        'light-error-container': '#FFDAD6',
+        'light-on-error-container': '#93000A',
+        'light-background': '#FDF9F0',
+        'light-on-background': '#1E3278',
+        'light-surface': '#FDF9F0',
+        'light-surface-dim': '#DDDAD1',
+        'light-surface-bright': '#FDF9F0',
+        'light-surface-container-lowest': '#FFFFFF',
+        'light-surface-container-low': '#F7F3EA',
+        'light-surface-container': '#F1EEE5',
+        'light-surface-container-high': '#ECE8DF',
+        'light-surface-container-highest': '#E6E2D9',
+        'light-on-surface': '#1E3278',
+        'light-surface-variant': '#E2E1EE',
+        'light-on-surface-variant': '#454651',
+        'light-outline': '#1E3278',
+        'light-outline-variant': '#8DA4D0',
+        'light-inverse-surface': '#31302B',
+        'light-inverse-on-surface': '#F4F0E7',
+        'light-inverse-primary': '#B7C4FF',
+        'light-shadow': '#000000',
+        'light-scrim': '#000000',
+        'dark-primary': '#B7C4FF',
+        'dark-on-primary': '#152A70',
+        'dark-primary-container': '#1E3278',
+        'dark-on-primary-container': '#DDE1FF',
+        'dark-secondary': '#B0C7F5',
+        'dark-on-secondary': '#173056',
+        'dark-secondary-container': '#30476E',
+        'dark-on-secondary-container': '#D6E3FF',
+        'dark-tertiary': '#F7BC67',
+        'dark-on-tertiary': '#452B00',
+        'dark-tertiary-container': '#4E3200',
+        'dark-on-tertiary-container': '#FFDDB2',
+        'dark-error': '#FFB4AB',
+        'dark-on-error': '#690005',
+        'dark-error-container': '#93000A',
+        'dark-on-error-container': '#FFDAD6',
+        'dark-background': '#14140F',
+        'dark-on-background': '#E6E2D9',
+        'dark-surface': '#14140F',
+        'dark-surface-dim': '#14140F',
+        'dark-surface-bright': '#3A3933',
+        'dark-surface-container-lowest': '#0F0E0A',
+        'dark-surface-container-low': '#1C1C16',
+        'dark-surface-container': '#20201A',
+        'dark-surface-container-high': '#2B2A24',
+        'dark-surface-container-highest': '#36352F',
+        'dark-on-surface': '#E6E2D9',
+        'dark-surface-variant': '#454651',
+        'dark-on-surface-variant': '#C5C5D2',
+        'dark-outline': '#8F909C',
+        'dark-outline-variant': '#454651',
+        'dark-inverse-surface': '#E6E2D9',
+        'dark-inverse-on-surface': '#31302B',
+        'dark-inverse-primary': '#485AA1',
+        'dark-shadow': '#000000',
+        'dark-scrim': '#000000',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '12px',
+        'md': '16px',
+        'lg': '20px',
+        'xl': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'section': '20px',
+        'page-margin': '16px',
+      },
+      fontFamily: {
+        'display': ['"Patrick Hand"', 'sans-serif'],
+        'headline': ['"Patrick Hand"', 'sans-serif'],
+        'title': ['"Patrick Hand"', 'sans-serif'],
+        'body': ['"Patrick Hand"', 'sans-serif'],
+        'label': ['"Patrick Hand"', 'sans-serif'],
+        'mono': ['"Source Code Pro"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '42px', letterSpacing: '0px', fontWeight: '400' }],
+        'display-lg-mobile': ['30px', { lineHeight: '36px', letterSpacing: '0px', fontWeight: '400' }],
+        'headline-lg': ['26px', { lineHeight: '32px', letterSpacing: '0px', fontWeight: '400' }],
+        'headline-md': ['22px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '400' }],
+        'title-md': ['18px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-lg': ['17px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['15px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['16px', { lineHeight: '20px', letterSpacing: '0.2px', fontWeight: '400' }],
+        'label-sm': ['13px', { lineHeight: '16px', letterSpacing: '0.2px', fontWeight: '400' }],
+        'mono-sm': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '220ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Patrick+Hand&amp;family=Source+Code+Pro:wght@500&amp;display=swap" rel="stylesheet">
+  <style>
+    .notebook-paper {
+      background-color: #FAF6ED;
+      background-image: repeating-linear-gradient(
+        to bottom,
+        transparent 0px,
+        transparent 27px,
+        #E8E0CE 27px,
+        #E8E0CE 28px
+      );
+    }
+    .sketch-border {
+      border: 1.5px solid #1E3278;
+    }
+    .capsule-ambient-glow {
+      box-shadow:
+        var(--glow-x1, -5px) var(--glow-y1, 5px) 11px -1px rgba(138, 188, 226, 0.45),
+        var(--glow-x2, -10px) var(--glow-y2, 10px) 20px -2px rgba(138, 188, 226, 0.24),
+        var(--glow-x1, -5px) var(--glow-y1, 5px) 8px -1px rgba(30, 50, 120, 0.12);
+      transition: box-shadow 0.6s ease;
+    }
+    .sketch-progress-track {
+      border: 1.25px solid #1E3278;
+      background-color: rgba(255, 255, 255, 0.5);
+    }
+    .coin-scene {
+      perspective: 900px;
+    }
+    .coin-card {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      transform-style: preserve-3d;
+      transition: transform 0.6s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .coin-card.is-flipped {
+      transform: rotateY(180deg);
+    }
+    .coin-face {
+      position: absolute;
+      inset: 0;
+      backface-visibility: hidden;
+      -webkit-backface-visibility: hidden;
+    }
+    .coin-face-back {
+      transform: rotateY(180deg);
+    }
+    .sketch-scroll::-webkit-scrollbar {
+      width: 4px;
+    }
+    .sketch-scroll::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    .sketch-scroll::-webkit-scrollbar-thumb {
+      background: rgba(30, 50, 120, 0.28);
+      border-radius: 9999px;
+    }
+  </style>
+</head>
+<body class="bg-light-surface text-ink-navy font-body antialiased">
+  <div class="min-h-screen w-full max-w-md mx-auto notebook-paper flex flex-col justify-between px-gutter-lg pt-gutter-lg pb-gutter-md">
+
+    <!-- Top Content Wrapper -->
+    <div class="flex flex-col gap-gutter-md">
+
+      <!-- Header: Avatar, Greeting, Settings -->
+      
+
+      <!-- Top Strip: Minimal Profile + Date/Day + Gamification (Streak & Earned Money) -->
+      <section aria-label="Profile, date, and gamification stats" class="border-y border-ink-navy py-gutter-sm flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2 min-w-0">
+          <div class="w-9 h-9 rounded-full border-[1.5px] border-ink-navy overflow-hidden shrink-0 bg-paper-cream">
+            <img src="https://lh3.googleusercontent.com/aida/ALJJyrDuwgBmYatH6EHZvFFAOgUrLGBGkWij5YZd9HipdfkrMbHAZjgIObbrk3Wa-KlBjUZg8KLws3fvmBF3FgnXHWWOrvP8KR7p6eWbuRGfNdWSAUUsfz0PyMtQknTnkrxi34o8BOTUwRXKxu1skzhCBCKoMBPLAkmp7ASbEIPQbYFGJfha8O2Y6b6KG5SUUprUW6UxD9yH2b9B5J3bDEFvr2ZUduToab7MPvyd1MjMubIyem-umKp11w" alt="User profile" class="w-full h-full object-cover" data-stitch-original-src="5ee6885c780030dd===../../images/avatar_pooria.jpg">
+          </div>
+          <div class="flex flex-col min-w-0">
+            <span data-design-text-token="body-md" class="font-body text-body-md text-ink-navy leading-tight tabular-nums">Fri, 27 Mar 2026</span>
+            
+          </div>
+        </div>
+
+        <div class="flex items-center gap-2 shrink-0">
+          <!-- Streak -->
+          <div aria-label="125 day streak" class="inline-flex items-center gap-1 px-2 py-1 rounded-full border border-ink-navy/45 bg-paper-cream/85">
+            <svg class="w-4 h-4 text-ink-navy shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 2.5c1.8 3.3 5 5.4 5 9.8a5 5 0 1 1-10 0c0-2.4 1.1-4.3 2.3-5.8.2 1.6 1.1 2.6 1.9 2.8.3-2.3.2-4.6.8-6.8z" fill="#DF8578" fill-opacity="0.75"></path>
+            </svg>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-ink-navy tabular-nums leading-none">125</span>
+          </div>
+
+          <!-- Earned Money -->
+          <div aria-label="Earned $12.50 in app" class="inline-flex items-center gap-1 px-2 py-1 rounded-full border border-ink-navy/45 bg-paper-cream/85">
+            <svg class="w-4 h-4 text-ink-navy shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="8.5" fill="#E5BC63" fill-opacity="0.8"></circle>
+              <path d="M12 7.5v9M14.2 9.5c0-1-1-1.5-2.2-1.5s-2.2.5-2.2 1.5c0 1.2 1.1 1.6 2.2 2s2.2.8 2.2 2c0 1-1 1.5-2.2 1.5s-2.2-.5-2.2-1.5" stroke-width="1.4"></path>
+            </svg>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-ink-navy tabular-nums leading-none">$12.50</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Hero Section: Left Nutrition | Center Analog Coin Clock (AM/PM) | Right Habit Bars -->
+      <main class="flex flex-col gap-gutter-md">
+        <section aria-label="Daily overview" class="grid grid-cols-[58px_1fr_58px] items-center gap-1">
+
+          <!-- Left Card: Calories, Protein & Empty 3rd Slot (tactile editable) -->
+          <div class="sketch-border capsule-ambient-glow rounded-lg bg-paper-cream/70 h-44 py-2 px-0.5 flex flex-col justify-between text-center">
+            <!-- Calorie -->
+            <button type="button" onclick="editMetric(&#39;calorie&#39;)" aria-label="Edit calories" class="relative w-full flex flex-col items-center pb-1 border-b border-ink-navy/35 min-w-0 rounded-t hover:bg-light-surface-container-low/70 active:scale-95 transition-all duration-state-change">
+              <svg class="w-2.5 h-2.5 text-ink-navy/55 absolute top-0 right-0.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"></path>
+              </svg>
+              <svg class="w-3.5 h-3.5 text-ink-navy shrink-0 mb-0.5" viewBox="0 0 24 24" fill="#9CC3E6" fill-opacity="0.45" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 2c1.5 3.5 5 5.5 5 10a5 5 0 1 1-10 0c0-2.5 1.2-4.5 2.5-6 .2 1.8 1.2 2.8 2 3 .3-2.5.1-4.8.5-7z"></path>
+              </svg>
+              <span id="calorie-val" data-design-text-token="label-sm" class="font-label text-label-sm text-ink-navy tabular-nums leading-tight border-b border-dashed border-ink-navy/55 px-0.5">420</span>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-ink-navy/80 leading-none mt-0.5">Calorie</span>
+            </button>
+
+            <!-- Protein -->
+            <button type="button" onclick="editMetric(&#39;protein&#39;)" aria-label="Edit protein" class="relative w-full flex flex-col items-center pb-1 border-b border-ink-navy/35 min-w-0 hover:bg-light-surface-container-low/70 active:scale-95 transition-all duration-state-change">
+              <svg class="w-2.5 h-2.5 text-ink-navy/55 absolute top-0 right-0.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"></path>
+              </svg>
+              <svg class="w-3.5 h-3.5 text-ink-navy shrink-0 mb-0.5" viewBox="0 0 24 24" fill="#9CC3E6" fill-opacity="0.35" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M7 18c-2 0-3.5-1.5-3.5-4 0-3.5 3-7 6-8.5 1-.5 2.5-.2 2.5 1 0 1-.8 1.8-1.5 2.3 1.5-.3 3.5.4 4.5 2 1.2 1.8.8 4.2-.8 5.5-1.8 1.5-4.7 1.7-7.2 1.7z"></path>
+                <path d="M9.5 13.5c1-.8 2.5-.8 3.5 0"></path>
+              </svg>
+              <span id="protein-val" data-design-text-token="label-sm" class="font-label text-label-sm text-ink-navy tabular-nums leading-tight border-b border-dashed border-ink-navy/55 px-0.5">32 g</span>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-ink-navy/80 leading-none mt-0.5">Protein</span>
+            </button>
+
+            <!-- Empty 3rd Slot (for symmetry) -->
+            <div class="h-9 flex items-center justify-center" aria-hidden="true">
+              <span class="w-4 h-4 rounded-full border border-dashed border-ink-navy/30 flex items-center justify-center text-ink-navy/35">
+                <svg class="w-2.5 h-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M12 5v14M5 12h14"></path>
+                </svg>
+              </span>
+            </div>
+          </div>
+
+          <!-- Center: Hero Two-Sided Analog Coin Clock (AM Front / PM Back) -->
+          <div class="relative flex flex-col items-center justify-center min-w-0 gap-gutter-xs">
+            <div id="clock-coin-trigger" role="button" tabindex="0" aria-label="Analog schedule clock. Tap to flip between AM morning and PM afternoon." class="relative w-[226px] h-[226px] shrink-0 coin-scene cursor-pointer select-none">
+              <div aria-hidden="true" class="pointer-events-none absolute inset-0 m-auto w-[176px] h-[176px] rounded-full capsule-ambient-glow"></div>
+              <div id="clock-coin" class="coin-card is-flipped">
+                <!-- Front Side: AM (00:00 - 12:00) -->
+                <div class="coin-face">
+                  <svg id="clock-svg-am" viewBox="0 0 260 260" class="w-full h-full" role="img" aria-label="Morning AM 12-hour analog schedule clock">
+                    <g id="clock-weather-halo-am"><path d="M130.00,3.00 A127,127 0 0,1 239.99,66.50 L213.57,81.75 A96.5,96.5 0 0,0 130.00,33.50 Z" fill="#8DA4D0" fill-opacity="0.18" stroke="#1E3278" stroke-opacity="0.08" stroke-width="0.8" class="cursor-pointer"></path><g transform="translate(186.5, 32.1) scale(0.95)" stroke="#1E3278" stroke-opacity="0.42" fill="none" stroke-linecap="round" stroke-linejoin="round" class="pointer-events-none"><path d="M0,-4.5 V4.5 M-3.9,-2.2 L3.9,2.2 M-3.9,2.2 L3.9,-2.2" stroke-width="1.1"></path><circle cx="0" cy="0" r="1" fill="#1E3278" stroke="none"></circle></g><path d="M239.99,66.50 A127,127 0 0,1 239.99,193.50 L213.57,178.25 A96.5,96.5 0 0,0 213.57,81.75 Z" fill="#8DA4D0" fill-opacity="0.18" stroke="#1E3278" stroke-opacity="0.08" stroke-width="0.8" class="cursor-pointer"></path><g transform="translate(243.0, 130.0) scale(0.95)" stroke="#1E3278" stroke-opacity="0.42" fill="none" stroke-linecap="round" stroke-linejoin="round" class="pointer-events-none"><path d="M0,-4.5 V4.5 M-3.9,-2.2 L3.9,2.2 M-3.9,2.2 L3.9,-2.2" stroke-width="1.1"></path><circle cx="0" cy="0" r="1" fill="#1E3278" stroke="none"></circle></g><path d="M239.99,193.50 A127,127 0 0,1 130.00,257.00 L130.00,226.50 A96.5,96.5 0 0,0 213.57,178.25 Z" fill="#9CC3E6" fill-opacity="0.18" stroke="#1E3278" stroke-opacity="0.08" stroke-width="0.8" class="cursor-pointer"></path><g transform="translate(186.5, 227.9) scale(0.95)" stroke="#1E3278" stroke-opacity="0.42" fill="none" stroke-linecap="round" stroke-linejoin="round" class="pointer-events-none"><path d="M-4.2,2.5 H3.6 A2,2 0 0 0 3.6,-1.5 A2.8,2.8 0 0 0 -1.8,-1.8 A2.2,2.2 0 0 0 -4.2,2.5 Z"></path></g><path d="M130.00,257.00 A127,127 0 0,1 20.01,193.50 L46.43,178.25 A96.5,96.5 0 0,0 130.00,226.50 Z" fill="#E5BC63" fill-opacity="0.18" stroke="#1E3278" stroke-opacity="0.08" stroke-width="0.8" class="cursor-pointer"></path><g transform="translate(73.5, 227.9) scale(0.95)" stroke="#1E3278" stroke-opacity="0.42" fill="none" stroke-linecap="round" stroke-linejoin="round" class="pointer-events-none"><circle cx="1.8" cy="-1.8" r="2"></circle><path d="M-4,2.5 H2.5 A2,2 0 0 0 2.5,-1.5 A2.6,2.6 0 0 0 -2.5,-0.5 A1.8,1.8 0 0 0 -4,2.5 Z"></path></g><path d="M20.01,193.50 A127,127 0 0,1 20.01,66.50 L46.43,81.75 A96.5,96.5 0 0,0 46.43,178.25 Z" fill="#E5BC63" fill-opacity="0.18" stroke="#1E3278" stroke-opacity="0.08" stroke-width="0.8" class="cursor-pointer"></path><g transform="translate(17.0, 130.0) scale(0.95)" stroke="#1E3278" stroke-opacity="0.42" fill="none" stroke-linecap="round" stroke-linejoin="round" class="pointer-events-none"><circle cx="0" cy="0" r="2.6"></circle><path d="M0,-5.2 V-4 M0,4 V5.2 M-5.2,0 H-4 M4,0 H5.2 M-3.6,-3.6 L-2.7,-2.7 M2.7,2.7 L3.6,3.6 M3.6,-3.6 L2.7,-2.7 M-2.7,2.7 L-3.6,3.6" stroke-width="1.1"></path></g><path d="M20.01,66.50 A127,127 0 0,1 130.00,3.00 L130.00,33.50 A96.5,96.5 0 0,0 46.43,81.75 Z" fill="#E5BC63" fill-opacity="0.18" stroke="#1E3278" stroke-opacity="0.08" stroke-width="0.8" class="cursor-pointer"></path><g transform="translate(73.5, 32.1) scale(0.95)" stroke="#1E3278" stroke-opacity="0.42" fill="none" stroke-linecap="round" stroke-linejoin="round" class="pointer-events-none"><circle cx="0" cy="0" r="2.6"></circle><path d="M0,-5.2 V-4 M0,4 V5.2 M-5.2,0 H-4 M4,0 H5.2 M-3.6,-3.6 L-2.7,-2.7 M2.7,2.7 L3.6,3.6 M3.6,-3.6 L2.7,-2.7 M-2.7,2.7 L-3.6,3.6" stroke-width="1.1"></path></g></g>
+                    <circle cx="130" cy="130" r="96" fill="#FAF6ED" fill-opacity="0.92" stroke="#1E3278" stroke-width="1.8"></circle>
+                    <g id="clock-wedges-am"><path d="M130,130 L150.78,36.28 A96,96 0 0,1 150.78,223.72 Z" fill="#8DA4D0" fill-opacity="1" stroke="#1E3278" stroke-width="1.4" class="cursor-grab active:cursor-grabbing"></path><path d="M130,130 L93.26,218.69 A96,96 0 0,1 53.84,188.44 Z" fill="#8ABCE2" fill-opacity="1" stroke="#1E3278" stroke-width="1.4" class="cursor-grab active:cursor-grabbing"></path><path d="M130,130 L34.00,130.00 A96,96 0 0,1 130.00,34.00 Z" fill="#E5BC63" fill-opacity="1" stroke="#1E3278" stroke-width="1.4" class="cursor-grab active:cursor-grabbing"></path></g>
+                    <g id="clock-ticks-am"><line x1="130.0" y1="42.0" x2="130.0" y2="31.5" stroke="#1E3278" stroke-width="2" stroke-linecap="round"></line><line x1="175.8" y1="50.8" x2="178.0" y2="46.9" stroke="#1E3278" stroke-width="1.2" stroke-linecap="round"></line><line x1="209.2" y1="84.3" x2="213.1" y2="82.0" stroke="#1E3278" stroke-width="1.2" stroke-linecap="round"></line><line x1="218.0" y1="130.0" x2="228.5" y2="130.0" stroke="#1E3278" stroke-width="2" stroke-linecap="round"></line><line x1="209.2" y1="175.8" x2="213.1" y2="178.0" stroke="#1E3278" stroke-width="1.2" stroke-linecap="round"></line><line x1="175.8" y1="209.2" x2="178.0" y2="213.1" stroke="#1E3278" stroke-width="1.2" stroke-linecap="round"></line><line x1="130.0" y1="218.0" x2="130.0" y2="228.5" stroke="#1E3278" stroke-width="2" stroke-linecap="round"></line><line x1="84.3" y1="209.2" x2="82.0" y2="213.1" stroke="#1E3278" stroke-width="1.2" stroke-linecap="round"></line><line x1="50.8" y1="175.8" x2="46.9" y2="178.0" stroke="#1E3278" stroke-width="1.2" stroke-linecap="round"></line><line x1="42.0" y1="130.0" x2="31.5" y2="130.0" stroke="#1E3278" stroke-width="2" stroke-linecap="round"></line><line x1="50.8" y1="84.3" x2="46.9" y2="82.0" stroke="#1E3278" stroke-width="1.2" stroke-linecap="round"></line><line x1="84.2" y1="50.8" x2="82.0" y2="46.9" stroke="#1E3278" stroke-width="1.2" stroke-linecap="round"></line></g>
+                    <g id="clock-inner-am"><g transform="translate(192.0, 130.0) scale(1.05)" stroke="#1E3278" stroke-width="1.6" stroke-opacity="1" fill="none" stroke-linecap="round" stroke-linejoin="round" class="pointer-events-none"><path d="M-8,3 V-3 M-8,1 H8 V3 M8,3 V-1 A2,2 0 0,0 6,-3 H0 V1"></path><circle cx="-4.5" cy="-1.5" r="1.2"></circle><path d="M1,-6 H4 L1,-3.5 H4" stroke-width="1.2"></path></g><g transform="translate(92.3, 179.2) scale(1.05)" stroke="#1E3278" stroke-width="1.6" stroke-opacity="1" fill="none" stroke-linecap="round" stroke-linejoin="round" class="pointer-events-none"><path d="M-6,-4 C-4,-4.7 -1.5,-4.7 0,-3 C1.5,-4.7 4,-4.7 6,-4 V4 C4,3.3 1.5,3.3 0,5 C-1.5,3.3 -4,3.3 -6,4 Z"></path><path d="M0,-3 V5"></path></g><g transform="translate(86.2, 86.2) scale(1.05)" stroke="#1E3278" stroke-width="1.6" stroke-opacity="1" fill="none" stroke-linecap="round" stroke-linejoin="round" class="pointer-events-none"><rect x="-7" y="-5" width="14" height="9" rx="1.2"></rect><path d="M-9,6 H9"></path><path d="M-2.5,-2 L-4,-0.5 L-2.5,1 M2.5,-2 L4,-0.5 L2.5,1 M0.7,-2.3 L-0.7,1.3" stroke-width="1.2"></path></g></g>
+                    <g id="clock-outer-am"></g>
+                    <circle cx="130" cy="130" r="96" fill="none" stroke="#1E3278" stroke-width="1.8"></circle>
+                    <text x="130" y="168" text-anchor="middle" fill="#1E3278" fill-opacity="0.6" font-family="Patrick Hand, sans-serif" font-size="14">AM</text>
+                    <g id="clock-hands-am"></g>
+                  </svg>
+                </div>
+
+                <!-- Back Side: PM (12:00 - 24:00) -->
+                <div class="coin-face coin-face-back">
+                  <svg id="clock-svg-pm" viewBox="0 0 260 260" class="w-full h-full" role="img" aria-label="Afternoon PM 12-hour analog schedule clock">
+                    <g id="clock-weather-halo-pm"><path d="M130.00,3.00 A127,127 0 0,1 239.99,66.50 L213.57,81.75 A96.5,96.5 0 0,0 130.00,33.50 Z" fill="#E5BC63" fill-opacity="0.18" stroke="#1E3278" stroke-opacity="0.08" stroke-width="0.8" class="cursor-pointer"></path><g transform="translate(186.5, 32.1) scale(0.95)" stroke="#1E3278" stroke-opacity="0.42" fill="none" stroke-linecap="round" stroke-linejoin="round" class="pointer-events-none"><circle cx="0" cy="0" r="2.6"></circle><path d="M0,-5.2 V-4 M0,4 V5.2 M-5.2,0 H-4 M4,0 H5.2 M-3.6,-3.6 L-2.7,-2.7 M2.7,2.7 L3.6,3.6 M3.6,-3.6 L2.7,-2.7 M-2.7,2.7 L-3.6,3.6" stroke-width="1.1"></path></g><path d="M239.99,66.50 A127,127 0 0,1 239.99,193.50 L213.57,178.25 A96.5,96.5 0 0,0 213.57,81.75 Z" fill="#E5BC63" fill-opacity="0.18" stroke="#1E3278" stroke-opacity="0.08" stroke-width="0.8" class="cursor-pointer"></path><g transform="translate(243.0, 130.0) scale(0.95)" stroke="#1E3278" stroke-opacity="0.42" fill="none" stroke-linecap="round" stroke-linejoin="round" class="pointer-events-none"><circle cx="1.8" cy="-1.8" r="2"></circle><path d="M-4,2.5 H2.5 A2,2 0 0 0 2.5,-1.5 A2.6,2.6 0 0 0 -2.5,-0.5 A1.8,1.8 0 0 0 -4,2.5 Z"></path></g><path d="M239.99,193.50 A127,127 0 0,1 130.00,257.00 L130.00,226.50 A96.5,96.5 0 0,0 213.57,178.25 Z" fill="#8ABCE2" fill-opacity="0.18" stroke="#1E3278" stroke-opacity="0.08" stroke-width="0.8" class="cursor-pointer"></path><g transform="translate(186.5, 227.9) scale(0.95)" stroke="#1E3278" stroke-opacity="0.42" fill="none" stroke-linecap="round" stroke-linejoin="round" class="pointer-events-none"><path d="M-4,0.5 H3.4 A1.8,1.8 0 0 0 3.4,-3 A2.5,2.5 0 0 0 -1.6,-3.2 A2,2 0 0 0 -4,0.5 Z"></path><path d="M-2,2.5 L-2.8,4.6 M0.5,2.5 L-0.3,4.6 M3,2.5 L2.2,4.6" stroke-width="1.15"></path></g><path d="M130.00,257.00 A127,127 0 0,1 20.01,193.50 L46.43,178.25 A96.5,96.5 0 0,0 130.00,226.50 Z" fill="#8DA4D0" fill-opacity="0.18" stroke="#1E3278" stroke-opacity="0.08" stroke-width="0.8" class="cursor-pointer"></path><g transform="translate(73.5, 227.9) scale(0.95)" stroke="#1E3278" stroke-opacity="0.42" fill="none" stroke-linecap="round" stroke-linejoin="round" class="pointer-events-none"><path d="M-4,0.5 H3.4 A1.8,1.8 0 0 0 3.4,-3 A2.5,2.5 0 0 0 -1.6,-3.2 A2,2 0 0 0 -4,0.5 Z"></path><path d="M-2,2.5 L-2.8,4.6 M0.5,2.5 L-0.3,4.6 M3,2.5 L2.2,4.6" stroke-width="1.15"></path></g><path d="M20.01,193.50 A127,127 0 0,1 20.01,66.50 L46.43,81.75 A96.5,96.5 0 0,0 46.43,178.25 Z" fill="#8DA4D0" fill-opacity="0.18" stroke="#1E3278" stroke-opacity="0.08" stroke-width="0.8" class="cursor-pointer"></path><g transform="translate(17.0, 130.0) scale(0.95)" stroke="#1E3278" stroke-opacity="0.42" fill="none" stroke-linecap="round" stroke-linejoin="round" class="pointer-events-none"><path d="M0,-4.5 V4.5 M-3.9,-2.2 L3.9,2.2 M-3.9,2.2 L3.9,-2.2" stroke-width="1.1"></path><circle cx="0" cy="0" r="1" fill="#1E3278" stroke="none"></circle></g><path d="M20.01,66.50 A127,127 0 0,1 130.00,3.00 L130.00,33.50 A96.5,96.5 0 0,0 46.43,81.75 Z" fill="#9CC3E6" fill-opacity="0.18" stroke="#1E3278" stroke-opacity="0.08" stroke-width="0.8" class="cursor-pointer"></path><g transform="translate(73.5, 32.1) scale(0.95)" stroke="#1E3278" stroke-opacity="0.42" fill="none" stroke-linecap="round" stroke-linejoin="round" class="pointer-events-none"><path d="M0,-4.5 V4.5 M-3.9,-2.2 L3.9,2.2 M-3.9,2.2 L3.9,-2.2" stroke-width="1.1"></path><circle cx="0" cy="0" r="1" fill="#1E3278" stroke="none"></circle></g></g>
+                    <circle cx="130" cy="130" r="96" fill="#FAF6ED" fill-opacity="0.92" stroke="#1E3278" stroke-width="1.8"></circle>
+                    <g id="clock-wedges-pm"><path d="M130,130 L130.00,34.00 A96,96 0 0,1 154.85,37.27 Z" fill="#E5BC63" fill-opacity="1" stroke="#1E3278" stroke-width="1.4" class="cursor-grab active:cursor-grabbing"></path><path d="M130,130 L158.87,38.44 A96,96 0 0,1 166.74,41.31 Z" fill="#D87A70" fill-opacity="1" stroke="#1E3278" stroke-width="1.1" class="cursor-grab active:cursor-grabbing"></path><path d="M130,130 L178.00,46.86 A96,96 0 0,1 208.64,74.94 Z" fill="#E5BC63" fill-opacity="1" stroke="#1E3278" stroke-width="1.4" class="cursor-grab active:cursor-grabbing"></path><path d="M130,130 L213.14,82.00 A96,96 0 0,1 206.16,188.44 Z" fill="#8ABCE2" fill-opacity="1" stroke="#1E3278" stroke-width="1.4" class="cursor-grab active:cursor-grabbing"></path><path d="M130,130 L197.88,197.88 A96,96 0 0,1 170.57,217.01 Z" fill="#E5BC63" fill-opacity="1" stroke="#1E3278" stroke-width="1.4" class="cursor-grab active:cursor-grabbing"></path><path d="M130,130 L170.57,217.01 A96,96 0 0,1 162.83,220.21 Z" fill="#E5BC63" fill-opacity="0.42" stroke="#1E3278" stroke-width="1.1" stroke-dasharray="4 3" stroke-opacity="0.68" class="cursor-grab active:cursor-grabbing"></path><path d="M197.88,197.88 A96,96 0 0,1 162.83,220.21" fill="none" stroke="#1E3278" stroke-width="3.2" stroke-linecap="round" class="pointer-events-none"></path><path d="M130,130 L154.85,222.73 A96,96 0 0,1 105.15,222.73 Z" fill="#DF8578" fill-opacity="0.24" stroke="#1E3278" stroke-width="1.4" stroke-dasharray="4 3" stroke-opacity="0.68" class="cursor-grab active:cursor-grabbing"></path><path d="M130,130 L101.13,221.56 A96,96 0 0,1 93.26,218.69 Z" fill="#8DA4D0" fill-opacity="0.24" stroke="#1E3278" stroke-width="1.1" stroke-dasharray="4 3" stroke-opacity="0.68" class="cursor-grab active:cursor-grabbing"></path><path d="M130,130 L62.12,197.88 A96,96 0 0,1 39.79,162.83 Z" fill="#D87A70" fill-opacity="0.24" stroke="#1E3278" stroke-width="1.4" stroke-dasharray="4 3" stroke-opacity="0.68" class="cursor-grab active:cursor-grabbing"></path><path d="M130,130 L37.27,154.85 A96,96 0 0,1 46.86,82.00 Z" fill="#8ABCE2" fill-opacity="0.24" stroke="#1E3278" stroke-width="1.4" stroke-dasharray="4 3" stroke-opacity="0.68" class="cursor-grab active:cursor-grabbing"></path><path d="M130,130 L53.84,71.56 A96,96 0 0,1 89.43,42.99 Z" fill="#8DA4D0" fill-opacity="0.24" stroke="#1E3278" stroke-width="1.4" stroke-dasharray="4 3" stroke-opacity="0.68" class="cursor-grab active:cursor-grabbing"></path></g>
+                    <g id="clock-ticks-pm"><line x1="130.0" y1="42.0" x2="130.0" y2="31.5" stroke="#1E3278" stroke-width="2" stroke-linecap="round"></line><line x1="175.8" y1="50.8" x2="178.0" y2="46.9" stroke="#1E3278" stroke-width="1.2" stroke-linecap="round"></line><line x1="209.2" y1="84.3" x2="213.1" y2="82.0" stroke="#1E3278" stroke-width="1.2" stroke-linecap="round"></line><line x1="218.0" y1="130.0" x2="228.5" y2="130.0" stroke="#1E3278" stroke-width="2" stroke-linecap="round"></line><line x1="209.2" y1="175.8" x2="213.1" y2="178.0" stroke="#1E3278" stroke-width="1.2" stroke-linecap="round"></line><line x1="175.8" y1="209.2" x2="178.0" y2="213.1" stroke="#1E3278" stroke-width="1.2" stroke-linecap="round"></line><line x1="130.0" y1="218.0" x2="130.0" y2="228.5" stroke="#1E3278" stroke-width="2" stroke-linecap="round"></line><line x1="84.3" y1="209.2" x2="82.0" y2="213.1" stroke="#1E3278" stroke-width="1.2" stroke-linecap="round"></line><line x1="50.8" y1="175.8" x2="46.9" y2="178.0" stroke="#1E3278" stroke-width="1.2" stroke-linecap="round"></line><line x1="42.0" y1="130.0" x2="31.5" y2="130.0" stroke="#1E3278" stroke-width="2" stroke-linecap="round"></line><line x1="50.8" y1="84.3" x2="46.9" y2="82.0" stroke="#1E3278" stroke-width="1.2" stroke-linecap="round"></line><line x1="84.2" y1="50.8" x2="82.0" y2="46.9" stroke="#1E3278" stroke-width="1.2" stroke-linecap="round"></line></g>
+                    <g id="clock-inner-pm"><g transform="translate(171.9, 84.3) scale(1.05)" stroke="#1E3278" stroke-width="1.6" stroke-opacity="1" fill="none" stroke-linecap="round" stroke-linejoin="round" class="pointer-events-none"><path d="M-3,-6 V0 A2,2 0 0,0 1,0 V-6 M-1,-6 V6"></path><path d="M4,-6 V6 M4,-6 C6,-4 6,-1 4,0"></path></g><g transform="translate(191.9, 134.1) scale(1.05)" stroke="#1E3278" stroke-width="1.6" stroke-opacity="1" fill="none" stroke-linecap="round" stroke-linejoin="round" class="pointer-events-none"><rect x="-7" y="-5" width="14" height="9" rx="1.2"></rect><path d="M-9,6 H9"></path><path d="M-2.5,-2 L-4,-0.5 L-2.5,1 M2.5,-2 L4,-0.5 L2.5,1 M0.7,-2.3 L-0.7,1.3" stroke-width="1.2"></path></g><g transform="translate(163.3, 182.3) scale(1.05)" stroke="#1E3278" stroke-width="1.9" stroke-opacity="1" fill="none" stroke-linecap="round" stroke-linejoin="round" class="pointer-events-none"><path d="M-2,4 V-5 L5,-6.5 V2.5"></path><circle cx="-4" cy="4.5" r="2"></circle><circle cx="3" cy="3" r="2"></circle></g><g transform="translate(130.0, 192.0) scale(1.05)" stroke="#1E3278" stroke-width="1.6" stroke-opacity="0.62" fill="none" stroke-linecap="round" stroke-linejoin="round" class="pointer-events-none"><path d="M-4,-3 V3 M4,-3 V3 M-6,-1.8 V1.8 M6,-1.8 V1.8 M-4,0 H4"></path></g><g transform="translate(77.7, 163.3) scale(1.05)" stroke="#1E3278" stroke-width="1.6" stroke-opacity="0.62" fill="none" stroke-linecap="round" stroke-linejoin="round" class="pointer-events-none"><path d="M-3,-6 V0 A2,2 0 0,0 1,0 V-6 M-1,-6 V6"></path><path d="M4,-6 V6 M4,-6 C6,-4 6,-1 4,0"></path></g><g transform="translate(68.5, 121.9) scale(1.05)" stroke="#1E3278" stroke-width="1.6" stroke-opacity="0.62" fill="none" stroke-linecap="round" stroke-linejoin="round" class="pointer-events-none"><rect x="-7" y="-4" width="14" height="8" rx="4"></rect><path d="M-4,-1.5 V1.5 M-5.5,0 H-2.5"></path><circle cx="3" cy="-1" r="0.8" fill="#1E3278" stroke="none"></circle><circle cx="4.8" cy="1" r="0.8" fill="#1E3278" stroke="none"></circle></g><g transform="translate(91.2, 81.6) scale(1.05)" stroke="#1E3278" stroke-width="1.6" stroke-opacity="0.62" fill="none" stroke-linecap="round" stroke-linejoin="round" class="pointer-events-none"><path d="M-6,-4 C-4,-4.7 -1.5,-4.7 0,-3 C1.5,-4.7 4,-4.7 6,-4 V4 C4,3.3 1.5,3.3 0,5 C-1.5,3.3 -4,3.3 -6,4 Z"></path><path d="M0,-3 V5"></path></g></g>
+                    <g id="clock-outer-pm"><polyline points="142.5,34.8 143.6,26.9 137.5,15.2" fill="none" stroke="#1E3278" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"></polyline><circle cx="142.5" cy="34.8" r="2" fill="#1E3278"></circle><g transform="translate(137.5, 15.2)" class="cursor-grab active:cursor-grabbing"><circle r="10.5" fill="#FAF6ED" stroke="#1E3278" stroke-width="1.4"></circle><circle r="9" fill="#E5BC63" fill-opacity="0.85"></circle><g transform="scale(0.82)" stroke="#1E3278" stroke-width="1.7" fill="none" stroke-linecap="round" stroke-linejoin="round"><rect x="-7" y="-5" width="14" height="9" rx="1.2"></rect><path d="M-9,6 H9"></path><path d="M-2.5,-2 L-4,-0.5 L-2.5,1 M2.5,-2 L4,-0.5 L2.5,1 M0.7,-2.3 L-0.7,1.3" stroke-width="1.2"></path></g></g><polyline points="162.8,39.8 165.6,32.3 176.3,24.7" fill="none" stroke="#1E3278" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"></polyline><circle cx="162.8" cy="39.8" r="2" fill="#1E3278"></circle><g transform="translate(176.3, 24.7)" class="cursor-grab active:cursor-grabbing"><circle r="10.5" fill="#FAF6ED" stroke="#1E3278" stroke-width="1.4"></circle><circle r="9" fill="#D87A70" fill-opacity="0.85"></circle><g transform="scale(0.82)" stroke="#1E3278" stroke-width="1.7" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M-5,-2 H4 V2.5 A4,4 0 0,1 0,6.5 H-1 A4,4 0 0,1 -5,2.5 Z"></path><path d="M4,-0.5 H5.8 A1.6,1.6 0 0,1 5.8,2.5 H4"></path><path d="M-2,-5.5 C-2,-4.3 -1,-4 -1,-3 M1,-5.5 C1,-4.3 2,-4 2,-3" stroke-width="1.2"></path></g></g><polyline points="97.2,220.2 94.4,227.7 90.7,238.1" fill="none" stroke="#1E3278" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="3 2" stroke-opacity="0.65"></polyline><circle cx="97.2" cy="220.2" r="2" fill="#1E3278" fill-opacity="0.65"></circle><g transform="translate(90.7, 238.1)" class="cursor-grab active:cursor-grabbing" opacity="0.72"><circle r="10.5" fill="#FAF6ED" stroke="#1E3278" stroke-width="1.4" stroke-dasharray="3 2"></circle><circle r="9" fill="#8DA4D0" fill-opacity="0.25"></circle><g transform="scale(0.82)" stroke="#1E3278" stroke-width="1.7" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M-6,-4 C-4,-4.7 -1.5,-4.7 0,-3 C1.5,-4.7 4,-4.7 6,-4 V4 C4,3.3 1.5,3.3 0,5 C-1.5,3.3 -4,3.3 -6,4 Z"></path><path d="M0,-3 V5"></path></g></g></g>
+                    <circle cx="130" cy="130" r="96" fill="none" stroke="#1E3278" stroke-width="1.8"></circle>
+                    <text x="130" y="168" text-anchor="middle" fill="#1E3278" fill-opacity="0.6" font-family="Patrick Hand, sans-serif" font-size="14">PM</text>
+                    <g id="clock-hands-pm"><line x1="125.8" y1="120.9" x2="151.1" y2="175.3" stroke="#1E3278" stroke-width="3.5" stroke-linecap="round"></line><line x1="117.9" y1="137.0" x2="194.1" y2="93.0" stroke="#1E3278" stroke-width="2.3" stroke-linecap="round"></line><circle cx="130" cy="130" r="4.8" fill="#1E3278" stroke="#FAF6ED" stroke-width="1.5"></circle></g>
+                  </svg>
+                </div>
+              </div>
+            </div>
+
+            <!-- Subtle Flip Pill Indicator -->
+            <button type="button" id="coin-flip-pill" class="inline-flex items-center gap-gutter-xs px-gutter-sm py-0.5 rounded-full border border-ink-navy/60 bg-paper-cream/80 text-ink-navy hover:bg-light-surface-container-low transition-colors duration-state-change">
+              <span id="coin-mode-label" data-design-text-token="label-sm" class="font-label text-label-sm leading-none">PM • Afternoon</span>
+              <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M3 12a9 9 0 0 1 15-6.7L21 8"></path>
+                <path d="M21 3v5h-5"></path>
+                <path d="M21 12a9 9 0 0 1-15 6.7L3 16"></path>
+                <path d="M3 21v-5h5"></path>
+              </svg>
+            </button>
+
+            <!-- Selected Activity Duration Bar (shown when a wedge/badge is selected) -->
+            <div id="selected-block-bar" class="hidden items-center gap-1 px-2 py-0.5 rounded-full border border-ink-navy bg-paper-cream text-ink-navy">
+              <span id="selected-block-label" data-design-text-token="label-sm" class="font-label text-label-sm leading-none tabular-nums">Coding • 09:00–12:00 (3h)</span>
+              <button type="button" onclick="adjustSelectedDuration(-15)" aria-label="Decrease activity duration by 15 minutes" class="px-1 rounded border border-ink-navy/40 font-label text-label-sm leading-none hover:bg-light-surface-container-low">-15m</button>
+              <button type="button" onclick="adjustSelectedDuration(15)" aria-label="Increase activity duration by 15 minutes" class="px-1 rounded border border-ink-navy/40 font-label text-label-sm leading-none hover:bg-light-surface-container-low">+15m</button>
+              <button type="button" id="selected-reset-btn" onclick="resetSelectedPreview()" aria-label="Reset to original schedule" class="hidden px-1 rounded border border-ink-navy/40 font-label text-label-sm leading-none hover:bg-light-surface-container-low">Reset</button>
+              <button type="button" onclick="clearSelectedBlock()" aria-label="Done editing activity" class="px-1.5 rounded bg-ink-navy text-light-on-primary font-label text-label-sm leading-none">Done</button>
+            </div>
+            <div id="schedule-impact-bar" class="hidden items-center gap-1 px-2 py-0.5 rounded-full border border-ink-navy/40 bg-paper-cream/90 text-ink-navy">
+              <span id="schedule-impact-text" data-design-text-token="label-sm" class="font-label text-label-sm leading-none">Bedtime 24:00 • On schedule</span>
+            </div>
+          </div>
+
+          <!-- Right Card: Compact Water, Caffeine, Cigarettes (icon-only, tactile editable) -->
+          <div class="sketch-border capsule-ambient-glow rounded-lg bg-paper-cream/70 h-44 py-2 px-0.5 flex flex-col justify-between text-center">
+            <!-- Water -->
+            <button type="button" onclick="quickLog(&#39;water&#39;)" aria-label="Tap to edit water" class="relative w-full flex flex-col items-center pb-1.5 border-b border-ink-navy/35 min-w-0 rounded-t hover:bg-light-surface-container-low/70 active:scale-95 transition-all duration-state-change">
+              <svg class="w-2.5 h-2.5 text-ink-navy/55 absolute top-0 right-0.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"></path>
+              </svg>
+              <svg class="w-4 h-4 text-ink-navy shrink-0 mb-1" viewBox="0 0 24 24" fill="#9CC3E6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 2.5C12 2.5 5.5 10.5 5.5 15a6.5 6.5 0 0 0 13 0c0-4.5-6.5-12.5-6.5-12.5z"></path>
+              </svg>
+              <span id="water-val" data-design-text-token="label-sm" class="font-label text-label-sm text-ink-navy tabular-nums leading-tight border-b border-dashed border-ink-navy/55 px-0.5">1.2/2.5L</span>
+            </button>
+
+            <!-- Caffeine -->
+            <button type="button" onclick="quickLog(&#39;caffeine&#39;)" aria-label="Tap to edit caffeine" class="relative w-full flex flex-col items-center pb-1.5 border-b border-ink-navy/35 min-w-0 hover:bg-light-surface-container-low/70 active:scale-95 transition-all duration-state-change">
+              <svg class="w-2.5 h-2.5 text-ink-navy/55 absolute top-0 right-0.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"></path>
+              </svg>
+              <svg class="w-4 h-4 text-ink-navy shrink-0 mb-1" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M4 9h12v7a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4V9z" fill="#8DA4D0" fill-opacity="0.35"></path>
+                <path d="M16 11h2a2 2 0 0 1 0 4h-2"></path>
+                <path d="M8 4c0 1.5 1 2 1 3M12 4c0 1.5 1 2 1 3"></path>
+              </svg>
+              <span id="caffeine-val" data-design-text-token="label-sm" class="font-label text-label-sm text-ink-navy tabular-nums leading-tight border-b border-dashed border-ink-navy/55 px-0.5">2 / 4</span>
+            </button>
+
+            <!-- Cigarettes -->
+            <button type="button" onclick="quickLog(&#39;cig&#39;)" aria-label="Tap to edit cigarettes" class="relative w-full flex flex-col items-center min-w-0 rounded-b hover:bg-light-surface-container-low/70 active:scale-95 transition-all duration-state-change">
+              <svg class="w-2.5 h-2.5 text-ink-navy/55 absolute top-0 right-0.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"></path>
+              </svg>
+              <svg class="w-4 h-4 text-ink-navy shrink-0 mb-1" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="9"></circle>
+                <path d="M6.5 13h11M6 6l12 12"></path>
+              </svg>
+              <span id="cig-val" data-design-text-token="label-sm" class="font-label text-label-sm text-ink-navy tabular-nums leading-tight border-b border-dashed border-ink-navy/55 px-0.5">1 / 5</span>
+            </button>
+          </div>
+
+        </section>
+
+        <!-- Upcoming Activities Card -->
+        <!-- COMPONENT: card-elevated -->
+        <article data-component-id="card-elevated" data-component-type="card" data-component-variant="outlined" class="sketch-border rounded-lg bg-paper-cream/70 p-gutter-md flex flex-col gap-gutter-sm">
+          <header class="flex items-center justify-between">
+            <div class="flex items-center gap-gutter-sm">
+              <svg class="w-5 h-5 text-ink-navy shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="5" cy="7" r="1.2" fill="currentColor"></circle>
+                <circle cx="5" cy="12" r="1.2" fill="currentColor"></circle>
+                <circle cx="5" cy="17" r="1.2" fill="currentColor"></circle>
+                <path d="M9 7h11M9 12h11M9 17h11"></path>
+              </svg>
+              <h2 data-design-text-token="title-md" class="font-title text-title-md text-ink-navy">Upcoming Activities</h2>
+            </div>
+            <a href="#activities" class="font-body text-body-md text-ink-navy hover:underline">
+              <span data-design-text-token="body-md">See more &gt;</span>
+            </a>
+          </header>
+
+          <!-- COMPONENT: list-leading-icon -->
+          <ul id="activities-list" data-component-id="list-leading-icon" data-component-type="list" data-component-variant="with-leading-icon" class="flex flex-col gap-gutter-sm max-h-44 overflow-y-auto pr-1 sketch-scroll">
+            <!-- Activity 1: Language (Metro) -->
+            <li class="flex items-center gap-gutter-sm">
+              <button type="button" aria-label="Toggle Language complete" aria-pressed="false" onclick="toggleActivity(this)" class="activity-check w-5 h-5 rounded-full border border-ink-navy shrink-0 flex items-center justify-center transition-colors duration-state-change"></button>
+              <svg class="w-7 h-7 text-ink-navy shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M2 5c3-1 6.5-1 10 1.5C15.5 4 19 4 22 5v12c-3-1-6.5-1-10 1.5C8.5 16 5 16 2 17V5z" fill="#9CC3E6" fill-opacity="0.25"></path>
+                <path d="M12 6.5v12"></path>
+              </svg>
+              <div class="flex-1 flex flex-col gap-0.5 min-w-0">
+                <div class="flex items-center justify-between">
+                  <span data-design-text-token="body-lg" class="font-body text-body-lg text-ink-navy">Language (Metro 06:45)</span>
+                  <span data-design-text-token="body-md" class="font-body text-body-md text-ink-navy tabular-nums">1h</span>
+                </div>
+                <div class="w-full h-2 rounded-full sketch-progress-track overflow-hidden">
+                  <div class="h-full rounded-full" style="width: 100%; background-color: #8ABCE2;"></div>
+                </div>
+              </div>
+            </li>
+
+            <!-- Activity 2: Coding -->
+            <li class="flex items-center gap-gutter-sm">
+              <button type="button" aria-label="Toggle Coding complete" aria-pressed="false" onclick="toggleActivity(this)" class="activity-check w-5 h-5 rounded-full border border-ink-navy shrink-0 flex items-center justify-center transition-colors duration-state-change"></button>
+              <svg class="w-7 h-7 text-ink-navy shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3" y="4" width="18" height="12" rx="1.5" fill="#E5BC63" fill-opacity="0.3"></rect>
+                <path d="M1 19h22"></path>
+                <path d="M9 8l-2 2 2 2M15 8l2 2-2 2M13 7.5l-2 5" stroke-width="1.3"></path>
+              </svg>
+              <div class="flex-1 flex flex-col gap-0.5 min-w-0">
+                <div class="flex items-center justify-between">
+                  <span data-design-text-token="body-lg" class="font-body text-body-lg text-ink-navy">Coding (Work)</span>
+                  <span data-design-text-token="body-md" class="font-body text-body-md text-ink-navy tabular-nums">3h 30m</span>
+                </div>
+                <div class="w-full h-2 rounded-full sketch-progress-track overflow-hidden">
+                  <div class="h-full rounded-full" style="width: 65%; background-color: #E5BC63;"></div>
+                </div>
+              </div>
+            </li>
+
+            <!-- Activity 3: Workout -->
+            <li class="flex items-center gap-gutter-sm">
+              <button type="button" aria-label="Toggle Workout complete" aria-pressed="false" onclick="toggleActivity(this)" class="activity-check w-5 h-5 rounded-full border border-ink-navy shrink-0 flex items-center justify-center transition-colors duration-state-change"></button>
+              <svg class="w-7 h-7 text-ink-navy shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M6 7v10M18 7v10M3 9v6M21 9v6M6 12h12"></path>
+              </svg>
+              <div class="flex-1 flex flex-col gap-0.5 min-w-0">
+                <div class="flex items-center justify-between">
+                  <span data-design-text-token="body-lg" class="font-body text-body-lg text-ink-navy">Workout (17:30)</span>
+                  <span data-design-text-token="body-md" class="font-body text-body-md text-ink-navy tabular-nums">1h</span>
+                </div>
+                <div class="w-full h-2 rounded-full sketch-progress-track overflow-hidden">
+                  <div class="h-full rounded-full" style="width: 35%; background-color: #DF8578;"></div>
+                </div>
+              </div>
+            </li>
+
+            <!-- Add New Activity Row -->
+            <li id="add-new-row">
+              <button type="button" onclick="toggleAddForm()" class="w-full flex items-center gap-gutter-sm py-1 px-1 rounded-md border border-dashed border-ink-navy/50 hover:bg-light-surface-container-low/60 text-ink-navy transition-colors duration-state-change">
+                <span class="w-5 h-5 rounded-full border border-dashed border-ink-navy flex items-center justify-center shrink-0">
+                  <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M12 5v14M5 12h14"></path>
+                  </svg>
+                </span>
+                <span data-design-text-token="body-lg" class="font-body text-body-lg text-ink-navy">Add new</span>
+                <span data-design-text-token="label-sm" class="ml-auto font-label text-label-sm text-ink-navy/70">+ Schedule</span>
+              </button>
+            </li>
+          </ul>
+
+          <!-- Inline Add Activity Form (toggled by Add new) -->
+          <form id="add-activity-form" onsubmit="addCustomActivity(event)" class="hidden pt-gutter-xs border-t border-dashed border-ink-navy/40 flex flex-col gap-gutter-xs">
+            <div class="grid grid-cols-[1fr_auto_auto] gap-1.5 items-center">
+              <input id="new-act-title" type="text" required placeholder="Activity name..." class="min-w-0 px-2 py-1 rounded border border-ink-navy/60 bg-paper-cream text-ink-navy font-body text-body-md focus:outline-none focus:border-ink-navy focus-visible:ring-2 focus-visible:ring-ink-navy">
+              <input id="new-act-start" type="time" required value="15:00" aria-label="Start time" class="px-1.5 py-1 rounded border border-ink-navy/60 bg-paper-cream text-ink-navy font-label text-label-sm focus:outline-none focus:border-ink-navy focus-visible:ring-2 focus-visible:ring-ink-navy">
+              <input id="new-act-end" type="time" required value="15:45" aria-label="End time" class="px-1.5 py-1 rounded border border-ink-navy/60 bg-paper-cream text-ink-navy font-label text-label-sm focus:outline-none focus:border-ink-navy focus-visible:ring-2 focus-visible:ring-ink-navy">
+            </div>
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-1.5" role="radiogroup" aria-label="Activity color">
+                <button type="button" onclick="pickColor(this, &#39;#E5BC63&#39;)" data-color="#E5BC63" aria-label="Matte yellow" class="color-swatch w-5 h-5 rounded-full border-2 border-ink-navy" style="background-color:#E5BC63"></button>
+                <button type="button" onclick="pickColor(this, &#39;#D87A70&#39;)" data-color="#D87A70" aria-label="Matte red" class="color-swatch w-5 h-5 rounded-full border border-ink-navy/50" style="background-color:#D87A70"></button>
+                <button type="button" onclick="pickColor(this, &#39;#8ABCE2&#39;)" data-color="#8ABCE2" aria-label="Matte sky blue" class="color-swatch w-5 h-5 rounded-full border border-ink-navy/50" style="background-color:#8ABCE2"></button>
+                <button type="button" onclick="pickColor(this, &#39;#8DA4D0&#39;)" data-color="#8DA4D0" aria-label="Matte periwinkle" class="color-swatch w-5 h-5 rounded-full border border-ink-navy/50" style="background-color:#8DA4D0"></button>
+              </div>
+              <div class="flex items-center gap-1.5">
+                <button type="button" onclick="toggleAddForm(false)" class="px-2 py-0.5 rounded border border-ink-navy/40 font-label text-label-sm text-ink-navy">Cancel</button>
+                <button type="submit" class="px-2.5 py-0.5 rounded bg-ink-navy text-light-on-primary font-label text-label-sm">Add</button>
+              </div>
+            </div>
+          </form>
+        </article>
+
+        <!-- Quick-Log Strip: Water | Cigarette | Coffee | + Customize -->
+        <section id="quick-log-strip" aria-label="Quick log habits" class="flex items-center justify-around py-gutter-xs"><button type="button" onclick="quickLog(&#39;cig&#39;)" aria-label="Log cigarette" class="flex-1 flex items-center justify-center py-gutter-xs text-ink-navy hover:opacity-75 active:scale-95 transition-transform duration-state-change"><svg class="w-8 h-7" viewBox="0 0 28 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="14" width="21" height="4" rx="1"></rect><line x1="7" y1="14" x2="7" y2="18"></line><path d="M20 11c0-2 2-2.5 2-4.5M23.5 11c0-2 2-2.5 2-4.5"></path></svg></button><div class="w-px h-6 bg-ink-navy/60" aria-hidden="true"></div><button type="button" onclick="quickLog(&#39;caffeine&#39;)" aria-label="Log coffee" class="flex-1 flex items-center justify-center py-gutter-xs text-ink-navy hover:opacity-75 active:scale-95 transition-transform duration-state-change"><svg class="w-7 h-7" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 10h11v6a5 5 0 0 1-5 5h-1a5 5 0 0 1-5-5v-6z" fill="#8DA4D0" fill-opacity="0.35"></path><path d="M16 11.5h2.2a2 2 0 0 1 0 4H16"></path><path d="M8.5 4.5c0 1.5 1 2 1 3.5M12.5 4.5c0 1.5 1 2 1 3.5"></path></svg></button><div class="w-px h-6 bg-ink-navy/60" aria-hidden="true"></div><button type="button" onclick="quickLog(&#39;water&#39;)" aria-label="Log 250ml water" class="flex-1 flex items-center justify-center py-gutter-xs text-ink-navy hover:opacity-75 active:scale-95 transition-transform duration-state-change"><svg class="w-7 h-7" viewBox="0 0 24 24" fill="#9CC3E6" fill-opacity="0.7" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.5C12 2.5 5.5 10.5 5.5 15a6.5 6.5 0 0 0 13 0c0-4.5-6.5-12.5-6.5-12.5z"></path></svg></button><div class="w-px h-6 bg-ink-navy/60" aria-hidden="true"></div><a href="../quick-log-customize/QuickLogCustomize.html" aria-label="Customize quick-log icons" class="flex-1 flex items-center justify-center py-gutter-xs text-ink-navy hover:opacity-75 active:scale-95 transition-transform duration-state-change"><span class="w-7 h-7 rounded-full border border-dashed border-ink-navy flex items-center justify-center"><svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg></span></a></section>
+
+        <!-- Your Goals Card -->
+        <article data-component-id="card-goals" data-component-type="card" data-component-variant="outlined" class="sketch-border rounded-lg bg-paper-cream/70 p-gutter-md flex flex-col gap-gutter-sm">
+          <header class="flex items-center justify-between">
+            <div class="flex items-center gap-gutter-sm">
+              <svg class="w-5 h-5 text-ink-navy shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="9"></circle>
+                <circle cx="12" cy="12" r="5"></circle>
+                <circle cx="12" cy="12" r="1.5" fill="currentColor"></circle>
+                <path d="M15 9l5-5"></path>
+              </svg>
+              <h2 data-design-text-token="title-md" class="font-title text-title-md text-ink-navy">Your Goals</h2>
+            </div>
+            <a href="#goals" class="font-body text-body-md text-ink-navy hover:underline">
+              <span data-design-text-token="body-md">See all &gt;</span>
+            </a>
+          </header>
+
+          <div class="grid grid-cols-4 gap-gutter-xs items-start pt-gutter-xs">
+            <!-- Goal 1: Music 70% -->
+            <div class="flex flex-col items-center gap-gutter-xs">
+              <div class="relative w-16 h-16 flex items-center justify-center">
+                <svg viewBox="0 0 72 72" class="w-full h-full -rotate-90" aria-hidden="true">
+                  <circle cx="36" cy="36" r="30" fill="none" stroke="#E8E0CE" stroke-width="6"></circle>
+                  <circle cx="36" cy="36" r="30" fill="none" stroke="#E5BC63" stroke-width="6" stroke-dasharray="188.5" stroke-dashoffset="56.5" stroke-linecap="round"></circle>
+                  <circle cx="36" cy="36" r="33" fill="none" stroke="#1E3278" stroke-width="1.1" stroke-opacity="0.7"></circle>
+                  <circle cx="36" cy="36" r="27" fill="none" stroke="#1E3278" stroke-width="1.1" stroke-opacity="0.7"></circle>
+                </svg>
+                <div class="absolute inset-0 flex flex-col items-center justify-center">
+                  <svg class="w-4 h-4 text-ink-navy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M9 18V5l10-2v13"></path>
+                    <circle cx="6.5" cy="18" r="2.5"></circle>
+                    <circle cx="16.5" cy="16" r="2.5"></circle>
+                  </svg>
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-ink-navy tabular-nums leading-none mt-0.5">70%</span>
+                </div>
+              </div>
+              <span data-design-text-token="body-md" class="font-body text-body-md text-ink-navy text-center">Music</span>
+            </div>
+
+            <!-- Goal 2: Language 45% -->
+            <div class="flex flex-col items-center gap-gutter-xs">
+              <div class="relative w-16 h-16 flex items-center justify-center">
+                <svg viewBox="0 0 72 72" class="w-full h-full -rotate-90" aria-hidden="true">
+                  <circle cx="36" cy="36" r="30" fill="none" stroke="#E8E0CE" stroke-width="6"></circle>
+                  <circle cx="36" cy="36" r="30" fill="none" stroke="#8ABCE2" stroke-width="6" stroke-dasharray="188.5" stroke-dashoffset="103.7" stroke-linecap="round"></circle>
+                  <circle cx="36" cy="36" r="33" fill="none" stroke="#1E3278" stroke-width="1.1" stroke-opacity="0.7"></circle>
+                  <circle cx="36" cy="36" r="27" fill="none" stroke="#1E3278" stroke-width="1.1" stroke-opacity="0.7"></circle>
+                </svg>
+                <div class="absolute inset-0 flex flex-col items-center justify-center">
+                  <svg class="w-4 h-4 text-ink-navy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M2 5c3-1 6.5-1 10 1.5C15.5 4 19 4 22 5v12c-3-1-6.5-1-10 1.5C8.5 16 5 16 2 17V5z"></path>
+                    <path d="M12 6.5v12"></path>
+                  </svg>
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-ink-navy tabular-nums leading-none mt-0.5">45%</span>
+                </div>
+              </div>
+              <span data-design-text-token="body-md" class="font-body text-body-md text-ink-navy text-center">Language</span>
+            </div>
+
+            <!-- Goal 3: Entertainment 60% -->
+            <div class="flex flex-col items-center gap-gutter-xs">
+              <div class="relative w-16 h-16 flex items-center justify-center">
+                <svg viewBox="0 0 72 72" class="w-full h-full -rotate-90" aria-hidden="true">
+                  <circle cx="36" cy="36" r="30" fill="none" stroke="#E8E0CE" stroke-width="6"></circle>
+                  <circle cx="36" cy="36" r="30" fill="none" stroke="#8DA4D0" stroke-width="6" stroke-dasharray="188.5" stroke-dashoffset="75.4" stroke-linecap="round"></circle>
+                  <circle cx="36" cy="36" r="33" fill="none" stroke="#1E3278" stroke-width="1.1" stroke-opacity="0.7"></circle>
+                  <circle cx="36" cy="36" r="27" fill="none" stroke="#1E3278" stroke-width="1.1" stroke-opacity="0.7"></circle>
+                </svg>
+                <div class="absolute inset-0 flex flex-col items-center justify-center">
+                  <svg class="w-4 h-4 text-ink-navy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="3" y="8" width="18" height="9" rx="4.5"></rect>
+                    <path d="M8 11v3M6.5 12.5h3"></path>
+                    <circle cx="15.5" cy="11.5" r="0.8" fill="currentColor"></circle>
+                    <circle cx="17.5" cy="13.5" r="0.8" fill="currentColor"></circle>
+                  </svg>
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-ink-navy tabular-nums leading-none mt-0.5">60%</span>
+                </div>
+              </div>
+              <span data-design-text-token="body-md" class="font-body text-body-md text-ink-navy text-center">Entertainment</span>
+            </div>
+
+            <!-- Goal 4: Fitness 30% -->
+            <div class="flex flex-col items-center gap-gutter-xs">
+              <div class="relative w-16 h-16 flex items-center justify-center">
+                <svg viewBox="0 0 72 72" class="w-full h-full -rotate-90" aria-hidden="true">
+                  <circle cx="36" cy="36" r="30" fill="none" stroke="#E8E0CE" stroke-width="6"></circle>
+                  <circle cx="36" cy="36" r="30" fill="none" stroke="#DF8578" stroke-width="6" stroke-dasharray="188.5" stroke-dashoffset="131.9" stroke-linecap="round"></circle>
+                  <circle cx="36" cy="36" r="33" fill="none" stroke="#1E3278" stroke-width="1.1" stroke-opacity="0.7"></circle>
+                  <circle cx="36" cy="36" r="27" fill="none" stroke="#1E3278" stroke-width="1.1" stroke-opacity="0.7"></circle>
+                </svg>
+                <div class="absolute inset-0 flex flex-col items-center justify-center">
+                  <svg class="w-4 h-4 text-ink-navy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M6 7v10M18 7v10M3 9v6M21 9v6M6 12h12"></path>
+                  </svg>
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-ink-navy tabular-nums leading-none mt-0.5">30%</span>
+                </div>
+              </div>
+              <span data-design-text-token="body-md" class="font-body text-body-md text-ink-navy text-center">Fitness</span>
+            </div>
+          </div>
+        </article>
+      </main>
+    </div>
+
+    <!-- Modern Floating AI Chat & Navigation Dock -->
+    <footer class="mt-gutter-md pt-gutter-xs flex flex-col gap-2">
+      <!-- AI Chat Input Pill -->
+      <form onsubmit="submitAiDockPrompt(event)" class="flex items-center gap-2 px-2 py-1.5 rounded-full border border-ink-navy/75 bg-paper-cream/95 shadow-sm">
+        <button type="button" onclick="openAiChatModal()" aria-label="Open AI assistant" class="w-7 h-7 rounded-full bg-ink-navy text-light-on-primary flex items-center justify-center shrink-0 hover:opacity-90 transition-opacity">
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3l1.8 4.6L18.5 9.5l-4.7 1.9L12 16l-1.8-4.6L5.5 9.5l4.7-1.9L12 3z"></path>
+            <path d="M19 16l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8.8-2z"></path>
+          </svg>
+        </button>
+        <input id="ai-dock-input" type="text" placeholder="Ask AI to plan, adjust, or log..." aria-label="Chat with AI assistant" class="flex-1 min-w-0 bg-transparent text-ink-navy placeholder:text-ink-navy/50 font-body text-body-md focus:outline-none focus-visible:ring-2 focus-visible:ring-ink-navy rounded px-1">
+        <button type="submit" aria-label="Send message to AI" class="w-7 h-7 rounded-full bg-ink-navy/10 hover:bg-ink-navy text-ink-navy hover:text-light-on-primary flex items-center justify-center shrink-0 transition-colors duration-state-change">
+          <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M5 12h14M13 6l6 6-6 6"></path>
+          </svg>
+        </button>
+      </form>
+
+      <!-- Edge-to-Edge Ultra-Low Minimal Dark Sphere-Arc Navigation Dial -->
+      <nav aria-label="Primary navigation" id="nav-sphere-dial" class="relative h-7 -mx-gutter-lg -mb-gutter-md w-[calc(100%+40px)] flex items-end justify-center select-none cursor-grab active:cursor-grabbing overflow-visible">
+        <svg id="nav-sphere-svg" viewBox="0 0 390 28" class="w-full h-7 overflow-visible" role="tablist" aria-label="Page switcher sphere">
+          <defs>
+            <radialGradient id="sphere-dome-grad" cx="50%" cy="10%" r="85%">
+              <stop offset="0%" stop-color="#284296"></stop>
+              <stop offset="65%" stop-color="#1E3278"></stop>
+              <stop offset="100%" stop-color="#152459"></stop>
+            </radialGradient>
+          </defs>
+          <!-- Full-Width Low-Profile Upper Dark Sphere Dome -->
+          <path d="M 0,28 A 880,880 0 0,1 390,28 Z" fill="url(#sphere-dome-grad)" stroke="#1E3278" stroke-width="1.4"></path>
+          <path d="M 12,28 A 872,872 0 0,1 378,28" fill="none" stroke="#FAF6ED" stroke-opacity="0.48" stroke-width="1.1" stroke-dasharray="3 3"></path>
+          <!-- Dynamic Rotating Circular Active Node at Apex -->
+          <g id="nav-sphere-nodes"><g transform="translate(195.0, 3.0) scale(1.00)" role="tab" aria-selected="true" aria-label="Home" class="cursor-pointer"><circle r="12.5" fill="#FAF6ED" stroke="#1E3278" stroke-width="1.6"></circle><g transform="translate(-8, -8) scale(0.67)" stroke="#1E3278" stroke-opacity="1" fill="none" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1v-9.5z" fill="currentColor"></path></g></g></g>
+        </svg>
+      </nav>
+    </footer>
+
+  </div>
+
+  <!-- Full-Screen Expanded Clock & Hourly Weather Overlay -->
+  <div id="clock-expanded-modal" class="fixed inset-0 z-50 hidden flex-col bg-paper-cream notebook-paper" role="dialog" aria-modal="true" aria-label="Expanded schedule clock and weather">
+    <div class="w-full max-w-md mx-auto h-full flex flex-col justify-between px-gutter-md py-gutter-md overflow-y-auto">
+      <!-- Top Bar: Location + AM/PM Switch + Close -->
+      <header class="flex items-center justify-between gap-gutter-sm border-b border-ink-navy/40 pb-gutter-sm">
+        <div class="flex items-center gap-1.5 min-w-0">
+          <svg class="w-4 h-4 text-ink-navy shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 21s-6-5.5-6-10a6 6 0 1 1 12 0c0 4.5-6 10-6 10z"></path>
+            <circle cx="12" cy="11" r="2.2"></circle>
+          </svg>
+          <div class="flex flex-col min-w-0">
+            <span data-design-text-token="title-md" class="font-title text-title-md text-ink-navy leading-tight">Tehran, IR</span>
+            <span id="expanded-now-weather" data-design-text-token="label-sm" class="font-label text-label-sm text-ink-navy/75 leading-none">Now • Sunny • 19°C</span>
+          </div>
+        </div>
+
+        <div class="flex items-center gap-gutter-xs shrink-0">
+          <button type="button" onclick="toggleExpandedPeriod()" class="inline-flex items-center gap-1 px-2 py-1 rounded-full border border-ink-navy/60 bg-paper-cream/85 text-ink-navy hover:bg-light-surface-container-low">
+            <span id="expanded-period-label" data-design-text-token="label-sm" class="font-label text-label-sm leading-none">PM • Afternoon</span>
+          </button>
+          <button type="button" onclick="closeClockExpanded()" aria-label="Close expanded clock" class="inline-flex items-center justify-center w-8 h-8 rounded-full border border-ink-navy/60 bg-paper-cream/85 text-ink-navy hover:bg-light-surface-container-low">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M18 6L6 18M6 6l12 12"></path>
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <!-- Enlarged Interactive Clock with Weather Halo -->
+      <div class="flex flex-col items-center justify-center gap-gutter-sm my-auto py-gutter-sm">
+        <div class="relative w-[320px] h-[320px] shrink-0 select-none">
+          <svg id="clock-svg-expanded" viewBox="0 0 260 260" class="w-full h-full" role="img" aria-label="Expanded interactive analog schedule clock with weather halo">
+            <g id="clock-weather-halo-expanded"></g>
+            <circle cx="130" cy="130" r="96" fill="#FAF6ED" fill-opacity="0.94" stroke="#1E3278" stroke-width="1.8"></circle>
+            <g id="clock-wedges-expanded"></g>
+            <g id="clock-ticks-expanded"></g>
+            <g id="clock-inner-expanded"></g>
+            <g id="clock-outer-expanded"></g>
+            <circle cx="130" cy="130" r="96" fill="none" stroke="#1E3278" stroke-width="1.8"></circle>
+            <text id="clock-period-text-expanded" x="130" y="168" text-anchor="middle" fill="#1E3278" fill-opacity="0.6" font-family="Patrick Hand, sans-serif" font-size="14">PM</text>
+            <g id="clock-hands-expanded"></g>
+          </svg>
+        </div>
+
+        <!-- Expanded Selected Activity Bar -->
+        <div id="expanded-selected-bar" class="hidden items-center gap-1 px-2.5 py-1 rounded-full border border-ink-navy bg-paper-cream text-ink-navy">
+          <span id="expanded-selected-label" data-design-text-token="label-sm" class="font-label text-label-sm leading-none tabular-nums">Coding • 09:00–12:00 (3h)</span>
+          <button type="button" onclick="adjustSelectedDuration(-15)" aria-label="Decrease activity duration by 15 minutes" class="px-1.5 py-0.5 rounded border border-ink-navy/40 font-label text-label-sm leading-none hover:bg-light-surface-container-low">-15m</button>
+          <button type="button" onclick="adjustSelectedDuration(15)" aria-label="Increase activity duration by 15 minutes" class="px-1.5 py-0.5 rounded border border-ink-navy/40 font-label text-label-sm leading-none hover:bg-light-surface-container-low">+15m</button>
+          <button type="button" id="expanded-reset-btn" onclick="resetSelectedPreview()" aria-label="Reset to original schedule" class="hidden px-1.5 py-0.5 rounded border border-ink-navy/40 font-label text-label-sm leading-none hover:bg-light-surface-container-low">Reset</button>
+          <button type="button" onclick="clearSelectedBlock()" aria-label="Done editing activity" class="px-2 py-0.5 rounded bg-ink-navy text-light-on-primary font-label text-label-sm leading-none">Done</button>
+        </div>
+        <div id="expanded-impact-bar" class="hidden items-center gap-1 px-2.5 py-0.5 rounded-full border border-ink-navy/40 bg-paper-cream/90 text-ink-navy">
+          <span id="expanded-impact-text" data-design-text-token="label-sm" class="font-label text-label-sm leading-none">Wall 24:00 • On schedule</span>
+        </div>
+      </div>
+
+      <!-- Hourly Weather Strip for Current Period & Region -->
+      <section aria-label="Hourly weather forecast" class="sketch-border rounded-lg bg-paper-cream/85 p-gutter-sm flex flex-col gap-1.5">
+        <div class="flex items-center justify-between">
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-ink-navy">Hourly Weather • Tehran</span>
+          <span id="expanded-weather-selected-detail" data-design-text-token="label-sm" class="font-label text-label-sm text-ink-navy/75 tabular-nums">Tap a slot to inspect</span>
+        </div>
+        <div id="expanded-weather-strip" class="grid grid-cols-6 gap-1 text-center"></div>
+      </section>
+    </div>
+  </div>
+
+  <!-- Modern AI Assistant Chat Drawer -->
+  <div id="ai-chat-modal" class="fixed inset-0 z-50 hidden flex-col justify-end bg-ink-navy/25 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label="AI Wellness Assistant">
+    <div class="w-full max-w-md mx-auto rounded-t-3xl border-t border-x border-ink-navy/70 bg-paper-cream shadow-lg p-gutter-md flex flex-col gap-gutter-sm max-h-[75vh]">
+      <header class="flex items-center justify-between border-b border-ink-navy/25 pb-gutter-xs">
+        <div class="flex items-center gap-2">
+          <span class="w-8 h-8 rounded-full bg-ink-navy text-light-on-primary flex items-center justify-center shrink-0">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 3l1.8 4.6L18.5 9.5l-4.7 1.9L12 16l-1.8-4.6L5.5 9.5l4.7-1.9L12 3z"></path>
+            </svg>
+          </span>
+          <div class="flex flex-col">
+            <span data-design-text-token="title-md" class="font-title text-title-md text-ink-navy leading-tight">Stitch AI Coach</span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-ink-navy/65 leading-none">Schedule &amp; Wellness Assistant</span>
+          </div>
+        </div>
+        <button type="button" onclick="closeAiChatModal()" aria-label="Close AI chat" class="w-8 h-8 rounded-full border border-ink-navy/40 text-ink-navy hover:bg-ink-navy/5 flex items-center justify-center">
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M18 6L6 18M6 6l12 12"></path>
+          </svg>
+        </button>
+      </header>
+
+      <!-- Quick Suggestions -->
+      <div class="flex flex-wrap gap-1.5">
+        <button type="button" onclick="askQuickAi(&#39;Summarize my day&#39;)" class="px-2.5 py-1 rounded-full border border-ink-navy/40 bg-paper-cream text-ink-navy font-label text-label-sm hover:bg-ink-navy/5">Summarize my day</button>
+        <button type="button" onclick="askQuickAi(&#39;How is my water &amp; caffeine?&#39;)" class="px-2.5 py-1 rounded-full border border-ink-navy/40 bg-paper-cream text-ink-navy font-label text-label-sm hover:bg-ink-navy/5">Water &amp; caffeine?</button>
+        <button type="button" onclick="askQuickAi(&#39;What is next on my clock?&#39;)" class="px-2.5 py-1 rounded-full border border-ink-navy/40 bg-paper-cream text-ink-navy font-label text-label-sm hover:bg-ink-navy/5">What&#39;s next?</button>
+      </div>
+
+      <!-- Messages -->
+      <div id="ai-chat-messages" class="flex-1 overflow-y-auto flex flex-col gap-2 py-1 pr-1 sketch-scroll min-h-[140px]">
+        <div class="self-start max-w-[85%] rounded-2xl rounded-tl-sm bg-ink-navy/5 border border-ink-navy/20 px-3 py-2 text-ink-navy font-body text-body-md">
+          Hi Pooria! Ask me to review your schedule, check hydration, or plan around your 24:00 bedtime.
+        </div>
+      </div>
+
+      <!-- Modal Input -->
+      <form onsubmit="submitAiModalPrompt(event)" class="flex items-center gap-2 px-2.5 py-1.5 rounded-full border border-ink-navy/70 bg-paper-cream">
+        <input id="ai-modal-input" type="text" placeholder="Message Stitch AI..." aria-label="Message Stitch AI" class="flex-1 min-w-0 bg-transparent text-ink-navy placeholder:text-ink-navy/50 font-body text-body-md focus:outline-none focus-visible:ring-2 focus-visible:ring-ink-navy rounded px-1">
+        <button type="submit" aria-label="Send" class="w-7 h-7 rounded-full bg-ink-navy text-light-on-primary flex items-center justify-center shrink-0 hover:opacity-90">
+          <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M5 12h14M13 6l6 6-6 6"></path>
+          </svg>
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <script>
+    const BEDTIME_MINS = 1440; // 24:00 (12 midnight sleep wall)
+    const MIN_ACTIVITY_MINS = 5;
+
+    // 12-hour AM (00:00–12:00) & PM (12:00–24:00) schedule data with harmonious matte palette
+    let amBlocks = [
+      { id: 'am-1', start: '00:25', end: '05:35', label: 'Sleep', fill: '#8DA4D0', icon: 'sleep' },
+      { id: 'am-2', start: '06:45', end: '07:45', label: 'Language', fill: '#8ABCE2', icon: 'book' },
+      { id: 'am-3', start: '09:00', end: '12:00', label: 'Coding', fill: '#E5BC63', icon: 'code' }
+    ];
+
+    let pmBlocks = [
+      { id: 'pm-1', start: '12:00', end: '12:30', label: 'Coding', fill: '#E5BC63', icon: 'code' },
+      { id: 'pm-2', start: '12:35', end: '12:45', label: 'Coffee', fill: '#D87A70', icon: 'coffee' },
+      { id: 'pm-3', start: '13:00', end: '13:50', label: 'Lunch', fill: '#E5BC63', icon: 'utensils' },
+      { id: 'pm-4', start: '14:00', end: '16:15', label: 'Deep Work', fill: '#8ABCE2', icon: 'code' },
+      { id: 'pm-5', start: '16:30', end: '17:20', label: 'Music', fill: '#E5BC63', icon: 'music' },
+      { id: 'pm-6', start: '17:30', end: '18:30', label: 'Workout', fill: '#DF8578', icon: 'dumbbell' },
+      { id: 'pm-7', start: '18:35', end: '18:45', label: 'Notes', fill: '#8DA4D0', icon: 'book' },
+      { id: 'pm-8', start: '19:30', end: '20:20', label: 'Dinner', fill: '#D87A70', icon: 'utensils' },
+      { id: 'pm-9', start: '20:30', end: '22:00', label: 'Gaming', fill: '#8ABCE2', icon: 'gamepad' },
+      { id: 'pm-10', start: '22:15', end: '23:10', label: 'Reading', fill: '#8DA4D0', icon: 'book' }
+    ];
+
+    let baselineAm = amBlocks.map(b => ({ ...b }));
+    let baselinePm = pmBlocks.map(b => ({ ...b }));
+    let lastImpact = { shifted: 0, trimmed: 0, dropped: 0, modified: false };
+
+    const iconPaths = {
+      sleep: '<path d="M-8,3 V-3 M-8,1 H8 V3 M8,3 V-1 A2,2 0 0,0 6,-3 H0 V1" /><circle cx="-4.5" cy="-1.5" r="1.2" /><path d="M1,-6 H4 L1,-3.5 H4" stroke-width="1.2" />',
+      book: '<path d="M-6,-4 C-4,-4.7 -1.5,-4.7 0,-3 C1.5,-4.7 4,-4.7 6,-4 V4 C4,3.3 1.5,3.3 0,5 C-1.5,3.3 -4,3.3 -6,4 Z" /><path d="M0,-3 V5" />',
+      code: '<rect x="-7" y="-5" width="14" height="9" rx="1.2" /><path d="M-9,6 H9" /><path d="M-2.5,-2 L-4,-0.5 L-2.5,1 M2.5,-2 L4,-0.5 L2.5,1 M0.7,-2.3 L-0.7,1.3" stroke-width="1.2" />',
+      coffee: '<path d="M-5,-2 H4 V2.5 A4,4 0 0,1 0,6.5 H-1 A4,4 0 0,1 -5,2.5 Z" /><path d="M4,-0.5 H5.8 A1.6,1.6 0 0,1 5.8,2.5 H4" /><path d="M-2,-5.5 C-2,-4.3 -1,-4 -1,-3 M1,-5.5 C1,-4.3 2,-4 2,-3" stroke-width="1.2" />',
+      dumbbell: '<path d="M-4,-3 V3 M4,-3 V3 M-6,-1.8 V1.8 M6,-1.8 V1.8 M-4,0 H4" />',
+      utensils: '<path d="M-3,-6 V0 A2,2 0 0,0 1,0 V-6 M-1,-6 V6" /><path d="M4,-6 V6 M4,-6 C6,-4 6,-1 4,0" />',
+      music: '<path d="M-2,4 V-5 L5,-6.5 V2.5" /><circle cx="-4" cy="4.5" r="2" /><circle cx="3" cy="3" r="2" />',
+      gamepad: '<rect x="-7" y="-4" width="14" height="8" rx="4" /><path d="M-4,-1.5 V1.5 M-5.5,0 H-2.5" /><circle cx="3" cy="-1" r="0.8" fill="#1E3278" stroke="none" /><circle cx="4.8" cy="1" r="0.8" fill="#1E3278" stroke="none" />'
+    };
+
+    let selectedBlockRef = null;
+    let dragState = null;
+    let suppressNextCoinClick = false;
+
+    function minsToHHMM(totalMins) {
+      const m = Math.max(0, Math.min(1440, Math.round(totalMins)));
+      const hh = String(Math.floor(m / 60)).padStart(2, '0');
+      const mm = String(m % 60).padStart(2, '0');
+      return `${hh}:${mm}`;
+    }
+
+    function pointerToDeg(svgEl, clientX, clientY) {
+      const rect = svgEl.getBoundingClientRect();
+      const x = ((clientX - rect.left) / rect.width) * 260;
+      const y = ((clientY - rect.top) / rect.height) * 260;
+      return (Math.atan2(y - 130, x - 130) * 180) / Math.PI;
+    }
+
+    function formatDurationShort(mins) {
+      const h = Math.floor(mins / 60);
+      const m = mins % 60;
+      if (h > 0 && m > 0) return `${h}h ${m}m`;
+      if (h > 0) return `${h}h`;
+      return `${m}m`;
+    }
+
+    // Ripple-push from baseline: free gaps absorb first; hitting bedtime wall (1440) compresses down to 5m then drops; fully reversible
+    function applyRipplePreview(suffix, editedId, newStartM, newEndM) {
+      const baseList = (suffix === 'am' ? baselineAm : baselinePm)
+        .slice()
+        .sort((a, b) => toMins24(a.start) - toMins24(b.start));
+      const minBound = suffix === 'am' ? 0 : 720;
+      const maxBound = suffix === 'am' ? 720 : BEDTIME_MINS;
+
+      const idx = baseList.findIndex(b => b.id === editedId);
+      if (idx === -1) return;
+
+      const origEdited = baseList[idx];
+      const origEditedS = toMins24(origEdited.start);
+      const origEditedE = toMins24(origEdited.end);
+
+      const clampedStart = Math.max(minBound, Math.min(maxBound - MIN_ACTIVITY_MINS, newStartM));
+      const clampedEnd = Math.max(clampedStart + MIN_ACTIVITY_MINS, Math.min(maxBound, newEndM));
+
+      const before = baseList.slice(0, idx).map(b => ({ ...b }));
+      const editedResolved = {
+        ...origEdited,
+        start: minsToHHMM(clampedStart),
+        end: minsToHHMM(clampedEnd)
+      };
+
+      const after = baseList.slice(idx + 1).map(b => {
+        const s = toMins24(b.start);
+        const e = toMins24(b.end);
+        return { raw: b, origS: s, origE: e, origDur: e - s, s, e, dropped: false };
+      });
+
+      // 1. Forward push: only shift when previous block's end crosses into next block's start
+      let cursor = clampedEnd;
+      for (let i = 0; i < after.length; i++) {
+        if (cursor > after[i].origS) {
+          after[i].s = cursor;
+        } else {
+          after[i].s = after[i].origS;
+        }
+        after[i].e = after[i].s + after[i].origDur;
+        cursor = after[i].e;
+      }
+
+      // 2. Bedtime wall fair-share compression: shrink ALL pushed activities proportionally so none are dropped until < 5m
+      if (after.length > 0 && after[after.length - 1].e > maxBound) {
+        // Find contiguous pushed chain reaching the wall (no gaps inside the chain)
+        let chainStartIdx = after.length - 1;
+        while (chainStartIdx > 0 && after[chainStartIdx].s <= after[chainStartIdx - 1].e) {
+          chainStartIdx--;
+        }
+        const chain = after.slice(chainStartIdx);
+        const chainStart = chain[0].s;
+        const avail = Math.max(0, maxBound - chainStart);
+        const maxCount = Math.floor(avail / MIN_ACTIVITY_MINS);
+
+        if (chain.length > maxCount) {
+          // Only drop excess when even 5m per activity cannot fit
+          for (let i = maxCount; i < chain.length; i++) {
+            chain[i].dropped = true;
+          }
+          const survivors = chain.slice(0, maxCount);
+          let c = chainStart;
+          let extra = avail - maxCount * MIN_ACTIVITY_MINS;
+          survivors.forEach((item, idx) => {
+            const add = idx < extra ? 1 : 0;
+            item.s = c;
+            item.e = c + MIN_ACTIVITY_MINS + add;
+            c = item.e;
+          });
+        } else {
+          // Keep ALL activities alive (>= 5m) and trim proportionally to their original durations
+          const remainingAvail = avail - chain.length * MIN_ACTIVITY_MINS;
+          const totalExtraOrig = chain.reduce((sum, item) => sum + Math.max(0, item.origDur - MIN_ACTIVITY_MINS), 0);
+          let used = 0;
+          const exactExtras = chain.map(item => {
+            if (totalExtraOrig <= 0) return { floored: 0, frac: 0 };
+            const share = (remainingAvail * Math.max(0, item.origDur - MIN_ACTIVITY_MINS)) / totalExtraOrig;
+            const floored = Math.floor(share);
+            used += floored;
+            return { floored, frac: share - floored };
+          });
+
+          // Distribute integer rounding remainder to items with largest fractional parts
+          let leftover = remainingAvail - used;
+          const order = exactExtras
+            .map((x, idx) => ({ idx, frac: x.frac }))
+            .sort((a, b) => b.frac - a.frac);
+          for (let k = 0; k < leftover; k++) {
+            exactExtras[order[k % order.length].idx].floored += 1;
+          }
+
+          let c = chainStart;
+          chain.forEach((item, idx) => {
+            const dur = MIN_ACTIVITY_MINS + exactExtras[idx].floored;
+            item.s = c;
+            item.e = c + dur;
+            c = item.e;
+          });
+        }
+      }
+
+      const resolvedAfter = [];
+      let shifted = 0, trimmed = 0, dropped = 0;
+      after.forEach(item => {
+        if (item.dropped) {
+          dropped++;
+        } else {
+          const dur = item.e - item.s;
+          if (item.s > item.origS) shifted++;
+          if (dur < item.origDur) trimmed++;
+          resolvedAfter.push({
+            ...item.raw,
+            start: minsToHHMM(item.s),
+            end: minsToHHMM(item.e)
+          });
+        }
+      });
+
+      const resolvedAll = [...before, editedResolved, ...resolvedAfter];
+      if (suffix === 'am') amBlocks = resolvedAll;
+      else pmBlocks = resolvedAll;
+
+      lastImpact = {
+        shifted,
+        trimmed,
+        dropped,
+        modified: clampedStart !== origEditedS || clampedEnd !== origEditedE
+      };
+
+      if (selectedBlockRef && selectedBlockRef.id === editedId) {
+        selectedBlockRef.block = editedResolved;
+      }
+    }
+
+    function updateSelectedBar() {
+      const pairs = [
+        {
+          bar: document.getElementById('selected-block-bar'),
+          label: document.getElementById('selected-block-label'),
+          resetBtn: document.getElementById('selected-reset-btn'),
+          impactBar: document.getElementById('schedule-impact-bar'),
+          impactText: document.getElementById('schedule-impact-text')
+        },
+        {
+          bar: document.getElementById('expanded-selected-bar'),
+          label: document.getElementById('expanded-selected-label'),
+          resetBtn: document.getElementById('expanded-reset-btn'),
+          impactBar: document.getElementById('expanded-impact-bar'),
+          impactText: document.getElementById('expanded-impact-text')
+        }
+      ];
+
+      if (!selectedBlockRef) {
+        pairs.forEach(({ bar, impactBar }) => {
+          if (bar) { bar.classList.add('hidden'); bar.classList.remove('inline-flex'); }
+          if (impactBar) { impactBar.classList.add('hidden'); impactBar.classList.remove('inline-flex'); }
+        });
+        return;
+      }
+
+      const { suffix, block } = selectedBlockRef;
+      const dur = Math.max(0, toMins24(block.end) - toMins24(block.start));
+      const labelStr = `${block.label} • ${block.start}–${block.end} (${formatDurationShort(dur)})`;
+      const wallLabel = suffix === 'am' ? '12:00' : '24:00';
+      const parts = [];
+      if (lastImpact.shifted > 0) parts.push(`${lastImpact.shifted} shifted`);
+      if (lastImpact.trimmed > 0) parts.push(`${lastImpact.trimmed} trimmed`);
+      if (lastImpact.dropped > 0) parts.push(`${lastImpact.dropped} dropped`);
+      const impactStr = parts.length > 0
+        ? `Wall ${wallLabel} • ${parts.join(', ')}`
+        : `Wall ${wallLabel} • On schedule`;
+
+      pairs.forEach(({ bar, label, resetBtn, impactBar, impactText }) => {
+        if (!bar) return;
+        label.textContent = labelStr;
+        bar.classList.remove('hidden');
+        bar.classList.add('inline-flex');
+        if (lastImpact.modified) resetBtn.classList.remove('hidden');
+        else resetBtn.classList.add('hidden');
+        impactText.textContent = impactStr;
+        impactBar.classList.remove('hidden');
+        impactBar.classList.add('inline-flex');
+      });
+    }
+
+    function resetSelectedPreview() {
+      if (!selectedBlockRef) return;
+      const { suffix, id } = selectedBlockRef;
+      if (suffix === 'am') {
+        amBlocks = baselineAm.map(b => ({ ...b }));
+        selectedBlockRef.block = amBlocks.find(b => b.id === id) || selectedBlockRef.block;
+      } else {
+        pmBlocks = baselinePm.map(b => ({ ...b }));
+        selectedBlockRef.block = pmBlocks.find(b => b.id === id) || selectedBlockRef.block;
+      }
+      lastImpact = { shifted: 0, trimmed: 0, dropped: 0, modified: false };
+      updateSelectedBar();
+      updateClockLive();
+    }
+
+    function clearSelectedBlock() {
+      // Commit current preview as the new baseline when user taps Done
+      baselineAm = amBlocks.map(b => ({ ...b }));
+      baselinePm = pmBlocks.map(b => ({ ...b }));
+      lastImpact = { shifted: 0, trimmed: 0, dropped: 0, modified: false };
+      selectedBlockRef = null;
+      updateSelectedBar();
+      updateClockLive();
+    }
+
+    function adjustSelectedDuration(deltaMins) {
+      if (!selectedBlockRef) return;
+      const { suffix, id, block } = selectedBlockRef;
+      const maxBound = suffix === 'am' ? 720 : BEDTIME_MINS;
+      const startM = toMins24(block.start);
+      const endM = toMins24(block.end);
+      const nextEnd = Math.max(startM + MIN_ACTIVITY_MINS, Math.min(maxBound, endM + deltaMins));
+      applyRipplePreview(suffix, id, startM, nextEnd);
+      updateSelectedBar();
+      updateClockLive();
+    }
+
+    function startBlockDrag(e, suffix, block, svgIdOverride = null) {
+      e.stopPropagation();
+      if (e.cancelable) e.preventDefault();
+      const svgEl = document.getElementById(svgIdOverride || `clock-svg-${suffix}`);
+      // If switching to a different block while an uncommitted preview exists, commit baseline cleanly
+      if (selectedBlockRef && selectedBlockRef.id !== block.id) {
+        baselineAm = amBlocks.map(b => ({ ...b }));
+        baselinePm = pmBlocks.map(b => ({ ...b }));
+      }
+      selectedBlockRef = { suffix, id: block.id, block };
+      lastImpact = { shifted: 0, trimmed: 0, dropped: 0, modified: false };
+      updateSelectedBar();
+      const startM = toMins24(block.start);
+      const endM = toMins24(block.end);
+      dragState = {
+        suffix,
+        id: block.id,
+        svgEl,
+        startPointerDeg: pointerToDeg(svgEl, e.clientX, e.clientY),
+        origStartM: startM,
+        durationM: endM - startM,
+        moved: false
+      };
+      updateClockLive();
+    }
+
+    window.addEventListener('pointermove', (e) => {
+      if (!dragState) return;
+      const curDeg = pointerToDeg(dragState.svgEl, e.clientX, e.clientY);
+      let deltaDeg = curDeg - dragState.startPointerDeg;
+      while (deltaDeg > 180) deltaDeg -= 360;
+      while (deltaDeg < -180) deltaDeg += 360;
+
+      // Snap to 5-minute steps (360 deg = 720 mins)
+      const rawDeltaMins = (deltaDeg / 360) * 720;
+      const snappedDelta = Math.round(rawDeltaMins / 5) * 5;
+      if (Math.abs(snappedDelta) >= 5) dragState.moved = true;
+
+      const minBound = dragState.suffix === 'am' ? 0 : 720;
+      const maxBound = dragState.suffix === 'am' ? 720 : BEDTIME_MINS;
+      const nextStart = Math.max(
+        minBound,
+        Math.min(maxBound - dragState.durationM, dragState.origStartM + snappedDelta)
+      );
+      applyRipplePreview(dragState.suffix, dragState.id, nextStart, nextStart + dragState.durationM);
+      updateSelectedBar();
+      updateClockLive();
+    });
+
+    window.addEventListener('pointerup', () => {
+      if (dragState) {
+        suppressNextCoinClick = true;
+        setTimeout(() => { suppressNextCoinClick = false; }, 60);
+        dragState = null;
+      }
+    });
+
+    function toMins24(hhmm) {
+      const [h, m] = hhmm.split(':').map(Number);
+      return h * 60 + m;
+    }
+
+    function minsToDeg12(mins24, isEnd = false) {
+      let mins12 = mins24 % 720;
+      if (isEnd && mins12 === 0 && mins24 > 0) mins12 = 720;
+      return (mins12 / 720) * 360 - 90;
+    }
+
+    function polar(cx, cy, r, deg) {
+      const rad = (deg * Math.PI) / 180;
+      return { x: cx + r * Math.cos(rad), y: cy + r * Math.sin(rad) };
+    }
+
+    function drawWedge(svgNS, container, cx, cy, rOuter, startDeg, endDeg, fill, opacity, isUncertain = false, isSelected = false, onPointerDown = null) {
+      const spanDeg = endDeg - startDeg;
+      if (spanDeg <= 0.1) return;
+      const pStart = polar(cx, cy, rOuter, startDeg);
+      const pEnd = polar(cx, cy, rOuter, endDeg);
+      const largeArc = spanDeg > 180 ? 1 : 0;
+
+      const path = document.createElementNS(svgNS, 'path');
+      path.setAttribute(
+        'd',
+        `M${cx},${cy} L${pStart.x.toFixed(2)},${pStart.y.toFixed(2)} A${rOuter},${rOuter} 0 ${largeArc},1 ${pEnd.x.toFixed(2)},${pEnd.y.toFixed(2)} Z`
+      );
+      path.setAttribute('fill', fill);
+      path.setAttribute('fill-opacity', String(opacity));
+      path.setAttribute('stroke', '#1E3278');
+      path.setAttribute('stroke-width', isSelected ? '2.6' : (spanDeg < 10 ? '1.1' : '1.4'));
+      if (isUncertain && !isSelected) {
+        path.setAttribute('stroke-dasharray', '4 3');
+        path.setAttribute('stroke-opacity', '0.68');
+      }
+      path.classList.add('cursor-grab', 'active:cursor-grabbing');
+      if (onPointerDown) {
+        path.addEventListener('pointerdown', onPointerDown);
+      }
+      container.appendChild(path);
+    }
+
+    const weatherByPeriod = {
+      am: [
+        { time: '00:00', end: '02:00', cond: 'snow', label: 'Light Snow', temp: '4°C', fill: '#8DA4D0' },
+        { time: '02:00', end: '04:00', cond: 'snow', label: 'Snowy', temp: '3°C', fill: '#8DA4D0' },
+        { time: '04:00', end: '06:00', cond: 'cloudy', label: 'Cloudy', temp: '6°C', fill: '#9CC3E6' },
+        { time: '06:00', end: '08:00', cond: 'partly', label: 'Partly Sunny', temp: '10°C', fill: '#E5BC63' },
+        { time: '08:00', end: '10:00', cond: 'sunny', label: 'Sunny', temp: '14°C', fill: '#E5BC63' },
+        { time: '10:00', end: '12:00', cond: 'sunny', label: 'Sunny', temp: '17°C', fill: '#E5BC63' }
+      ],
+      pm: [
+        { time: '12:00', end: '14:00', cond: 'sunny', label: 'Sunny', temp: '19°C', fill: '#E5BC63' },
+        { time: '14:00', end: '16:00', cond: 'partly', label: 'Partly Cloudy', temp: '18°C', fill: '#E5BC63' },
+        { time: '16:00', end: '18:00', cond: 'rain', label: 'Light Rain', temp: '15°C', fill: '#8ABCE2' },
+        { time: '18:00', end: '20:00', cond: 'rain', label: 'Rainy', temp: '12°C', fill: '#8DA4D0' },
+        { time: '20:00', end: '22:00', cond: 'snow', label: 'Sleet / Snow', temp: '8°C', fill: '#8DA4D0' },
+        { time: '22:00', end: '24:00', cond: 'snow', label: 'Snowy', temp: '5°C', fill: '#9CC3E6' }
+      ]
+    };
+
+    const weatherGlyphs = {
+      sunny: '<circle cx="0" cy="0" r="2.6" /><path d="M0,-5.2 V-4 M0,4 V5.2 M-5.2,0 H-4 M4,0 H5.2 M-3.6,-3.6 L-2.7,-2.7 M2.7,2.7 L3.6,3.6 M3.6,-3.6 L2.7,-2.7 M-2.7,2.7 L-3.6,3.6" stroke-width="1.1" />',
+      partly: '<circle cx="1.8" cy="-1.8" r="2" /><path d="M-4,2.5 H2.5 A2,2 0 0 0 2.5,-1.5 A2.6,2.6 0 0 0 -2.5,-0.5 A1.8,1.8 0 0 0 -4,2.5 Z" />',
+      cloudy: '<path d="M-4.2,2.5 H3.6 A2,2 0 0 0 3.6,-1.5 A2.8,2.8 0 0 0 -1.8,-1.8 A2.2,2.2 0 0 0 -4.2,2.5 Z" />',
+      rain: '<path d="M-4,0.5 H3.4 A1.8,1.8 0 0 0 3.4,-3 A2.5,2.5 0 0 0 -1.6,-3.2 A2,2 0 0 0 -4,0.5 Z" /><path d="M-2,2.5 L-2.8,4.6 M0.5,2.5 L-0.3,4.6 M3,2.5 L2.2,4.6" stroke-width="1.15" />',
+      snow: '<path d="M0,-4.5 V4.5 M-3.9,-2.2 L3.9,2.2 M-3.9,2.2 L3.9,-2.2" stroke-width="1.1" /><circle cx="0" cy="0" r="1" fill="#1E3278" stroke="none" />'
+    };
+
+    let isExpandedOpen = false;
+    let expandedPeriod = 'pm';
+    let selectedWeatherIdx = null;
+
+    function renderWeatherHalo(haloG, period, isExpanded) {
+      if (!haloG) return;
+      const svgNS = 'http://www.w3.org/2000/svg';
+      haloG.innerHTML = '';
+      const cx = 130, cy = 130, rInner = 96.5, rOuterHalo = 127;
+      const slots = weatherByPeriod[period] || [];
+
+      slots.forEach((slot, idx) => {
+        const startM = toMins24(slot.time);
+        const endM = toMins24(slot.end);
+        const startDeg = minsToDeg12(startM, false);
+        const endDeg = minsToDeg12(endM, true);
+
+        const p1 = polar(cx, cy, rOuterHalo, startDeg);
+        const p2 = polar(cx, cy, rOuterHalo, endDeg);
+        const p3 = polar(cx, cy, rInner, endDeg);
+        const p4 = polar(cx, cy, rInner, startDeg);
+
+        const isHighlighted = isExpanded && selectedWeatherIdx === idx;
+        const arc = document.createElementNS(svgNS, 'path');
+        arc.setAttribute(
+          'd',
+          `M${p1.x.toFixed(2)},${p1.y.toFixed(2)} A${rOuterHalo},${rOuterHalo} 0 0,1 ${p2.x.toFixed(2)},${p2.y.toFixed(2)} L${p3.x.toFixed(2)},${p3.y.toFixed(2)} A${rInner},${rInner} 0 0,0 ${p4.x.toFixed(2)},${p4.y.toFixed(2)} Z`
+        );
+        arc.setAttribute('fill', slot.fill);
+        arc.setAttribute('fill-opacity', isHighlighted ? '0.38' : '0.18');
+        arc.setAttribute('stroke', '#1E3278');
+        arc.setAttribute('stroke-opacity', isHighlighted ? '0.45' : '0.08');
+        arc.setAttribute('stroke-width', isHighlighted ? '1.3' : '0.8');
+        arc.classList.add('cursor-pointer');
+        arc.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (isExpanded) {
+            selectWeatherSlot(idx);
+          } else {
+            openClockExpanded(period);
+          }
+        });
+        haloG.appendChild(arc);
+
+        // Subtle mellow weather glyph in the middle of the halo band
+        const midDeg = (startDeg + endDeg) / 2;
+        const gPos = polar(cx, cy, 113, midDeg);
+        const g = document.createElementNS(svgNS, 'g');
+        g.setAttribute('transform', `translate(${gPos.x.toFixed(1)}, ${gPos.y.toFixed(1)}) scale(0.95)`);
+        g.setAttribute('stroke', '#1E3278');
+        g.setAttribute('stroke-opacity', isHighlighted ? '0.85' : '0.42');
+        g.setAttribute('fill', 'none');
+        g.setAttribute('stroke-linecap', 'round');
+        g.setAttribute('stroke-linejoin', 'round');
+        g.classList.add('pointer-events-none');
+        g.innerHTML = weatherGlyphs[slot.cond] || '';
+        haloG.appendChild(g);
+      });
+    }
+
+    function renderClockFace(suffix, blocks, nowMins24, targetPrefix = suffix, svgIdOverride = null) {
+      const svgNS = 'http://www.w3.org/2000/svg';
+      const haloG = document.getElementById(`clock-weather-halo-${targetPrefix}`);
+      const wedgesG = document.getElementById(`clock-wedges-${targetPrefix}`);
+      const ticksG = document.getElementById(`clock-ticks-${targetPrefix}`);
+      const innerG = document.getElementById(`clock-inner-${targetPrefix}`);
+      const outerG = document.getElementById(`clock-outer-${targetPrefix}`);
+      wedgesG.innerHTML = '';
+      ticksG.innerHTML = '';
+      innerG.innerHTML = '';
+      outerG.innerHTML = '';
+      renderWeatherHalo(haloG, suffix, targetPrefix === 'expanded');
+      const cx = 130, cy = 130, rOuter = 96;
+
+      // 1. 12-hour tick marks around the perimeter
+      for (let h = 0; h < 12; h++) {
+        const deg = (h / 12) * 360 - 90;
+        const isMajor = h % 3 === 0;
+        const p1 = polar(cx, cy, rOuter - (isMajor ? 8 : 4.5), deg);
+        const p2 = polar(cx, cy, rOuter + (isMajor ? 2.5 : 0), deg);
+        const line = document.createElementNS(svgNS, 'line');
+        line.setAttribute('x1', p1.x.toFixed(1));
+        line.setAttribute('y1', p1.y.toFixed(1));
+        line.setAttribute('x2', p2.x.toFixed(1));
+        line.setAttribute('y2', p2.y.toFixed(1));
+        line.setAttribute('stroke', '#1E3278');
+        line.setAttribute('stroke-width', isMajor ? '2' : '1.2');
+        line.setAttribute('stroke-linecap', 'round');
+        ticksG.appendChild(line);
+      }
+
+      // Collect outer callouts for collision avoidance
+      const outerCallouts = [];
+
+      // 2. Render each schedule block:
+      //    - Past/Realized (before hour hand): 100% solid & settled
+      //    - Active (hour hand inside block): elapsed 100% solid, remaining 42% dashed + bold active rim
+      //    - Future/Uncertain (after hour hand): 24% translucent with dashed outline
+      blocks.forEach(block => {
+        const startM = toMins24(block.start);
+        const endM = toMins24(block.end);
+        const startDeg = minsToDeg12(startM, false);
+        const endDeg = minsToDeg12(endM, true);
+        const spanDeg = endDeg - startDeg;
+        const midDeg = (startDeg + endDeg) / 2;
+        const isFuture = startM >= nowMins24;
+        const isActive = startM < nowMins24 && nowMins24 < endM;
+        const isSelected = selectedBlockRef && selectedBlockRef.id === block.id;
+        const onDown = (e) => startBlockDrag(e, suffix, block, svgIdOverride);
+
+        if (endM <= nowMins24) {
+          drawWedge(svgNS, wedgesG, cx, cy, rOuter, startDeg, endDeg, block.fill, 1.0, false, isSelected, onDown);
+        } else if (isFuture) {
+          drawWedge(svgNS, wedgesG, cx, cy, rOuter, startDeg, endDeg, block.fill, isSelected ? 0.45 : 0.24, true, isSelected, onDown);
+        } else if (isActive) {
+          const splitDeg = minsToDeg12(nowMins24, false);
+          drawWedge(svgNS, wedgesG, cx, cy, rOuter, startDeg, splitDeg, block.fill, 1.0, false, isSelected, onDown);
+          drawWedge(svgNS, wedgesG, cx, cy, rOuter, splitDeg, endDeg, block.fill, 0.42, true, isSelected, onDown);
+
+          // Highlight outer rim of the currently active activity
+          const pA = polar(cx, cy, rOuter, startDeg);
+          const pB = polar(cx, cy, rOuter, endDeg);
+          const largeArc = spanDeg > 180 ? 1 : 0;
+          const activeArc = document.createElementNS(svgNS, 'path');
+          activeArc.setAttribute(
+            'd',
+            `M${pA.x.toFixed(2)},${pA.y.toFixed(2)} A${rOuter},${rOuter} 0 ${largeArc},1 ${pB.x.toFixed(2)},${pB.y.toFixed(2)}`
+          );
+          activeArc.setAttribute('fill', 'none');
+          activeArc.setAttribute('stroke', '#1E3278');
+          activeArc.setAttribute('stroke-width', '3.2');
+          activeArc.setAttribute('stroke-linecap', 'round');
+          activeArc.classList.add('pointer-events-none');
+          wedgesG.appendChild(activeArc);
+        }
+
+        // Place icon inside wedge if >= 24 deg (48 min), otherwise queue outer callout
+        if (spanDeg >= 24) {
+          const iconPos = polar(cx, cy, 62, midDeg);
+          const g = document.createElementNS(svgNS, 'g');
+          g.setAttribute('transform', `translate(${iconPos.x.toFixed(1)}, ${iconPos.y.toFixed(1)}) scale(1.05)`);
+          g.setAttribute('stroke', '#1E3278');
+          g.setAttribute('stroke-width', isActive || isSelected ? '1.9' : '1.6');
+          g.setAttribute('stroke-opacity', isFuture && !isSelected ? '0.62' : '1');
+          g.setAttribute('fill', 'none');
+          g.setAttribute('stroke-linecap', 'round');
+          g.setAttribute('stroke-linejoin', 'round');
+          g.classList.add('pointer-events-none');
+          g.innerHTML = iconPaths[block.icon] || '';
+          innerG.appendChild(g);
+        } else {
+          outerCallouts.push({ block, anchorDeg: midDeg, badgeDeg: midDeg, isFuture, isActive, isSelected });
+        }
+      });
+
+      // 3. Resolve angular collisions for adjacent outer badges (min 20 deg apart)
+      outerCallouts.sort((a, b) => a.badgeDeg - b.badgeDeg);
+      const minGap = 20;
+      for (let pass = 0; pass < 3; pass++) {
+        for (let i = 1; i < outerCallouts.length; i++) {
+          const diff = outerCallouts[i].badgeDeg - outerCallouts[i - 1].badgeDeg;
+          if (diff < minGap) {
+            const push = (minGap - diff) / 2;
+            outerCallouts[i - 1].badgeDeg -= push;
+            outerCallouts[i].badgeDeg += push;
+          }
+        }
+      }
+
+      // 4. Draw delicate leader lines + mini circular icon badges outside the ring
+      outerCallouts.forEach(({ block, anchorDeg, badgeDeg, isFuture, isActive, isSelected }) => {
+        const pAnchor = polar(cx, cy, rOuter, anchorDeg);
+        const pElbow = polar(cx, cy, rOuter + 8, anchorDeg);
+        const pBadge = polar(cx, cy, rOuter + 19, badgeDeg);
+
+        const leader = document.createElementNS(svgNS, 'polyline');
+        leader.setAttribute(
+          'points',
+          `${pAnchor.x.toFixed(1)},${pAnchor.y.toFixed(1)} ${pElbow.x.toFixed(1)},${pElbow.y.toFixed(1)} ${pBadge.x.toFixed(1)},${pBadge.y.toFixed(1)}`
+        );
+        leader.setAttribute('fill', 'none');
+        leader.setAttribute('stroke', '#1E3278');
+        leader.setAttribute('stroke-width', isSelected ? '1.8' : '1.2');
+        leader.setAttribute('stroke-linecap', 'round');
+        leader.setAttribute('stroke-linejoin', 'round');
+        if (isFuture && !isSelected) {
+          leader.setAttribute('stroke-dasharray', '3 2');
+          leader.setAttribute('stroke-opacity', '0.65');
+        }
+        outerG.appendChild(leader);
+
+        const dot = document.createElementNS(svgNS, 'circle');
+        dot.setAttribute('cx', pAnchor.x.toFixed(1));
+        dot.setAttribute('cy', pAnchor.y.toFixed(1));
+        dot.setAttribute('r', isSelected ? '2.8' : '2');
+        dot.setAttribute('fill', '#1E3278');
+        if (isFuture && !isSelected) dot.setAttribute('fill-opacity', '0.65');
+        outerG.appendChild(dot);
+
+        const badgeG = document.createElementNS(svgNS, 'g');
+        badgeG.setAttribute('transform', `translate(${pBadge.x.toFixed(1)}, ${pBadge.y.toFixed(1)})`);
+        badgeG.classList.add('cursor-grab', 'active:cursor-grabbing');
+        badgeG.addEventListener('pointerdown', (e) => startBlockDrag(e, suffix, block, svgIdOverride));
+        if (isFuture && !isSelected) badgeG.setAttribute('opacity', '0.72');
+
+        const bgCircle = document.createElementNS(svgNS, 'circle');
+        bgCircle.setAttribute('r', '10.5');
+        bgCircle.setAttribute('fill', '#FAF6ED');
+        bgCircle.setAttribute('stroke', '#1E3278');
+        bgCircle.setAttribute('stroke-width', isActive || isSelected ? '2.2' : '1.4');
+        if (isFuture && !isSelected) bgCircle.setAttribute('stroke-dasharray', '3 2');
+        badgeG.appendChild(bgCircle);
+
+        const tintCircle = document.createElementNS(svgNS, 'circle');
+        tintCircle.setAttribute('r', '9');
+        tintCircle.setAttribute('fill', block.fill);
+        tintCircle.setAttribute('fill-opacity', isFuture && !isSelected ? '0.25' : '0.85');
+        badgeG.appendChild(tintCircle);
+
+        const iconG = document.createElementNS(svgNS, 'g');
+        iconG.setAttribute('transform', 'scale(0.82)');
+        iconG.setAttribute('stroke', '#1E3278');
+        iconG.setAttribute('stroke-width', '1.7');
+        iconG.setAttribute('fill', 'none');
+        iconG.setAttribute('stroke-linecap', 'round');
+        iconG.setAttribute('stroke-linejoin', 'round');
+        iconG.innerHTML = iconPaths[block.icon] || '';
+        badgeG.appendChild(iconG);
+
+        outerG.appendChild(badgeG);
+      });
+    }
+
+    let isPmSide = false;
+    let lastPeriodIsPm = null;
+
+    function setCoinSide(pm) {
+      isPmSide = pm;
+      const coin = document.getElementById('clock-coin');
+      const label = document.getElementById('coin-mode-label');
+      coin.classList.toggle('is-flipped', isPmSide);
+      label.textContent = isPmSide ? 'PM • Afternoon' : 'AM • Morning';
+    }
+
+    function toggleCoinFlip() {
+      setCoinSide(!isPmSide);
+    }
+
+    function renderClockHands(handsG, nowHours24, mins) {
+      if (!handsG) return;
+      const svgNS = 'http://www.w3.org/2000/svg';
+      handsG.innerHTML = '';
+      const hours = nowHours24 % 12;
+      const hourDeg = ((hours + mins / 60) / 12) * 360 - 90;
+      const minDeg = (mins / 60) * 360 - 90;
+      const cx = 130, cy = 130;
+
+      const hTail = polar(cx, cy, -10, hourDeg);
+      const hTip = polar(cx, cy, 50, hourDeg);
+      const hourHand = document.createElementNS(svgNS, 'line');
+      hourHand.setAttribute('x1', hTail.x.toFixed(1));
+      hourHand.setAttribute('y1', hTail.y.toFixed(1));
+      hourHand.setAttribute('x2', hTip.x.toFixed(1));
+      hourHand.setAttribute('y2', hTip.y.toFixed(1));
+      hourHand.setAttribute('stroke', '#1E3278');
+      hourHand.setAttribute('stroke-width', '3.5');
+      hourHand.setAttribute('stroke-linecap', 'round');
+      handsG.appendChild(hourHand);
+
+      const mTail = polar(cx, cy, -14, minDeg);
+      const mTip = polar(cx, cy, 74, minDeg);
+      const minHand = document.createElementNS(svgNS, 'line');
+      minHand.setAttribute('x1', mTail.x.toFixed(1));
+      minHand.setAttribute('y1', mTail.y.toFixed(1));
+      minHand.setAttribute('x2', mTip.x.toFixed(1));
+      minHand.setAttribute('y2', mTip.y.toFixed(1));
+      minHand.setAttribute('stroke', '#1E3278');
+      minHand.setAttribute('stroke-width', '2.3');
+      minHand.setAttribute('stroke-linecap', 'round');
+      handsG.appendChild(minHand);
+
+      const pivot = document.createElementNS(svgNS, 'circle');
+      pivot.setAttribute('cx', String(cx));
+      pivot.setAttribute('cy', String(cy));
+      pivot.setAttribute('r', '4.8');
+      pivot.setAttribute('fill', '#1E3278');
+      pivot.setAttribute('stroke', '#FAF6ED');
+      pivot.setAttribute('stroke-width', '1.5');
+      handsG.appendChild(pivot);
+    }
+
+    function renderExpandedWeatherStrip(nowMins24) {
+      const strip = document.getElementById('expanded-weather-strip');
+      const detail = document.getElementById('expanded-weather-selected-detail');
+      const nowSummary = document.getElementById('expanded-now-weather');
+      if (!strip) return;
+
+      const slots = weatherByPeriod[expandedPeriod] || [];
+      const activeSlot = slots.find(s => nowMins24 >= toMins24(s.time) && nowMins24 < toMins24(s.end)) || slots[0];
+      if (nowSummary && activeSlot) {
+        nowSummary.textContent = `Now • ${activeSlot.label} • ${activeSlot.temp}`;
+      }
+
+      if (selectedWeatherIdx !== null && slots[selectedWeatherIdx]) {
+        const s = slots[selectedWeatherIdx];
+        detail.textContent = `${s.time}–${s.end} • ${s.label} • ${s.temp}`;
+      } else {
+        detail.textContent = 'Tap a slot to inspect';
+      }
+
+      strip.innerHTML = slots.map((slot, idx) => {
+        const isSel = selectedWeatherIdx === idx;
+        const isNow = nowMins24 >= toMins24(slot.time) && nowMins24 < toMins24(slot.end);
+        const cls = isSel
+          ? 'border-ink-navy bg-ink-navy/10'
+          : (isNow ? 'border-ink-navy/60 bg-paper-cream' : 'border-ink-navy/25 bg-paper-cream/60');
+        return `
+          <button type="button" onclick="selectWeatherSlot(${idx})" class="flex flex-col items-center gap-0.5 py-1.5 px-0.5 rounded-md border ${cls} transition-colors">
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-ink-navy tabular-nums leading-none">${slot.time}</span>
+            <svg class="w-5 h-5 text-ink-navy my-0.5" viewBox="-7 -7 14 14" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              ${weatherGlyphs[slot.cond] || ''}
+            </svg>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-ink-navy tabular-nums leading-none">${slot.temp}</span>
+          </button>
+        `;
+      }).join('');
+    }
+
+    function selectWeatherSlot(idx) {
+      selectedWeatherIdx = selectedWeatherIdx === idx ? null : idx;
+      updateClockLive();
+    }
+
+    function openClockExpanded(period) {
+      expandedPeriod = period || (isPmSide ? 'pm' : 'am');
+      selectedWeatherIdx = null;
+      isExpandedOpen = true;
+      const modal = document.getElementById('clock-expanded-modal');
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+      updateClockLive();
+    }
+
+    function closeClockExpanded() {
+      isExpandedOpen = false;
+      const modal = document.getElementById('clock-expanded-modal');
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+    }
+
+    function toggleExpandedPeriod() {
+      expandedPeriod = expandedPeriod === 'pm' ? 'am' : 'pm';
+      selectedWeatherIdx = null;
+      updateClockLive();
+    }
+
+    function updateAmbientGlowDirection(mins) {
+      const minDeg = (mins / 60) * 360 - 90;
+      const rad = (minDeg * Math.PI) / 180;
+      const dx = Math.cos(rad);
+      const dy = Math.sin(rad);
+      const rootStyle = document.documentElement.style;
+      rootStyle.setProperty('--glow-x1', `${(dx * 7).toFixed(1)}px`);
+      rootStyle.setProperty('--glow-y1', `${(dy * 7).toFixed(1)}px`);
+      rootStyle.setProperty('--glow-x2', `${(dx * 14).toFixed(1)}px`);
+      rootStyle.setProperty('--glow-y2', `${(dy * 14).toFixed(1)}px`);
+    }
+
+    function updateClockLive() {
+      const now = new Date();
+      const nowHours24 = now.getHours();
+      const nowMins24 = nowHours24 * 60 + now.getMinutes();
+      const nowIsPm = nowHours24 >= 12;
+
+      updateAmbientGlowDirection(now.getMinutes());
+
+      // Auto-flip to the current AM/PM side on load and whenever crossing 12:00
+      if (lastPeriodIsPm === null || nowIsPm !== lastPeriodIsPm) {
+        setCoinSide(nowIsPm);
+        lastPeriodIsPm = nowIsPm;
+      }
+
+      renderClockFace('am', amBlocks, nowMins24);
+      renderClockFace('pm', pmBlocks, nowMins24);
+
+      const activeSuffix = nowIsPm ? 'pm' : 'am';
+      const inactiveSuffix = nowIsPm ? 'am' : 'pm';
+
+      // Clear hands on inactive face so manual inspection doesn't feel "live"
+      document.getElementById(`clock-hands-${inactiveSuffix}`).innerHTML = '';
+      renderClockHands(document.getElementById(`clock-hands-${activeSuffix}`), nowHours24, now.getMinutes());
+
+      // Keep expanded clock & weather strip in sync when open
+      if (isExpandedOpen) {
+        const expBlocks = expandedPeriod === 'pm' ? pmBlocks : amBlocks;
+        renderClockFace(expandedPeriod, expBlocks, nowMins24, 'expanded', 'clock-svg-expanded');
+        document.getElementById('clock-period-text-expanded').textContent = expandedPeriod.toUpperCase();
+        document.getElementById('expanded-period-label').textContent = expandedPeriod === 'pm' ? 'PM • Afternoon' : 'AM • Morning';
+        const expHands = document.getElementById('clock-hands-expanded');
+        if (expandedPeriod === activeSuffix) {
+          renderClockHands(expHands, nowHours24, now.getMinutes());
+        } else {
+          expHands.innerHTML = '';
+        }
+        renderExpandedWeatherStrip(nowMins24);
+      }
+    }
+
+    const coinTrigger = document.getElementById('clock-coin-trigger');
+    const flipPill = document.getElementById('coin-flip-pill');
+    coinTrigger.addEventListener('click', () => {
+      if (suppressNextCoinClick) return;
+      if (selectedBlockRef) {
+        clearSelectedBlock();
+      } else {
+        toggleCoinFlip();
+      }
+    });
+    coinTrigger.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        toggleCoinFlip();
+      }
+    });
+    flipPill.addEventListener('click', toggleCoinFlip);
+
+    updateClockLive();
+    setInterval(updateClockLive, 30000);
+
+    const state = {
+      calorie: 420,
+      protein: 32,
+      water: 1.2,
+      waterMax: 2.5,
+      caffeine: 2,
+      caffeineMax: 4,
+      cig: 1,
+      cigMax: 5
+    };
+
+    function editMetric(kind) {
+      if (kind === 'calorie') {
+        const next = prompt('Calories (kcal):', String(state.calorie));
+        if (next !== null && !isNaN(Number(next)) && next.trim() !== '') {
+          state.calorie = Math.max(0, Math.round(Number(next)));
+          document.getElementById('calorie-val').textContent = String(state.calorie);
+        }
+      } else if (kind === 'protein') {
+        const next = prompt('Protein (g):', String(state.protein));
+        if (next !== null && !isNaN(Number(next)) && next.trim() !== '') {
+          state.protein = Math.max(0, Math.round(Number(next)));
+          document.getElementById('protein-val').textContent = state.protein + ' g';
+        }
+      }
+    }
+
+    function quickLog(kind) {
+      if (kind === 'water') {
+        state.water = Math.min(state.waterMax, +(state.water + 0.25).toFixed(2));
+        document.getElementById('water-val').textContent = state.water + '/' + state.waterMax + 'L';
+      } else if (kind === 'caffeine') {
+        state.caffeine = Math.min(state.caffeineMax, state.caffeine + 1);
+        document.getElementById('caffeine-val').textContent = state.caffeine + ' / ' + state.caffeineMax;
+      } else if (kind === 'cig') {
+        state.cig = Math.min(state.cigMax, state.cig + 1);
+        document.getElementById('cig-val').textContent = state.cig + ' / ' + state.cigMax;
+      }
+    }
+
+    function toggleActivity(btn) {
+      const pressed = btn.getAttribute('aria-pressed') === 'true';
+      btn.setAttribute('aria-pressed', String(!pressed));
+      if (!pressed) {
+        btn.classList.add('bg-ink-navy', 'text-light-on-primary');
+        btn.innerHTML = '<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5L19 7"/></svg>';
+      } else {
+        btn.classList.remove('bg-ink-navy', 'text-light-on-primary');
+        btn.innerHTML = '';
+      }
+    }
+
+    const sphereTabs = [
+      {
+        id: 'home',
+        label: 'Home',
+        icon: '<path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1v-9.5z" fill="currentColor"></path>'
+      },
+      {
+        id: 'stats',
+        label: 'Stats',
+        icon: '<rect x="4" y="12" width="3.5" height="8"></rect><rect x="10.25" y="6" width="3.5" height="14"></rect><rect x="16.5" y="10" width="3.5" height="10"></rect>'
+      },
+      {
+        id: 'habits',
+        label: 'Habits',
+        icon: '<circle cx="12" cy="12" r="8.5"></circle><path d="M8.5 12.5l2.5 2.5 4.5-5"></path>'
+      },
+      {
+        id: 'profile',
+        label: 'Profile',
+        icon: '<circle cx="12" cy="8" r="3.5"></circle><path d="M5 20c0-3.5 3.1-5.5 7-5.5s7 2 7 5.5"></path>'
+      }
+    ];
+
+    let activeNavIdx = 0;
+    let sphereAngleDeg = 0; // 0 = tab 0 at apex; each tab step = 11 deg
+    const SPHERE_STEP_DEG = 11;
+    let sphereDrag = null;
+
+    function renderNavSphere() {
+      const nodesG = document.getElementById('nav-sphere-nodes');
+      if (!nodesG) return;
+      const svgNS = 'http://www.w3.org/2000/svg';
+      nodesG.innerHTML = '';
+      const cx = 195, cy = 886;
+      const totalCycle = sphereTabs.length * SPHERE_STEP_DEG;
+
+      sphereTabs.forEach((tab, idx) => {
+        let diff = idx * SPHERE_STEP_DEG - sphereAngleDeg;
+        while (diff > totalCycle / 2) diff -= totalCycle;
+        while (diff < -totalCycle / 2) diff += totalCycle;
+
+        const isApex = Math.abs(diff) < 3.5;
+        // Hide other icons at rest; only reveal neighbors mid-drag
+        if (!isApex && !sphereDrag) return;
+        if (Math.abs(diff) > 10) return;
+
+        const closeness = Math.max(0, 1 - Math.abs(diff) / SPHERE_STEP_DEG);
+        const rNode = 875 + 8 * closeness;
+        const rad = ((diff - 90) * Math.PI) / 180;
+        const x = cx + rNode * Math.cos(rad);
+        const y = cy + rNode * Math.sin(rad);
+
+        const g = document.createElementNS(svgNS, 'g');
+        const scale = 0.8 + 0.2 * closeness;
+        g.setAttribute('transform', `translate(${x.toFixed(1)}, ${y.toFixed(1)}) scale(${scale.toFixed(2)})`);
+        g.setAttribute('role', 'tab');
+        g.setAttribute('aria-selected', isApex ? 'true' : 'false');
+        g.setAttribute('aria-label', tab.label);
+        g.classList.add('cursor-pointer');
+        g.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (sphereDrag && sphereDrag.moved) return;
+          rotateNavSphereTo(idx);
+        });
+
+        const ring = document.createElementNS(svgNS, 'circle');
+        if (isApex) {
+          ring.setAttribute('r', '12.5');
+          ring.setAttribute('fill', '#FAF6ED');
+          ring.setAttribute('stroke', '#1E3278');
+          ring.setAttribute('stroke-width', '1.6');
+        } else {
+          ring.setAttribute('r', '10.5');
+          ring.setAttribute('fill', '#FAF6ED');
+          ring.setAttribute('fill-opacity', '0.1');
+          ring.setAttribute('stroke', '#FAF6ED');
+          ring.setAttribute('stroke-opacity', String(0.38 + 0.3 * closeness));
+          ring.setAttribute('stroke-width', '1');
+          ring.setAttribute('stroke-dasharray', '2.5 2');
+        }
+        g.appendChild(ring);
+
+        const iconG = document.createElementNS(svgNS, 'g');
+        iconG.setAttribute('transform', 'translate(-8, -8) scale(0.67)');
+        iconG.setAttribute('stroke', isApex ? '#1E3278' : '#FAF6ED');
+        iconG.setAttribute('stroke-opacity', isApex ? '1' : String(0.6 + 0.35 * closeness));
+        iconG.setAttribute('fill', 'none');
+        iconG.setAttribute('stroke-width', '1.9');
+        iconG.setAttribute('stroke-linecap', 'round');
+        iconG.setAttribute('stroke-linejoin', 'round');
+        iconG.innerHTML = tab.icon;
+        g.appendChild(iconG);
+
+        nodesG.appendChild(g);
+      });
+    }
+
+    function rotateNavSphereTo(targetIdx) {
+      activeNavIdx = ((targetIdx % sphereTabs.length) + sphereTabs.length) % sphereTabs.length;
+      const targetAngle = activeNavIdx * SPHERE_STEP_DEG;
+      const startAngle = sphereAngleDeg;
+      const totalCycle = sphereTabs.length * SPHERE_STEP_DEG;
+      let delta = targetAngle - startAngle;
+      while (delta > totalCycle / 2) delta -= totalCycle;
+      while (delta < -totalCycle / 2) delta += totalCycle;
+
+      const t0 = performance.now();
+      const dur = 240;
+      function step(now) {
+        const p = Math.min(1, (now - t0) / dur);
+        const eased = 1 - Math.pow(1 - p, 3);
+        sphereAngleDeg = startAngle + delta * eased;
+        renderNavSphere();
+        if (p < 1) requestAnimationFrame(step);
+      }
+      requestAnimationFrame(step);
+    }
+
+    (function initNavSphere() {
+      const dial = document.getElementById('nav-sphere-dial');
+      if (!dial) return;
+      dial.addEventListener('pointerdown', (e) => {
+        sphereDrag = { startX: e.clientX, startAngle: sphereAngleDeg, moved: false };
+      });
+      window.addEventListener('pointermove', (e) => {
+        if (!sphereDrag) return;
+        const dx = e.clientX - sphereDrag.startX;
+        if (Math.abs(dx) > 4) sphereDrag.moved = true;
+        sphereAngleDeg = sphereDrag.startAngle - dx * 0.12;
+        renderNavSphere();
+      });
+      window.addEventListener('pointerup', () => {
+        if (!sphereDrag) return;
+        const snappedIdx = Math.round(sphereAngleDeg / SPHERE_STEP_DEG);
+        const wasMoved = sphereDrag.moved;
+        sphereDrag = null;
+        if (wasMoved) rotateNavSphereTo(snappedIdx);
+      });
+      renderNavSphere();
+    })();
+
+    function openAiChatModal() {
+      const modal = document.getElementById('ai-chat-modal');
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+      const input = document.getElementById('ai-modal-input');
+      if (input) setTimeout(() => input.focus(), 50);
+    }
+
+    function closeAiChatModal() {
+      const modal = document.getElementById('ai-chat-modal');
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+    }
+
+    function buildAiReply(text) {
+      const q = text.toLowerCase();
+      const now = new Date();
+      const nowMins = now.getHours() * 60 + now.getMinutes();
+      const all = [...amBlocks, ...pmBlocks].sort((a, b) => toMins24(a.start) - toMins24(b.start));
+      if (q.includes('water') || q.includes('caffeine') || q.includes('cig')) {
+        return `You're at ${state.water}/${state.waterMax}L water, ${state.caffeine}/${state.caffeineMax} caffeine, and ${state.cig}/${state.cigMax} cigarettes today.`;
+      }
+      if (q.includes('next')) {
+        const next = all.find(b => toMins24(b.start) > nowMins);
+        return next
+          ? `Next up is ${next.label} from ${next.start} to ${next.end}.`
+          : 'You have no more scheduled blocks after this — bedtime is at 24:00.';
+      }
+      if (q.includes('summar') || q.includes('day')) {
+        return `You have ${amBlocks.length} morning and ${pmBlocks.length} afternoon/evening blocks scheduled before your 24:00 bedtime, plus ${state.calories} kcal logged so far.`;
+      }
+      return `Got it! You can also drag any block directly on the clock or tap the weather halo to expand and edit your day.`;
+    }
+
+    function sendAiMessage(text) {
+      const trimmed = (text || '').trim();
+      if (!trimmed) return;
+      openAiChatModal();
+      const container = document.getElementById('ai-chat-messages');
+
+      const userBubble = document.createElement('div');
+      userBubble.className = 'self-end max-w-[85%] rounded-2xl rounded-tr-sm bg-ink-navy text-light-on-primary px-3 py-2 font-body text-body-md';
+      userBubble.textContent = trimmed;
+      container.appendChild(userBubble);
+
+      const aiBubble = document.createElement('div');
+      aiBubble.className = 'self-start max-w-[85%] rounded-2xl rounded-tl-sm bg-ink-navy/5 border border-ink-navy/20 px-3 py-2 text-ink-navy font-body text-body-md';
+      aiBubble.textContent = buildAiReply(trimmed);
+      container.appendChild(aiBubble);
+
+      container.scrollTop = container.scrollHeight;
+    }
+
+    function submitAiDockPrompt(e) {
+      e.preventDefault();
+      const input = document.getElementById('ai-dock-input');
+      const val = input.value;
+      input.value = '';
+      if (val.trim()) sendAiMessage(val);
+      else openAiChatModal();
+    }
+
+    function submitAiModalPrompt(e) {
+      e.preventDefault();
+      const input = document.getElementById('ai-modal-input');
+      const val = input.value;
+      input.value = '';
+      sendAiMessage(val);
+    }
+
+    function askQuickAi(text) {
+      sendAiMessage(text);
+    }
+
+    let selectedAddColor = '#E5BC63';
+
+    function toggleAddForm(forceOpen) {
+      const form = document.getElementById('add-activity-form');
+      const shouldOpen = typeof forceOpen === 'boolean' ? forceOpen : form.classList.contains('hidden');
+      form.classList.toggle('hidden', !shouldOpen);
+      if (shouldOpen) {
+        document.getElementById('new-act-title').focus();
+      }
+    }
+
+    function pickColor(btn, hex) {
+      selectedAddColor = hex;
+      document.querySelectorAll('.color-swatch').forEach(el => {
+        el.classList.remove('border-2', 'border-ink-navy');
+        el.classList.add('border', 'border-ink-navy/50');
+      });
+      btn.classList.remove('border', 'border-ink-navy/50');
+      btn.classList.add('border-2', 'border-ink-navy');
+    }
+
+    function formatDuration(mins) {
+      const h = Math.floor(mins / 60);
+      const m = mins % 60;
+      if (h > 0 && m > 0) return `${h}h ${m}m`;
+      if (h > 0) return `${h}h`;
+      return `${m}m`;
+    }
+
+    function addCustomActivity(event) {
+      event.preventDefault();
+      const titleInput = document.getElementById('new-act-title');
+      const startInput = document.getElementById('new-act-start');
+      const endInput = document.getElementById('new-act-end');
+
+      const title = titleInput.value.trim();
+      const start = startInput.value;
+      const end = endInput.value;
+      if (!title || !start || !end) return;
+
+      const startM = toMins24(start);
+      const endM = toMins24(end);
+      if (endM <= startM) return;
+
+      // 1. Add to AM and/or PM clock blocks (split at 12:00 if needed)
+      const uid = `custom-${Date.now()}`;
+      if (endM <= 720) {
+        amBlocks.push({ id: `${uid}-am`, start, end, label: title, fill: selectedAddColor, icon: 'book' });
+      } else if (startM >= 720) {
+        pmBlocks.push({ id: `${uid}-pm`, start, end, label: title, fill: selectedAddColor, icon: 'book' });
+      } else {
+        amBlocks.push({ id: `${uid}-am`, start, end: '12:00', label: title, fill: selectedAddColor, icon: 'book' });
+        pmBlocks.push({ id: `${uid}-pm`, start: '12:00', end, label: title, fill: selectedAddColor, icon: 'book' });
+      }
+      baselineAm = amBlocks.map(b => ({ ...b }));
+      baselinePm = pmBlocks.map(b => ({ ...b }));
+      updateClockLive();
+
+      // 2. Insert new row before "Add new" in Upcoming Activities list
+      const list = document.getElementById('activities-list');
+      const addRow = document.getElementById('add-new-row');
+      const li = document.createElement('li');
+      li.className = 'flex items-center gap-gutter-sm';
+      li.innerHTML = `
+        <button type="button" aria-label="Toggle ${title} complete" aria-pressed="false" onclick="toggleActivity(this)" class="activity-check w-5 h-5 rounded-full border border-ink-navy shrink-0 flex items-center justify-center transition-colors duration-state-change"></button>
+        <svg class="w-7 h-7 text-ink-navy shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="8" fill="${selectedAddColor}" fill-opacity="0.35"></circle>
+          <path d="M12 8v4l2.5 2"></path>
+        </svg>
+        <div class="flex-1 flex flex-col gap-0.5 min-w-0">
+          <div class="flex items-center justify-between">
+            <span data-design-text-token="body-lg" class="font-body text-body-lg text-ink-navy">${title} (${start})</span>
+            <span data-design-text-token="body-md" class="font-body text-body-md text-ink-navy tabular-nums">${formatDuration(endM - startM)}</span>
+          </div>
+          <div class="w-full h-2 rounded-full sketch-progress-track overflow-hidden">
+            <div class="h-full rounded-full" style="width: 15%; background-color: ${selectedAddColor};"></div>
+          </div>
+        </div>
+      `;
+      list.insertBefore(li, addRow);
+
+      titleInput.value = '';
+      toggleAddForm(false);
+    }
+
+    const quickLogCatalog = {
+      water: { label: 'Log 250ml water', svg: '<svg class="w-7 h-7" viewBox="0 0 24 24" fill="#9CC3E6" fill-opacity="0.7" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.5C12 2.5 5.5 10.5 5.5 15a6.5 6.5 0 0 0 13 0c0-4.5-6.5-12.5-6.5-12.5z"></path></svg>' },
+      cig: { label: 'Log cigarette', svg: '<svg class="w-8 h-7" viewBox="0 0 28 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="14" width="21" height="4" rx="1"></rect><line x1="7" y1="14" x2="7" y2="18"></line><path d="M20 11c0-2 2-2.5 2-4.5M23.5 11c0-2 2-2.5 2-4.5"></path></svg>' },
+      caffeine: { label: 'Log coffee', svg: '<svg class="w-7 h-7" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 10h11v6a5 5 0 0 1-5 5h-1a5 5 0 0 1-5-5v-6z" fill="#8DA4D0" fill-opacity="0.35"></path><path d="M16 11.5h2.2a2 2 0 0 1 0 4H16"></path><path d="M8.5 4.5c0 1.5 1 2 1 3.5M12.5 4.5c0 1.5 1 2 1 3.5"></path></svg>' },
+      pills: { label: 'Log pills / vitamins', svg: '<svg class="w-7 h-7" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="7" width="14" height="10" rx="5" transform="rotate(-35 12 12)" fill="#E5BC63" fill-opacity="0.4"></rect><path d="M9.5 9.5l5 5"></path></svg>' },
+      veggies: { label: 'Log vegetables', svg: '<svg class="w-7 h-7" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 20l10-10a3.5 3.5 0 0 0-5-5L2 15l5 5z" fill="#DF8578" fill-opacity="0.45"></path><path d="M14.5 5.5c1-2 3-2.5 4.5-2M17 8c2-.5 3 1 3.5 2.5"></path></svg>' },
+      fruit: { label: 'Log fruit', svg: '<svg class="w-7 h-7" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 7c-3.5-1.5-7 1.5-7 6 0 4 2.5 7 5 7 1 0 1.5-.5 2-.5s1 .5 2 .5c2.5 0 5-3 5-7 0-4.5-3.5-7.5-7-6z" fill="#D87A70" fill-opacity="0.45"></path><path d="M12 7c0-2 1.5-3.5 3.5-4"></path></svg>' },
+      nuts: { label: 'Log nuts', svg: '<svg class="w-7 h-7" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4c3.5 0 6 3.5 6 7.5S15 20 12 20s-6-4.5-6-8.5S8.5 4 12 4z" fill="#E5BC63" fill-opacity="0.45"></path><path d="M12 4v16"></path></svg>' },
+      tea: { label: 'Log green tea', svg: '<svg class="w-7 h-7" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 10h11v6a5 5 0 0 1-5 5h-1a5 5 0 0 1-5-5v-6z" fill="#9CC3E6" fill-opacity="0.4"></path><path d="M16 12h2a2 2 0 0 1 0 4h-2"></path><path d="M10.5 10V6M9 5.5l1.5-1.5 1.5 1.5"></path></svg>' },
+      meditation: { label: 'Log meditation', svg: '<svg class="w-7 h-7" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="6.5" r="2.2"></circle><path d="M6 17c1.5-3 3.5-4.5 6-4.5s4.5 1.5 6 4.5"></path><path d="M4 19h16"></path></svg>' }
+    };
+
+    function renderQuickLogStrip() {
+      const strip = document.getElementById('quick-log-strip');
+      if (!strip) return;
+      let activeIds = ['water', 'cig', 'caffeine'];
+      try {
+        const saved = JSON.parse(localStorage.getItem('sketchbook_quick_logs') || 'null');
+        if (Array.isArray(saved) && saved.length > 0) activeIds = saved;
+      } catch (e) {}
+
+      const parts = activeIds
+        .filter(id => quickLogCatalog[id])
+        .map(id => {
+          const item = quickLogCatalog[id];
+          return `<button type="button" onclick="quickLog('${id}')" aria-label="${item.label}" class="flex-1 flex items-center justify-center py-gutter-xs text-ink-navy hover:opacity-75 active:scale-95 transition-transform duration-state-change">${item.svg}</button>`;
+        });
+
+      parts.push(`<a href="../quick-log-customize/QuickLogCustomize.html" aria-label="Customize quick-log icons" class="flex-1 flex items-center justify-center py-gutter-xs text-ink-navy hover:opacity-75 active:scale-95 transition-transform duration-state-change"><span class="w-7 h-7 rounded-full border border-dashed border-ink-navy flex items-center justify-center"><svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg></span></a>`);
+
+      strip.innerHTML = parts.join('<div class="w-px h-6 bg-ink-navy/60" aria-hidden="true"></div>');
+    }
+
+    renderQuickLogStrip();
+  </script>
+
+
+</body></html>

@@ -1,0 +1,586 @@
+package com.example
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextReplacement
+import com.example.data.local.AuthSessionEntity
+import com.example.data.local.DailyMetricsEntity
+import com.example.data.local.DateCountSummaryTuple
+import com.example.data.local.DayMetricsEntity
+import com.example.data.local.GoalEntity
+import com.example.data.local.LocalAccountEntity
+import com.example.data.local.ScheduleBlockEntity
+import com.example.data.local.UpcomingActivityEntity
+import com.example.data.local.WellnessDao
+import com.example.data.model.BlockExecutionStatus
+import com.example.data.model.BlockIcon
+import com.example.data.model.ClockPeriod
+import com.example.data.model.ScheduleBlock
+import com.example.data.model.UpcomingActivity
+import com.example.data.repository.PlaceholderAiCoachRepository
+import com.example.data.repository.WellnessRepository
+import com.example.icons.CachedSvgRecord
+import com.example.icons.IconRemoteDataSource
+import com.example.icons.IconSearchRepository
+import com.example.ui.components.ClockBlockEditorDialog
+import com.example.ui.components.EditActivityDialog
+import com.example.ui.components.SemanticIconPickerSection
+import com.example.ui.theme.SketchbookTheme
+import com.example.ui.viewmodel.WellnessViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.ZoneId
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36], qualifiers = "w411dp-h891dp")
+@OptIn(ExperimentalCoroutinesApi::class)
+class FocusAndIconFixesTest {
+
+    @get:Rule
+    val composeTestRule = createComposeRule()
+
+    private val instantRemoteRepo = IconSearchRepository(
+        remoteDataSource = object : IconRemoteDataSource {
+            override suspend fun search(keyword: String, limit: Int): List<String> = emptyList()
+            override suspend fun fetchVectors(prefix: String, names: List<String>): Map<String, CachedSvgRecord> = emptyMap()
+        }
+    )
+
+    // Issue 5: Selecting a suggested icon assigns it, immediately closes the popup, and keeps it visible.
+    @Test
+    fun semanticIconPicker_selectingSuggestion_assignsIconAndClosesPopup() {
+        var selectedIcon by mutableStateOf(BlockIcon.COFFEE)
+        composeTestRule.setContent {
+            SketchbookTheme {
+                SemanticIconPickerSection(
+                    queryText = "Reading",
+                    selectedIcon = selectedIcon,
+                    onSelectIcon = { selectedIcon = it },
+                    accentColor = androidx.compose.ui.graphics.Color(0xFF8ABCE2),
+                    testTagPrefix = "create_new",
+                    repository = instantRemoteRepo,
+                    isEditMode = false
+                )
+            }
+        }
+
+        // Wait for debounce (450ms) and suggestion chip appearance
+        composeTestRule.waitUntil(timeoutMillis = 3_000L) {
+            composeTestRule.onAllNodesWithTag("create_new_suggest_book").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithTag("create_new_icon_popup").assertIsDisplayed()
+
+        // Click suggested icon
+        composeTestRule.onNodeWithTag("create_new_suggest_book").performClick()
+        composeTestRule.waitForIdle()
+
+        // Icon assigned, popup closed immediately, reopen pill & selected header stay visible
+        assertTrue(selectedIcon.isIconify)
+        composeTestRule.onNodeWithTag("create_new_icon_popup").assertDoesNotExist()
+        composeTestRule.onNodeWithText("Icon • ${selectedIcon.displayName}").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("create_new_reopen_icon_popup").assertIsDisplayed()
+    }
+
+    // Issue 6: EditActivityDialog keeps icon suggestions closed by default, even when title changes,
+    // until user explicitly taps Suggestions or header icon trigger.
+    @Test
+    fun editActivityDialog_keepsSuggestionsClosedByDefault_andOpensOnExplicitTrigger() {
+        val existingActivity = UpcomingActivity(
+            id = "act-1",
+            title = "Reading",
+            durationLabel = "1h",
+            progressFraction = 0f,
+            fillHex = 0xFF8ABCE2L,
+            icon = BlockIcon.BOOK,
+            isCompleted = false,
+            linkedBlockId = "blk-1"
+        )
+        val linkedBlock = ScheduleBlock(
+            id = "blk-1",
+            period = ClockPeriod.AM,
+            start = "09:00",
+            end = "10:00",
+            label = "Reading",
+            fillHex = 0xFF8ABCE2L,
+            icon = BlockIcon.BOOK
+        )
+
+        composeTestRule.setContent {
+            SketchbookTheme {
+                EditActivityDialog(
+                    activity = existingActivity,
+                    linkedBlocks = listOf(linkedBlock),
+                    onSave = { _, _, _, _, _ -> },
+                    onDelete = {},
+                    onDismiss = {},
+                    iconRepository = instantRemoteRepo
+                )
+            }
+        }
+
+        composeTestRule.waitForIdle()
+        // Wait past debounce window to guarantee auto-popup never appears on open
+        composeTestRule.mainClock.autoAdvance = false
+        composeTestRule.mainClock.advanceTimeBy(600L)
+        composeTestRule.mainClock.autoAdvance = true
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("edit_activity_title_input_icon_popup").assertDoesNotExist()
+
+        // Editing the title in edit mode also keeps suggestions closed unless explicitly triggered
+        composeTestRule.onNodeWithTag("edit_activity_title_input").performTextReplacement("Coding Session")
+        composeTestRule.mainClock.autoAdvance = false
+        composeTestRule.mainClock.advanceTimeBy(600L)
+        composeTestRule.mainClock.autoAdvance = true
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("edit_activity_title_input_icon_popup").assertDoesNotExist()
+
+        // Explicit trigger via "Suggestions" pill opens popup cleanly
+        composeTestRule.onNodeWithTag("edit_activity_title_input_reopen_icon_popup").performClick()
+        composeTestRule.waitUntil(timeoutMillis = 3_000L) {
+            composeTestRule.onAllNodesWithTag("edit_activity_title_input_suggest_code").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithTag("edit_activity_title_input_icon_popup").assertIsDisplayed()
+    }
+
+    // Issue 6: ClockBlockEditorDialog keeps suggestions closed in edit mode (editingBlock != null),
+    // while create mode (editingBlock == null) continues showing suggestions on input.
+    @Test
+    fun clockBlockEditorDialog_editClosedByDefault_createShowsSuggestions() {
+        val editingBlock = ScheduleBlock(
+            id = "blk-edit",
+            period = ClockPeriod.PM,
+            start = "15:00",
+            end = "16:00",
+            label = "Coffee Break",
+            fillHex = 0xFFE5BC63L,
+            icon = BlockIcon.COFFEE
+        )
+        var editMode by mutableStateOf(true)
+
+        composeTestRule.setContent {
+            SketchbookTheme {
+                ClockBlockEditorDialog(
+                    editingBlock = if (editMode) editingBlock else null,
+                    prefillFromActivity = null,
+                    allActivities = emptyList(),
+                    allBlocks = listOf(editingBlock),
+                    onSave = { _, _, _, _, _, _ -> },
+                    onDelete = {},
+                    onDismiss = {},
+                    iconRepository = instantRemoteRepo
+                )
+            }
+        }
+
+        composeTestRule.waitForIdle()
+        composeTestRule.mainClock.autoAdvance = false
+        composeTestRule.mainClock.advanceTimeBy(600L)
+        composeTestRule.mainClock.autoAdvance = true
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("clock_block_title_input_icon_popup").assertDoesNotExist()
+
+        // Explicit tap on header icon trigger opens suggestions in edit mode
+        composeTestRule.onNodeWithTag("clock_block_title_input_header_icon_trigger").performClick()
+        composeTestRule.waitUntil(timeoutMillis = 3_000L) {
+            composeTestRule.onAllNodesWithTag("clock_block_title_input_suggest_coffee").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithTag("clock_block_title_input_icon_popup").assertIsDisplayed()
+
+        // Switch to Create mode (editingBlock == null) and verify typing shows suggestions automatically
+        editMode = false
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("clock_block_title_input").performTextReplacement("Reading")
+        composeTestRule.waitUntil(timeoutMillis = 3_000L) {
+            composeTestRule.onAllNodesWithTag("clock_block_title_input_suggest_book").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithTag("clock_block_title_input_icon_popup").assertIsDisplayed()
+    }
+
+    // Issue 7: Early Stop in Focus Mode updates scheduled block endTime & duration cleanly and persists;
+    // stopping a manual Focus session updates ONLY that manual session without touching scheduled blocks.
+    @Test
+    fun finishActiveFocus_earlyStop_adjustsScheduledBlockAndPersists_andIsolatesManualFocus() = runTest {
+        val testDispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(testDispatcher)
+        try {
+            val dao = InMemoryFixDao()
+            val today = LocalDate.of(2026, 12, 13)
+            val dk = today.toString()
+
+            dao.upsertMetrics(
+                DailyMetricsEntity(
+                    id = 1,
+                    calories = 0,
+                    proteinGrams = 0,
+                    waterLiters = 0f,
+                    waterMaxLiters = 2.5f,
+                    caffeineCount = 0,
+                    caffeineMax = 4,
+                    cigCount = 0,
+                    cigMax = 5,
+                    streakDays = 0,
+                    earnedUsd = 10.0,
+                    bedtimeMins = 23 * 60,
+                    locationName = "Tehran, IR",
+                    activeQuickLogIdsCsv = "cig,caffeine,water",
+                    habitCountsCsv = "",
+                    weeklyHolidaysCsv = "FRIDAY",
+                    streakDailyRequirement = 1
+                )
+            )
+            dao.insertScheduleBlocks(
+                listOf(
+                    ScheduleBlockEntity(
+                        id = "${dk}_pm-study",
+                        dateKey = dk,
+                        periodName = ClockPeriod.PM.name,
+                        startTime = "15:00",
+                        endTime = "16:00",
+                        label = "Deep Study",
+                        fillHex = 0xFF8ABCE2L,
+                        iconKey = BlockIcon.BOOK.key,
+                        isCompleted = false,
+                        sortOrder = 0,
+                        executionStatus = BlockExecutionStatus.IN_PROGRESS.name,
+                        focusStartedAtMillis = 1_000_000L
+                    ),
+                    // Split cross-noon block 11:00..13:00
+                    ScheduleBlockEntity(
+                        id = "${dk}_noon-work-am",
+                        dateKey = dk,
+                        periodName = ClockPeriod.AM.name,
+                        startTime = "11:00",
+                        endTime = "12:00",
+                        label = "Work Split",
+                        fillHex = 0xFFE5BC63L,
+                        iconKey = BlockIcon.CODE.key,
+                        isCompleted = false,
+                        sortOrder = 1,
+                        executionStatus = BlockExecutionStatus.SCHEDULED.name
+                    ),
+                    ScheduleBlockEntity(
+                        id = "${dk}_noon-work-pm",
+                        dateKey = dk,
+                        periodName = ClockPeriod.PM.name,
+                        startTime = "12:00",
+                        endTime = "13:00",
+                        label = "Work Split",
+                        fillHex = 0xFFE5BC63L,
+                        iconKey = BlockIcon.CODE.key,
+                        isCompleted = false,
+                        sortOrder = 2,
+                        executionStatus = BlockExecutionStatus.SCHEDULED.name
+                    ),
+                    // Scheduled block later in evening to verify manual focus stop does not touch it
+                    ScheduleBlockEntity(
+                        id = "${dk}_evening-gym",
+                        dateKey = dk,
+                        periodName = ClockPeriod.PM.name,
+                        startTime = "18:00",
+                        endTime = "19:00",
+                        label = "Gym",
+                        fillHex = 0xFF7FB685L,
+                        iconKey = BlockIcon.DUMBBELL.key,
+                        isCompleted = false,
+                        sortOrder = 3,
+                        executionStatus = BlockExecutionStatus.SCHEDULED.name
+                    )
+                )
+            )
+            dao.insertUpcomingActivities(
+                listOf(
+                    UpcomingActivityEntity(
+                        id = "${dk}_act-study",
+                        dateKey = dk,
+                        title = "Deep Study",
+                        durationLabel = "1h",
+                        progressFraction = 0f,
+                        fillHex = 0xFF8ABCE2L,
+                        iconKey = BlockIcon.BOOK.key,
+                        isCompleted = false,
+                        linkedBlockId = "${dk}_pm-study",
+                        sortOrder = 0
+                    )
+                )
+            )
+
+            val repo = WellnessRepository(dao, todayKey = dk)
+            val vm = WellnessViewModel(
+                repository = repo,
+                aiRepository = PlaceholderAiCoachRepository(),
+                initialToday = today,
+                enableClockTicker = false
+            )
+            val collectJob = launch { vm.uiState.collect {} }
+            advanceUntilIdle()
+
+            // 1. Focus on 15:00-16:00 block, stop early at 15:35
+            val studyStartEpoch = LocalDateTime.of(2026, 12, 13, 15, 0)
+                .atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+            val studyStopDt = LocalDateTime.of(2026, 12, 13, 15, 35)
+            val studyStopEpoch = studyStopDt.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+
+            repo.startFocusSession("${dk}_pm-study", studyStartEpoch)
+            vm.handleNotificationIntent(
+                promptType = com.example.notifications.ScheduleNotificationChannels.PROMPT_FOCUS,
+                blockId = "${dk}_pm-study",
+                dateKey = dk
+            )
+            advanceUntilIdle()
+            assertEquals("${dk}_pm-study", vm.uiState.value.activeFocusBlock?.id)
+
+            vm.finishActiveFocus(
+                actualStopDateTime = studyStopDt,
+                actualStopEpochMillis = studyStopEpoch
+            )
+            advanceUntilIdle()
+
+            // Focus Mode closed & scheduled block updated cleanly without duplicates
+            assertFalse(vm.uiState.value.isFocusScreenVisible)
+            assertEquals(null, vm.uiState.value.activeFocusBlock)
+            val updatedStudy = dao.getBlockById("${dk}_pm-study")
+            assertNotNull(updatedStudy)
+            assertEquals("15:00", updatedStudy!!.startTime)
+            assertEquals("15:35", updatedStudy.endTime)
+            assertTrue(updatedStudy.isCompleted)
+            assertEquals(BlockExecutionStatus.COMPLETED.name, updatedStudy.executionStatus)
+            assertEquals(1, dao.getBlocksForDateOnce(dk).count { it.label == "Deep Study" })
+
+            // Linked UpcomingActivity durationLabel updated cleanly to "35m"
+            val updatedAct = dao.getUpcomingActivityById("${dk}_act-study")
+            assertNotNull(updatedAct)
+            assertEquals("35m", updatedAct!!.durationLabel)
+            assertTrue(updatedAct.isCompleted)
+
+            // 2. Stopping split cross-noon block (11:00-13:00) early at 11:40 trims -am & removes -pm
+            val splitStopDt = LocalDateTime.of(2026, 12, 13, 11, 40)
+            val splitCompleted = repo.completeScheduleBlock(
+                dateKey = dk,
+                blockId = "${dk}_noon-work-am",
+                actualStopMins24 = 11 * 60 + 40,
+                nowEpochMillis = splitStopDt.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+            )
+            assertNotNull(splitCompleted)
+            val amSplit = dao.getBlockById("${dk}_noon-work-am")
+            val pmSplit = dao.getBlockById("${dk}_noon-work-pm")
+            assertEquals("11:00", amSplit?.startTime)
+            assertEquals("11:40", amSplit?.endTime)
+            assertTrue(amSplit?.isCompleted == true)
+            assertEquals(null, pmSplit)
+
+            // 3. Start manual Focus session at 16:10 for 45m, stop early at 16:28 -> updates ONLY manual session
+            val manualStartDt = LocalDateTime.of(2026, 12, 13, 16, 10)
+            val manualStartEpoch = manualStartDt.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+            vm.startManualFocusSession(
+                title = "Quick Reading",
+                durationMins = 45,
+                fillHex = 0xFF8DA4D0L,
+                icon = BlockIcon.BOOK,
+                nowDateTime = manualStartDt,
+                nowEpochMillis = manualStartEpoch
+            )
+            advanceUntilIdle()
+            val activeManual = vm.uiState.value.activeFocusBlock
+            assertNotNull(activeManual)
+            assertTrue(activeManual!!.isManualFocus)
+            assertEquals("16:10", activeManual.start)
+            assertEquals("16:55", activeManual.end)
+
+            val manualStopDt = LocalDateTime.of(2026, 12, 13, 16, 28)
+            val manualStopEpoch = manualStopDt.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+            vm.finishActiveFocus(
+                actualStopDateTime = manualStopDt,
+                actualStopEpochMillis = manualStopEpoch
+            )
+            advanceUntilIdle()
+
+            val persistedManual = dao.getBlockById(activeManual.id)
+            assertNotNull(persistedManual)
+            assertEquals("16:10", persistedManual!!.startTime)
+            assertEquals("16:28", persistedManual.endTime)
+            assertTrue(persistedManual.isCompleted)
+            assertTrue(persistedManual.isManualFocus)
+
+            // Unrelated scheduled block (18:00-19:00 Gym) remained untouched
+            val eveningGym = dao.getBlockById("${dk}_evening-gym")
+            assertNotNull(eveningGym)
+            assertEquals("18:00", eveningGym!!.startTime)
+            assertEquals("19:00", eveningGym.endTime)
+            assertFalse(eveningGym.isCompleted)
+            assertEquals(BlockExecutionStatus.SCHEDULED.name, eveningGym.executionStatus)
+
+            // Fresh ViewModel reload still reflects persisted shortened block & manual block
+            val reloadedVm = WellnessViewModel(
+                repository = WellnessRepository(dao, todayKey = dk),
+                aiRepository = PlaceholderAiCoachRepository(),
+                initialToday = today,
+                enableClockTicker = false
+            )
+            val reloadJob = launch { reloadedVm.uiState.collect {} }
+            advanceUntilIdle()
+            val reloadedStudy = reloadedVm.uiState.value.pmBlocks.firstOrNull { it.id == "${dk}_pm-study" }
+            assertNotNull(reloadedStudy)
+            assertEquals("15:35", reloadedStudy!!.end)
+            assertEquals(35, reloadedStudy.durationMins)
+            assertTrue(reloadedStudy.isCompleted)
+            reloadJob.cancel()
+            collectJob.cancel()
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
+}
+
+private class InMemoryFixDao : WellnessDao {
+    private val metricsFlow = MutableStateFlow<DailyMetricsEntity?>(null)
+    private val dayMetricsFlow = MutableStateFlow<Map<String, DayMetricsEntity>>(emptyMap())
+    private val blocksFlow = MutableStateFlow<List<ScheduleBlockEntity>>(emptyList())
+    private val activitiesFlow = MutableStateFlow<List<UpcomingActivityEntity>>(emptyList())
+    private val goalsFlow = MutableStateFlow<List<GoalEntity>>(emptyList())
+    private val accountsFlow = MutableStateFlow<Map<String, LocalAccountEntity>>(emptyMap())
+    private val sessionFlow = MutableStateFlow<AuthSessionEntity?>(null)
+
+    override fun observeMetrics(): Flow<DailyMetricsEntity?> = metricsFlow
+    override suspend fun getMetricsOnce(): DailyMetricsEntity? = metricsFlow.value
+    override suspend fun upsertMetrics(entity: DailyMetricsEntity) {
+        metricsFlow.value = entity
+    }
+
+    override fun observeDayMetrics(dateKey: String): Flow<DayMetricsEntity?> = dayMetricsFlow.map { it[dateKey] }
+    override suspend fun getDayMetricsOnce(dateKey: String): DayMetricsEntity? = dayMetricsFlow.value[dateKey]
+    override suspend fun upsertDayMetrics(entity: DayMetricsEntity) {
+        dayMetricsFlow.value = dayMetricsFlow.value + (entity.dateKey to entity)
+    }
+
+    override fun observeScheduleBlocksForDate(dateKey: String): Flow<List<ScheduleBlockEntity>> =
+        blocksFlow.map { list ->
+            list.filter { it.dateKey == dateKey }.sortedWith(compareBy({ it.sortOrder }, { it.startTime }))
+        }
+
+    override suspend fun getBlocksForDateOnce(dateKey: String): List<ScheduleBlockEntity> =
+        blocksFlow.value.filter { it.dateKey == dateKey }.sortedWith(compareBy({ it.sortOrder }, { it.startTime }))
+
+    override suspend fun getBlockById(id: String): ScheduleBlockEntity? = blocksFlow.value.firstOrNull { it.id == id }
+    override suspend fun countAllScheduleBlocks(): Int = blocksFlow.value.size
+    override suspend fun countScheduleBlocksForDate(dateKey: String): Int = blocksFlow.value.count { it.dateKey == dateKey }
+
+    override suspend fun insertScheduleBlocks(blocks: List<ScheduleBlockEntity>) {
+        val byId = blocksFlow.value.associateBy { it.id }.toMutableMap()
+        blocks.forEach { byId[it.id] = it }
+        blocksFlow.value = byId.values.toList()
+    }
+
+    override fun observeAllScheduleBlocks(): Flow<List<ScheduleBlockEntity>> =
+        blocksFlow.map { list -> list.sortedWith(compareBy({ it.dateKey }, { it.sortOrder }, { it.startTime })) }
+
+    override suspend fun getScheduleBlocksForDatesOnce(dateKeys: List<String>): List<ScheduleBlockEntity> {
+        val keySet = dateKeys.toSet()
+        return blocksFlow.value.filter { it.dateKey in keySet }
+            .sortedWith(compareBy({ it.dateKey }, { it.sortOrder }, { it.startTime }))
+    }
+
+    override suspend fun deleteBlocksByDateAndPeriod(dateKey: String, periodName: String) {
+        blocksFlow.value = blocksFlow.value.filterNot { it.dateKey == dateKey && it.periodName == periodName }
+    }
+
+    override suspend fun deleteBlocksByDateAndIdOrPrefix(dateKey: String, id: String, prefix: String) {
+        val rawPrefix = prefix.removeSuffix("%")
+        blocksFlow.value = blocksFlow.value.filterNot {
+            it.dateKey == dateKey && (it.id == id || it.id.startsWith(rawPrefix))
+        }
+    }
+
+    override fun observeUpcomingActivitiesForDate(dateKey: String): Flow<List<UpcomingActivityEntity>> =
+        activitiesFlow.map { list -> list.filter { it.dateKey == dateKey }.sortedBy { it.sortOrder } }
+
+    override fun observeAllUpcomingActivities(): Flow<List<UpcomingActivityEntity>> =
+        activitiesFlow.map { list -> list.sortedWith(compareBy({ it.dateKey }, { it.sortOrder })) }
+
+    override suspend fun getUpcomingActivitiesForDateOnce(dateKey: String): List<UpcomingActivityEntity> =
+        activitiesFlow.value.filter { it.dateKey == dateKey }.sortedBy { it.sortOrder }
+
+    override suspend fun getUpcomingActivityById(id: String): UpcomingActivityEntity? =
+        activitiesFlow.value.firstOrNull { it.id == id }
+
+    override suspend fun countAllUpcomingActivities(): Int = activitiesFlow.value.size
+    override suspend fun countUpcomingActivitiesForDate(dateKey: String): Int =
+        activitiesFlow.value.count { it.dateKey == dateKey }
+
+    override suspend fun insertUpcomingActivities(activities: List<UpcomingActivityEntity>) {
+        val byId = activitiesFlow.value.associateBy { it.id }.toMutableMap()
+        activities.forEach { byId[it.id] = it }
+        activitiesFlow.value = byId.values.toList()
+    }
+
+    override suspend fun upsertUpcomingActivity(activity: UpcomingActivityEntity) {
+        val byId = activitiesFlow.value.associateBy { it.id }.toMutableMap()
+        byId[activity.id] = activity
+        activitiesFlow.value = byId.values.toList()
+    }
+
+    override suspend fun deleteUpcomingActivity(id: String) {
+        activitiesFlow.value = activitiesFlow.value.filterNot { it.id == id }
+    }
+
+    override fun observeActivitySummariesInRange(startDateKey: String, endDateKey: String): Flow<List<DateCountSummaryTuple>> =
+        activitiesFlow.map { emptyList() }
+
+    override fun observeBlockSummariesInRange(startDateKey: String, endDateKey: String): Flow<List<DateCountSummaryTuple>> =
+        blocksFlow.map { emptyList() }
+
+    override fun observeGoals(): Flow<List<GoalEntity>> = goalsFlow
+    override suspend fun countGoals(): Int = goalsFlow.value.size
+    override suspend fun insertGoals(goals: List<GoalEntity>) {
+        goalsFlow.value = goals
+    }
+
+    override suspend fun upsertGoal(goal: GoalEntity) {
+        val byId = goalsFlow.value.associateBy { it.id }.toMutableMap()
+        byId[goal.id] = goal
+        goalsFlow.value = byId.values.toList()
+    }
+
+    override suspend fun getLocalAccountById(id: String): LocalAccountEntity? = accountsFlow.value[id]
+    override fun observeLocalAccountById(id: String): Flow<LocalAccountEntity?> = accountsFlow.map { it[id] }
+    override suspend fun getLocalAccountByUsername(usernameLower: String): LocalAccountEntity? = null
+    override suspend fun getLocalAccountByGoogleUid(googleUid: String): LocalAccountEntity? = null
+    override fun observeLocalAccountByGoogleUid(googleUid: String): Flow<LocalAccountEntity?> = accountsFlow.map { null }
+    override suspend fun upsertLocalAccount(account: LocalAccountEntity) {
+        accountsFlow.value = accountsFlow.value + (account.id to account)
+    }
+
+    override fun observeAuthSession(): Flow<AuthSessionEntity?> = sessionFlow
+    override suspend fun getAuthSessionOnce(): AuthSessionEntity? = sessionFlow.value
+    override suspend fun upsertAuthSession(session: AuthSessionEntity) {
+        sessionFlow.value = session
+    }
+}

@@ -1,0 +1,10 @@
+<resources>
+    <string name="app_name">Sketchbook</string>
+    <string name="notif_end_channel_name">Activity Ending Prompts</string>
+    <string name="notif_end_channel_desc">Persistent prompt 60 seconds before an activity ends.</string>
+    <string name="notif_end_action_complete">Complete</string>
+    <string name="notif_end_action_extend_15">+15m</string>
+    <string name="notif_end_action_extend_30">+30m</string>
+    <string name="notif_end_action_extend_60">+60m</string>
+    <string name="notif_end_question_short">Did you finish or need more time?</string>
+</resources>

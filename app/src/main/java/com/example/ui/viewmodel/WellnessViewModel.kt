@@ -1,0 +1,2172 @@
+package com.example.ui.viewmodel
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.example.calendar.CalendarPathBuilder
+import com.example.calendar.CalendarPathEntry
+import com.example.calendar.DaySummary
+import com.example.calendar.JalaliCalendar
+import com.example.calendar.JalaliDate
+import com.example.data.model.BlockExecutionStatus
+import com.example.data.model.BlockIcon
+import com.example.data.model.ChatMessage
+import com.example.data.model.ClockPeriod
+import com.example.data.model.DailyMetrics
+import com.example.data.model.DashboardTab
+import com.example.data.model.GoalActivity
+import com.example.data.model.GoalActivityStatus
+import com.example.data.model.GoalItem
+import com.example.data.model.GoalNode
+import com.example.data.model.QuickLogKind
+import com.example.data.model.ScheduleBlock
+import com.example.data.model.ScheduleImpact
+import com.example.data.model.ScheduledActivity
+import com.example.data.model.UpcomingActivity
+import com.example.data.model.WeatherSlot
+import com.example.data.model.minsToHHMM
+import com.example.data.repository.AiCoachContext
+import com.example.data.repository.AiCoachRepository
+import com.example.data.repository.DragConflictResolver
+import com.example.data.repository.DropConflictResolution
+import com.example.data.repository.GoalMutationResult
+import com.example.data.repository.NighttimeSleepResolver
+import com.example.data.repository.PendingDropConflict
+import com.example.data.repository.ScheduleDecisionEngine
+import com.example.data.repository.StreakCalculationResult
+import com.example.data.repository.WeekScheduleConfig
+import com.example.data.repository.WellnessRepository
+import com.example.notifications.NoOpSchedulePromptBridge
+import com.example.notifications.ScheduleNotificationChannels
+import com.example.notifications.ScheduleNotificationScheduler
+import com.example.notifications.SchedulePromptBridge
+import com.example.ui.components.ActivityEndPromptState
+import com.example.ui.components.ActivityStartPromptState
+import com.example.ui.components.AmbientSoundKind
+import com.example.ui.components.isMorningSplitAmPmLayout
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import java.time.DayOfWeek
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import kotlin.math.floor
+import kotlin.math.max
+
+private const val MIN_ACTIVITY_MINS = 1
+private const val INITIAL_CALENDAR_DAYS = 4
+private const val SCROLL_BATCH_DAYS = 6
+
+data class WellnessUiState(
+    val currentTab: DashboardTab = DashboardTab.HOME,
+    val isDailyPlannerOpen: Boolean = false,
+    val isProfileOpen: Boolean = false,
+    val todayKey: String = LocalDate.now().toString(),
+    val todayJalaliHeader: String = JalaliCalendar.gregorianToJalali(LocalDate.now()).formatPersianHeader(),
+    val selectedDateKey: String = LocalDate.now().toString(),
+    val selectedDateFormatted: String = "",
+    val selectedJalaliHeader: String = "",
+    val isSelectedDateToday: Boolean = true,
+    val visibleJalaliYear: Int = JalaliCalendar.gregorianToJalali(LocalDate.now()).year,
+    val visibleJalaliMonth: Int = JalaliCalendar.gregorianToJalali(LocalDate.now()).month,
+    val visibleMonthYearLabel: String = JalaliCalendar.gregorianToJalali(LocalDate.now()).formatMonthYearPersian(),
+    val calendarPathEntries: List<CalendarPathEntry> = emptyList(),
+    val loadedDatesCount: Int = 0,
+    val hasReachedNewYearBoundary: Boolean = false,
+    val formattedDate: String = "Sat, 12 Dec 2026",
+    val nowHours24: Int = 14,
+    val nowMinutes: Int = 30,
+    val nowSeconds: Int = 0,
+    val nowMins24: Int = 870,
+    val nowEpochMillis: Long = System.currentTimeMillis(),
+    val isPmCoinSide: Boolean = false,
+    val isExpandedClockOpen: Boolean = false,
+    val expandedPeriod: ClockPeriod = ClockPeriod.AM,
+    val selectedWeatherIndex: Int? = null,
+    val selectedBlockId: String? = null,
+    val selectedBlockPeriod: ClockPeriod? = null,
+    val scheduleImpact: ScheduleImpact = ScheduleImpact(),
+    val pendingDropConflict: PendingDropConflict? = null,
+    val sleepBoundaryMins24: Int? = null,
+    val sleepBoundarySourceLabel: String? = null,
+    val sleepBoundarySourceRange: String? = null,
+    val metrics: DailyMetrics = DailyMetrics(),
+    val amBlocks: List<ScheduleBlock> = emptyList(),
+    val pmBlocks: List<ScheduleBlock> = emptyList(),
+    val todayAllBlocks: List<ScheduleBlock> = emptyList(),
+    val upcomingActivities: List<UpcomingActivity> = emptyList(),
+    val goals: List<GoalItem> = emptyList(),
+    val goalNodes: List<GoalNode> = emptyList(),
+    val goalActivities: List<GoalActivity> = emptyList(),
+    val scheduledActivities: List<ScheduledActivity> = emptyList(),
+    val activeQuickLogs: List<QuickLogKind> = listOf(QuickLogKind.CIG, QuickLogKind.CAFFEINE, QuickLogKind.WATER),
+    val extraHabitCounts: Map<QuickLogKind, Int> = emptyMap(),
+    val amWeather: List<WeatherSlot> = emptyList(),
+    val pmWeather: List<WeatherSlot> = emptyList(),
+    val isAiDrawerOpen: Boolean = false,
+    val isAiLoading: Boolean = false,
+    val chatMessages: List<ChatMessage> = listOf(
+        ChatMessage(
+            id = "welcome",
+            isUser = false,
+            text = "Hi Pooria! Ask me to review your schedule, check hydration, or plan around your scheduled sleep."
+        )
+    ),
+    val statusBanner: String? = null,
+    val canUndoBanner: Boolean = false,
+    val activeStartPrompt: ActivityStartPromptState? = null,
+    val activeFocusBlock: ScheduleBlock? = null,
+    val isFocusScreenVisible: Boolean = false,
+    val activeAmbientSound: AmbientSoundKind? = null,
+    val activeEndPrompt: ActivityEndPromptState? = null,
+    val hasUnclaimedLegacyData: Boolean = false
+)
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class WellnessViewModel(
+    private val repository: WellnessRepository,
+    private val aiRepository: AiCoachRepository,
+    private val initialToday: LocalDate = LocalDate.now(),
+    private val enableClockTicker: Boolean = true,
+    private val promptBridge: SchedulePromptBridge = NoOpSchedulePromptBridge
+) : ViewModel() {
+
+    private data class CalendarWindowState(
+        val loadedDates: List<LocalDate>,
+        val visibleJalaliYear: Int,
+        val visibleJalaliMonth: Int,
+        val allowBeyondNewYear: Boolean = false,
+        val hasReachedNewYearBoundary: Boolean = false
+    )
+
+    private data class SelectedDateData(
+        val dateKey: String,
+        val metrics: DailyMetrics,
+        val blocks: List<ScheduleBlock>,
+        val activities: List<UpcomingActivity>,
+        val quickLogs: List<QuickLogKind>,
+        val extraHabits: Map<QuickLogKind, Int>
+    )
+
+    private data class ClockInteractionState(
+        val tab: DashboardTab = DashboardTab.HOME,
+        val isDailyPlannerOpen: Boolean = false,
+        val isProfileOpen: Boolean = false,
+        val isPmSide: Boolean? = null,
+        val isExpandedOpen: Boolean = false,
+        val expandedPeriod: ClockPeriod = ClockPeriod.AM,
+        val selectedWeatherIndex: Int? = null,
+        val selectedBlockId: String? = null,
+        val selectedBlockPeriod: ClockPeriod? = null,
+        val previewBlocks: List<ScheduleBlock>? = null,
+        val impact: ScheduleImpact = ScheduleImpact(),
+        val pendingDropConflict: PendingDropConflict? = null,
+        val baselineAm: List<ScheduleBlock> = emptyList(),
+        val baselinePm: List<ScheduleBlock> = emptyList()
+    )
+
+    private data class AiUiState(
+        val isOpen: Boolean = false,
+        val isLoading: Boolean = false,
+        val messages: List<ChatMessage> = listOf(
+            ChatMessage(
+                id = "welcome",
+                isUser = false,
+                text = "Hi Pooria! Ask me to review your schedule, check hydration, or plan around your scheduled sleep."
+            )
+        ),
+        val statusBanner: String? = null,
+        val canUndoBanner: Boolean = false,
+        val undoDateKey: String? = null,
+        val undoPeriod: ClockPeriod? = null,
+        val undoPreviousBlocks: List<ScheduleBlock>? = null,
+        val undoAllBlocks: List<ScheduleBlock>? = null,
+        val bannerToken: Long = 0L
+    )
+
+    private data class DecisionUiState(
+        val activeStartPrompt: ActivityStartPromptState? = null,
+        val activeFocusBlockId: String? = null,
+        val isFocusScreenVisible: Boolean = false,
+        val activeAmbientSound: AmbientSoundKind? = null,
+        val activeEndPrompt: ActivityEndPromptState? = null,
+        val endPromptDeadlineEpochMillis: Long? = null
+    )
+
+    private data class ClockTickSnapshot(
+        val dateTime: LocalDateTime,
+        val epochMillis: Long
+    )
+
+    private data class LiveStreakAndScheduleBundle(
+        val today: LocalDate,
+        val streakResult: StreakCalculationResult,
+        val holidays: Set<DayOfWeek>,
+        val todayBlocks: List<ScheduleBlock>,
+        val decisionState: DecisionUiState
+    )
+
+    private val todayDateFlow = MutableStateFlow(initialToday)
+    private val initialJalali: JalaliDate = JalaliCalendar.gregorianToJalali(initialToday)
+    private val nextNewYearDate: LocalDate = JalaliCalendar.nextPersianNewYearAfter(initialToday)
+    private val nextJalaliYear: Int = initialJalali.year + 1
+
+    private val initialClockDateTime: LocalDateTime =
+        if (enableClockTicker) LocalDateTime.now() else initialToday.atTime(14, 30)
+    private var lastObservedDefaultPmMode: Boolean = isDefaultPmClockMode(initialClockDateTime)
+
+    private val selectedDateFlow = MutableStateFlow(initialToday.toString())
+    private val calendarWindowFlow = MutableStateFlow(createInitialWindowFor(initialToday))
+    private val clockSnapshotFlow = MutableStateFlow(
+        ClockTickSnapshot(
+            dateTime = initialClockDateTime,
+            epochMillis = System.currentTimeMillis()
+        )
+    )
+    private val interactionFlow = MutableStateFlow(
+        ClockInteractionState(
+            expandedPeriod = if (lastObservedDefaultPmMode) ClockPeriod.PM else ClockPeriod.AM
+        )
+    )
+    private val aiStateFlow = MutableStateFlow(AiUiState())
+    private val decisionStateFlow = MutableStateFlow(DecisionUiState())
+
+    private val triggeredStartIds = mutableSetOf<String>()
+    private val triggeredEndIds = mutableSetOf<String>()
+    private var latestTodayBlocks: List<ScheduleBlock> = emptyList()
+
+    private val dateFormatter = DateTimeFormatter.ofPattern("EEE, dd MMM yyyy", Locale.ENGLISH)
+
+    private val selectedDateDataFlow: Flow<SelectedDateData> = selectedDateFlow.flatMapLatest { dateKey ->
+        combine(
+            repository.metricsForDateFlow(dateKey),
+            repository.scheduleBlocksForDateFlow(dateKey),
+            repository.upcomingActivitiesForDateFlow(dateKey),
+            repository.quickLogIdsForDateFlow(dateKey),
+            repository.extraHabitCountsForDateFlow(dateKey)
+        ) { metrics, blocks, activities, quickLogs, extraHabits ->
+            SelectedDateData(
+                dateKey = dateKey,
+                metrics = metrics,
+                blocks = blocks,
+                activities = activities,
+                quickLogs = quickLogs,
+                extraHabits = extraHabits
+            )
+        }
+    }
+
+    private val todayBlocksFlow: Flow<List<ScheduleBlock>> = todayDateFlow
+        .flatMapLatest { t -> repository.scheduleBlocksForDateFlow(t.toString()) }
+        .onEach { blocks ->
+            latestTodayBlocks = blocks
+            reconcileDecisionStateWithBlocks(blocks)
+        }
+
+    private val liveBundleFlow: Flow<LiveStreakAndScheduleBundle> = combine(
+        todayDateFlow,
+        repository.observeStreakResultFlow(todayDateFlow),
+        repository.observeWeeklyHolidaysFlow(),
+        todayBlocksFlow,
+        decisionStateFlow
+    ) { todayDate, streakResult, holidays, todayBlocks, decision ->
+        LiveStreakAndScheduleBundle(
+            today = todayDate,
+            streakResult = streakResult,
+            holidays = holidays,
+            todayBlocks = todayBlocks,
+            decisionState = decision
+        )
+    }
+
+    private val calendarPathFlow: Flow<Pair<CalendarWindowState, List<CalendarPathEntry>>> =
+        combine(
+            calendarWindowFlow,
+            todayDateFlow,
+            repository.observeWeeklyHolidaysFlow()
+        ) { window, curToday, holidays ->
+            Triple(window, curToday, holidays)
+        }.flatMapLatest { (window, curToday, holidays) ->
+            if (window.loadedDates.isEmpty()) {
+                flowOf(window to emptyList())
+            } else {
+                val startKey = window.loadedDates.first().toString()
+                val endKey = window.loadedDates.last().toString()
+                repository.observeDaySummariesInRange(startKey, endKey).map { summaries: Map<String, DaySummary> ->
+                    val curJalali = JalaliCalendar.gregorianToJalali(curToday)
+                    val entries = CalendarPathBuilder.buildPathEntries(
+                        loadedDates = window.loadedDates,
+                        today = curToday,
+                        summaries = summaries,
+                        hasReachedNewYearBoundary = window.hasReachedNewYearBoundary,
+                        nextJalaliYear = curJalali.year + 1,
+                        holidays = holidays
+                    )
+                    window to entries
+                }
+            }
+        }
+
+    private val uiCoreFlow = combine(
+        selectedDateDataFlow,
+        repository.goalsFlow,
+        calendarPathFlow,
+        clockSnapshotFlow,
+        interactionFlow
+    ) { dateData, goals, calendarPair, tick, inter ->
+        UiCoreBundle(dateData, goals, calendarPair, tick, inter)
+    }
+
+    private data class UiCoreBundle(
+        val dateData: SelectedDateData,
+        val goals: List<GoalItem>,
+        val calendarPair: Pair<CalendarWindowState, List<CalendarPathEntry>>,
+        val tick: ClockTickSnapshot,
+        val inter: ClockInteractionState
+    )
+
+    private data class GoalTreeBundle(
+        val nodes: List<GoalNode>,
+        val activities: List<GoalActivity>,
+        val scheduled: List<ScheduledActivity>
+    )
+
+    private val goalTreeFlow: Flow<GoalTreeBundle> = combine(
+        repository.goalNodesFlow,
+        repository.goalActivitiesFlow,
+        repository.scheduledActivitiesFlow
+    ) { nodes, activities, scheduled ->
+        GoalTreeBundle(nodes, activities, scheduled)
+    }
+
+    val uiState: StateFlow<WellnessUiState> = combine(
+        uiCoreFlow,
+        aiStateFlow,
+        liveBundleFlow,
+        goalTreeFlow,
+        repository.hasUnclaimedLegacyDataFlow
+    ) { core, ai, bundle, goalTree, hasUnclaimedLegacyData ->
+        val dateData = core.dateData
+        val goals = core.goals
+        val window = core.calendarPair.first
+        val pathEntries = core.calendarPair.second
+        val now = core.tick.dateTime
+        val nowEpoch = core.tick.epochMillis
+        val inter = core.inter
+        val curToday = bundle.today
+        val curTodayKey = curToday.toString()
+        val curTodayJalali = JalaliCalendar.gregorianToJalali(curToday)
+
+        val selectedLocal = runCatching { LocalDate.parse(dateData.dateKey) }.getOrDefault(curToday)
+        val selectedJalali = JalaliCalendar.gregorianToJalali(selectedLocal)
+
+        val nowHours24 = now.hour
+        val nowMinutes = now.minute
+        val nowSeconds = now.second
+        val nowMins24 = nowHours24 * 60 + nowMinutes
+        val defaultPm = !isMorningSplitAmPmLayout(nowHours24, nowMinutes, nowSeconds)
+        val isPmSide = inter.isPmSide ?: defaultPm
+
+        val savedAm = dateData.blocks.filter { it.period == ClockPeriod.AM }.sortedBy { it.startMins }
+        val savedPm = dateData.blocks.filter { it.period == ClockPeriod.PM }.sortedBy { it.startMins }
+
+        val activeAm = if (inter.selectedBlockPeriod == ClockPeriod.AM && inter.previewBlocks != null) {
+            inter.previewBlocks
+        } else savedAm
+        val activePm = if (inter.selectedBlockPeriod == ClockPeriod.PM && inter.previewBlocks != null) {
+            inter.previewBlocks
+        } else savedPm
+
+        val sleepResolution = NighttimeSleepResolver.resolve(activeAm + activePm)
+        val syncedMetrics = dateData.metrics.copy(
+            streakDays = bundle.streakResult.streakDays,
+            todayCompletedQualifyingCount = bundle.streakResult.todayCompletedCount,
+            weeklyHolidays = bundle.holidays,
+            bedtimeMins = sleepResolution.pmScheduleWallMins
+        )
+
+        val decision = bundle.decisionState
+        val focusBlock = decision.activeFocusBlockId?.let { id ->
+            bundle.todayBlocks.firstOrNull { it.id == id }
+        } ?: bundle.todayBlocks.firstOrNull { it.effectiveStatus == BlockExecutionStatus.IN_PROGRESS }
+
+        WellnessUiState(
+            currentTab = inter.tab,
+            isDailyPlannerOpen = inter.isDailyPlannerOpen,
+            isProfileOpen = inter.isProfileOpen,
+            todayKey = curTodayKey,
+            todayJalaliHeader = curTodayJalali.formatPersianHeader(),
+            selectedDateKey = dateData.dateKey,
+            selectedDateFormatted = selectedLocal.format(dateFormatter),
+            selectedJalaliHeader = selectedJalali.formatPersianHeader(),
+            isSelectedDateToday = dateData.dateKey == curTodayKey,
+            visibleJalaliYear = window.visibleJalaliYear,
+            visibleJalaliMonth = window.visibleJalaliMonth,
+            visibleMonthYearLabel = "${JalaliCalendar.persianMonthName(window.visibleJalaliMonth)} ${JalaliCalendar.toPersianDigits(window.visibleJalaliYear)}",
+            calendarPathEntries = pathEntries,
+            loadedDatesCount = window.loadedDates.size,
+            hasReachedNewYearBoundary = window.hasReachedNewYearBoundary,
+            formattedDate = selectedLocal.format(dateFormatter),
+            nowHours24 = nowHours24,
+            nowMinutes = nowMinutes,
+            nowSeconds = nowSeconds,
+            nowMins24 = nowMins24,
+            nowEpochMillis = nowEpoch,
+            isPmCoinSide = isPmSide,
+            isExpandedClockOpen = inter.isExpandedOpen,
+            expandedPeriod = inter.expandedPeriod,
+            selectedWeatherIndex = inter.selectedWeatherIndex,
+            selectedBlockId = inter.selectedBlockId,
+            selectedBlockPeriod = inter.selectedBlockPeriod,
+            scheduleImpact = inter.impact,
+            pendingDropConflict = inter.pendingDropConflict,
+            sleepBoundaryMins24 = sleepResolution.sleepBoundaryMins24,
+            sleepBoundarySourceLabel = sleepResolution.primaryNighttimeBlock?.label,
+            sleepBoundarySourceRange = sleepResolution.primaryNighttimeBlock?.let { "${it.start}–${it.end}" },
+            metrics = syncedMetrics,
+            amBlocks = activeAm,
+            pmBlocks = activePm,
+            todayAllBlocks = bundle.todayBlocks,
+            upcomingActivities = dateData.activities,
+            goals = goals,
+            goalNodes = goalTree.nodes,
+            goalActivities = goalTree.activities,
+            scheduledActivities = goalTree.scheduled,
+            activeQuickLogs = dateData.quickLogs,
+            extraHabitCounts = dateData.extraHabits,
+            amWeather = repository.weatherForPeriod(ClockPeriod.AM),
+            pmWeather = repository.weatherForPeriod(ClockPeriod.PM),
+            isAiDrawerOpen = ai.isOpen,
+            isAiLoading = ai.isLoading,
+            chatMessages = ai.messages,
+            statusBanner = ai.statusBanner,
+            canUndoBanner = ai.canUndoBanner && (ai.undoPreviousBlocks != null || ai.undoAllBlocks != null),
+            activeStartPrompt = decision.activeStartPrompt,
+            activeFocusBlock = focusBlock,
+            isFocusScreenVisible = decision.isFocusScreenVisible && focusBlock != null && focusBlock.effectiveStatus == BlockExecutionStatus.IN_PROGRESS,
+            activeAmbientSound = decision.activeAmbientSound,
+            activeEndPrompt = decision.activeEndPrompt,
+            hasUnclaimedLegacyData = hasUnclaimedLegacyData
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = WellnessUiState()
+    )
+
+    init {
+        viewModelScope.launch {
+            repository.ensureSeeded(initialToday.toString())
+            repository.startRealtimeSync(viewModelScope)
+        }
+        if (enableClockTicker) {
+            viewModelScope.launch {
+                while (true) {
+                    val nowMsBeforeDelay = System.currentTimeMillis()
+                    val waitMs = (1_001L - (nowMsBeforeDelay % 1_000L)).coerceIn(50L, 1_005L)
+                    delay(waitMs)
+                    refreshClockNow()
+                }
+            }
+        }
+    }
+
+    override fun onCleared() {
+        repository.stopRealtimeSync()
+        super.onCleared()
+    }
+
+    fun importLegacyDefaultData() {
+        viewModelScope.launch {
+            val result = repository.importLegacyDefaultData()
+            result.fold(
+                onSuccess = { showBanner("Previous local data imported to your account") },
+                onFailure = { err -> showBanner(err.localizedMessage ?: "Failed to import previous data") }
+            )
+        }
+    }
+
+    fun dismissLegacyDefaultData() {
+        viewModelScope.launch {
+            repository.dismissLegacyDefaultData()
+            showBanner("Kept account data separate")
+        }
+    }
+
+    fun reportSyncError(message: String) {
+        val cleaned = message.trim()
+        if (cleaned.isNotEmpty()) {
+            showBanner(cleaned.take(120))
+        }
+    }
+
+    private fun isDefaultPmClockMode(now: LocalDateTime): Boolean =
+        !isMorningSplitAmPmLayout(now.hour, now.minute, now.second)
+
+    fun refreshClockNow(
+        nowDt: LocalDateTime = LocalDateTime.now(),
+        nowMs: Long = System.currentTimeMillis()
+    ) {
+        clockSnapshotFlow.value = ClockTickSnapshot(nowDt, nowMs)
+        val rolledOver = syncDateAndModeTransitions(nowDt)
+        evaluateSchedulingState(nowDt, nowMs, dateRolledOver = rolledOver)
+    }
+
+    private fun syncDateAndModeTransitions(now: LocalDateTime): Boolean {
+        val prevToday = todayDateFlow.value
+        val newToday = now.toLocalDate()
+        val currentDefaultPm = isDefaultPmClockMode(now)
+        var rolledOver = false
+
+        if (newToday != prevToday) {
+            rolledOver = true
+            todayDateFlow.value = newToday
+            if (selectedDateFlow.value == prevToday.toString()) {
+                selectedDateFlow.value = newToday.toString()
+            }
+            val curWindow = calendarWindowFlow.value
+            val prevJalali = JalaliCalendar.gregorianToJalali(prevToday)
+            val newJalali = JalaliCalendar.gregorianToJalali(newToday)
+            if (newToday !in curWindow.loadedDates || newJalali.month != prevJalali.month || newJalali.year != prevJalali.year) {
+                calendarWindowFlow.value = createInitialWindowFor(newToday)
+            }
+            triggeredStartIds.clear()
+            triggeredEndIds.clear()
+            lastObservedDefaultPmMode = currentDefaultPm
+            interactionFlow.value = interactionFlow.value.copy(
+                isPmSide = null,
+                expandedPeriod = if (currentDefaultPm) ClockPeriod.PM else ClockPeriod.AM,
+                selectedBlockId = null,
+                selectedBlockPeriod = null,
+                previewBlocks = null,
+                impact = ScheduleImpact(),
+                pendingDropConflict = null
+            )
+            if (enableClockTicker) {
+                viewModelScope.launch {
+                    repository.ensureSeeded(newToday.toString())
+                }
+            }
+        } else if (currentDefaultPm != lastObservedDefaultPmMode) {
+            lastObservedDefaultPmMode = currentDefaultPm
+            interactionFlow.value = interactionFlow.value.copy(
+                isPmSide = null,
+                expandedPeriod = if (currentDefaultPm) ClockPeriod.PM else ClockPeriod.AM
+            )
+        }
+        return rolledOver
+    }
+
+    private fun createTodayInitialWindow(): CalendarWindowState =
+        createInitialWindowFor(todayDateFlow.value)
+
+    private fun createInitialWindowFor(anchorToday: LocalDate): CalendarWindowState {
+        val anchorJalali = JalaliCalendar.gregorianToJalali(anchorToday)
+        val monthStart = JalaliCalendar.jalaliToGregorian(anchorJalali.year, anchorJalali.month, 1)
+        val candidateStart = anchorToday.minusDays(2)
+        val windowStart = if (candidateStart.isBefore(monthStart)) monthStart else candidateStart
+        val initialDates = (0 until INITIAL_CALENDAR_DAYS).map { offset ->
+            windowStart.plusDays(offset.toLong())
+        }
+        return CalendarWindowState(
+            loadedDates = initialDates,
+            visibleJalaliYear = anchorJalali.year,
+            visibleJalaliMonth = anchorJalali.month,
+            allowBeyondNewYear = false,
+            hasReachedNewYearBoundary = false
+        )
+    }
+
+    // ---- Calendar Navigation & Progressive Loading ----
+
+    fun loadMoreForwardDays(batchSize: Int = SCROLL_BATCH_DAYS) {
+        val cur = calendarWindowFlow.value
+        val last = cur.loadedDates.lastOrNull() ?: return
+        val maxHorizon = nextNewYearDate
+
+        if (!cur.allowBeyondNewYear && !last.isBefore(maxHorizon)) {
+            if (!cur.hasReachedNewYearBoundary) {
+                calendarWindowFlow.value = cur.copy(hasReachedNewYearBoundary = true)
+            }
+            return
+        }
+
+        val added = ArrayList<LocalDate>(batchSize)
+        var reachedBoundary = cur.hasReachedNewYearBoundary
+        for (i in 1..batchSize) {
+            val next = last.plusDays(i.toLong())
+            if (!cur.allowBeyondNewYear && next.isAfter(maxHorizon)) {
+                reachedBoundary = true
+                break
+            }
+            added += next
+            if (!cur.allowBeyondNewYear && next == maxHorizon) {
+                reachedBoundary = true
+                break
+            }
+        }
+        if (added.isEmpty() && reachedBoundary == cur.hasReachedNewYearBoundary) return
+        calendarWindowFlow.value = cur.copy(
+            loadedDates = (cur.loadedDates + added).distinct(),
+            hasReachedNewYearBoundary = reachedBoundary
+        )
+    }
+
+    fun continueBeyondNewYear() {
+        val cur = calendarWindowFlow.value
+        calendarWindowFlow.value = cur.copy(
+            allowBeyondNewYear = true,
+            hasReachedNewYearBoundary = false
+        )
+        loadMoreForwardDays(SCROLL_BATCH_DAYS)
+    }
+
+    fun loadEarlierDays(batchSize: Int = SCROLL_BATCH_DAYS) {
+        val cur = calendarWindowFlow.value
+        val first = cur.loadedDates.firstOrNull() ?: return
+        val prepended = (batchSize downTo 1).map { first.minusDays(it.toLong()) }
+        calendarWindowFlow.value = cur.copy(
+            loadedDates = (prepended + cur.loadedDates).distinct()
+        )
+    }
+
+    fun navigateMonth(deltaMonths: Int) {
+        val cur = calendarWindowFlow.value
+        val curToday = todayDateFlow.value
+        val curTodayJalali = JalaliCalendar.gregorianToJalali(curToday)
+        val (targetYear, targetMonth) = JalaliCalendar.addJalaliMonths(
+            cur.visibleJalaliYear,
+            cur.visibleJalaliMonth,
+            deltaMonths
+        )
+        val monthStart = JalaliCalendar.jalaliToGregorian(targetYear, targetMonth, 1)
+        val isCurrentMonth = targetYear == curTodayJalali.year && targetMonth == curTodayJalali.month
+        val newWindow = if (isCurrentMonth) {
+            createTodayInitialWindow()
+        } else {
+            val allowBeyond = monthStart.isAfter(nextNewYearDate)
+            val initialDates = (0 until INITIAL_CALENDAR_DAYS).map { monthStart.plusDays(it.toLong()) }
+            val reachedBoundary = !allowBeyond && initialDates.lastOrNull()?.let { !it.isBefore(nextNewYearDate) } == true
+            CalendarWindowState(
+                loadedDates = initialDates,
+                visibleJalaliYear = targetYear,
+                visibleJalaliMonth = targetMonth,
+                allowBeyondNewYear = allowBeyond,
+                hasReachedNewYearBoundary = reachedBoundary
+            )
+        }
+        calendarWindowFlow.value = newWindow
+    }
+
+    fun jumpToTodayOnCalendar() {
+        calendarWindowFlow.value = createTodayInitialWindow()
+    }
+
+    fun updateVisibleMonthFromScroll(firstVisibleDate: LocalDate) {
+        val j = JalaliCalendar.gregorianToJalali(firstVisibleDate)
+        val cur = calendarWindowFlow.value
+        if (cur.visibleJalaliYear != j.year || cur.visibleJalaliMonth != j.month) {
+            calendarWindowFlow.value = cur.copy(
+                visibleJalaliYear = j.year,
+                visibleJalaliMonth = j.month
+            )
+        }
+    }
+
+    // ---- Navigation (3 bottom tabs + Daily Planner + Profile overlay) ----
+
+    fun selectTab(tab: DashboardTab) {
+        interactionFlow.value = interactionFlow.value.copy(
+            tab = tab,
+            isProfileOpen = false,
+            isDailyPlannerOpen = false,
+            selectedBlockId = null,
+            selectedBlockPeriod = null,
+            previewBlocks = null,
+            impact = ScheduleImpact(),
+            pendingDropConflict = null
+        )
+    }
+
+    fun openDailyPlanner(date: LocalDate) {
+        val dk = date.toString()
+        selectedDateFlow.value = dk
+        interactionFlow.value = interactionFlow.value.copy(
+            tab = DashboardTab.HOME,
+            isDailyPlannerOpen = true,
+            isProfileOpen = false,
+            selectedBlockId = null,
+            selectedBlockPeriod = null,
+            previewBlocks = null,
+            impact = ScheduleImpact(),
+            pendingDropConflict = null
+        )
+    }
+
+    fun backToCalendar() {
+        interactionFlow.value = interactionFlow.value.copy(
+            tab = DashboardTab.HOME,
+            isDailyPlannerOpen = false,
+            isProfileOpen = false,
+            selectedBlockId = null,
+            selectedBlockPeriod = null,
+            previewBlocks = null,
+            impact = ScheduleImpact(),
+            pendingDropConflict = null
+        )
+    }
+
+    fun openProfile() {
+        interactionFlow.value = interactionFlow.value.copy(isProfileOpen = true)
+    }
+
+    fun closeProfile() {
+        interactionFlow.value = interactionFlow.value.copy(isProfileOpen = false)
+    }
+
+    // ---- Clock & Schedule Interactions (Date-Scoped) ----
+
+    fun toggleCoinFlip() {
+        val cur = interactionFlow.value
+        val currentSide = cur.isPmSide ?: isDefaultPmClockMode(clockSnapshotFlow.value.dateTime)
+        interactionFlow.value = cur.copy(isPmSide = !currentSide)
+    }
+
+    fun openExpandedClock(period: ClockPeriod? = null) {
+        val cur = interactionFlow.value
+        val currentSide = cur.isPmSide ?: isDefaultPmClockMode(clockSnapshotFlow.value.dateTime)
+        val target = period ?: if (currentSide) ClockPeriod.PM else ClockPeriod.AM
+        interactionFlow.value = cur.copy(
+            isExpandedOpen = true,
+            expandedPeriod = target,
+            selectedWeatherIndex = null
+        )
+    }
+
+    fun closeExpandedClock() {
+        interactionFlow.value = interactionFlow.value.copy(isExpandedOpen = false)
+    }
+
+    fun toggleExpandedPeriod() {
+        val cur = interactionFlow.value
+        val next = if (cur.expandedPeriod == ClockPeriod.PM) ClockPeriod.AM else ClockPeriod.PM
+        interactionFlow.value = cur.copy(expandedPeriod = next, selectedWeatherIndex = null)
+    }
+
+    fun selectWeatherSlot(index: Int) {
+        val cur = interactionFlow.value
+        interactionFlow.value = cur.copy(
+            selectedWeatherIndex = if (cur.selectedWeatherIndex == index) null else index
+        )
+    }
+
+    fun selectScheduleBlock(block: ScheduleBlock) {
+        val cur = interactionFlow.value
+        if (cur.pendingDropConflict != null) return
+        val state = uiState.value
+        val activeDateKey = selectedDateFlow.value
+        if (cur.selectedBlockId != null && cur.previewBlocks != null && cur.selectedBlockPeriod != null) {
+            val prevPeriod = cur.selectedBlockPeriod
+            val toSave = cur.previewBlocks.sortedBy { it.startMins }
+            viewModelScope.launch { repository.savePeriodBlocks(activeDateKey, prevPeriod, toSave) }
+        }
+        interactionFlow.value = cur.copy(
+            selectedBlockId = block.id,
+            selectedBlockPeriod = block.period,
+            previewBlocks = null,
+            impact = ScheduleImpact(),
+            baselineAm = state.amBlocks,
+            baselinePm = state.pmBlocks
+        )
+    }
+
+    fun maxBoundFor(
+        period: ClockPeriod,
+        block: ScheduleBlock?,
+        allBlocks: List<ScheduleBlock> = uiState.value.amBlocks + uiState.value.pmBlocks
+    ): Int {
+        if (period == ClockPeriod.AM) return 720
+        if (block != null && NighttimeSleepResolver.isNighttimeSleepCandidate(block)) return 1440
+        return NighttimeSleepResolver.resolve(allBlocks).pmScheduleWallMins
+    }
+
+    fun dragSelectedBlockTo(newStartMins: Int) {
+        val cur = interactionFlow.value
+        val blockId = cur.selectedBlockId ?: return
+        val period = cur.selectedBlockPeriod ?: return
+        val baseline = if (period == ClockPeriod.AM) cur.baselineAm else cur.baselinePm
+        val origBlock = baseline.firstOrNull { it.id == blockId }
+        val minBound = if (period == ClockPeriod.AM) 0 else 720
+        val maxBound = maxBoundFor(period, origBlock, cur.baselineAm + cur.baselinePm)
+        val result = DragConflictResolver.applyFreeDragPosition(
+            baseList = baseline,
+            editedId = blockId,
+            newStartM = newStartMins,
+            minBound = minBound,
+            maxBound = maxBound
+        )
+        interactionFlow.value = cur.copy(
+            previewBlocks = result.previewBlocks,
+            impact = result.impact
+        )
+    }
+
+    fun onDropDraggedBlock() {
+        val cur = interactionFlow.value
+        val blockId = cur.selectedBlockId ?: return
+        val period = cur.selectedBlockPeriod ?: return
+        val preview = cur.previewBlocks ?: return
+        val baseline = if (period == ClockPeriod.AM) cur.baselineAm else cur.baselinePm
+        val origBlock = baseline.firstOrNull { it.id == blockId } ?: return
+        val droppedBlock = preview.firstOrNull { it.id == blockId } ?: return
+        val activeDateKey = selectedDateFlow.value
+
+        if (droppedBlock.startMins == origBlock.startMins && droppedBlock.endMins == origBlock.endMins) {
+            interactionFlow.value = cur.copy(
+                previewBlocks = null,
+                impact = ScheduleImpact(),
+                pendingDropConflict = null
+            )
+            return
+        }
+
+        val overlapped = DragConflictResolver.findOverlappingBlocks(
+            blocks = baseline,
+            draggedId = blockId,
+            targetStartMins = droppedBlock.startMins,
+            targetEndMins = droppedBlock.endMins
+        )
+
+        if (overlapped.isNotEmpty()) {
+            interactionFlow.value = cur.copy(
+                pendingDropConflict = PendingDropConflict(
+                    period = period,
+                    draggedBlock = origBlock,
+                    targetStartMins = droppedBlock.startMins,
+                    targetEndMins = droppedBlock.endMins,
+                    overlappedBlocks = overlapped
+                )
+            )
+        } else {
+            val sorted = preview.sortedBy { it.startMins }
+            viewModelScope.launch {
+                repository.savePeriodBlocks(activeDateKey, period, sorted)
+            }
+            interactionFlow.value = cur.copy(
+                selectedBlockId = null,
+                selectedBlockPeriod = null,
+                previewBlocks = null,
+                impact = ScheduleImpact(),
+                pendingDropConflict = null
+            )
+            showUndoBanner(
+                msg = "Moved \"${origBlock.label}\" to ${droppedBlock.start}–${droppedBlock.end}",
+                dateKey = activeDateKey,
+                period = period,
+                previousBlocks = baseline
+            )
+        }
+    }
+
+    fun resolveDropConflict(resolution: DropConflictResolution) {
+        val cur = interactionFlow.value
+        val conflict = cur.pendingDropConflict ?: return
+        val baseline = if (conflict.period == ClockPeriod.AM) cur.baselineAm else cur.baselinePm
+        val minBound = if (conflict.period == ClockPeriod.AM) 0 else 720
+        val maxBound = maxBoundFor(conflict.period, conflict.draggedBlock, cur.baselineAm + cur.baselinePm)
+        val activeDateKey = selectedDateFlow.value
+
+        val resolved = when (resolution) {
+            DropConflictResolution.SPLIT_UNDERLYING -> DragConflictResolver.resolveDropWithSplit(
+                baseBlocks = baseline,
+                conflict = conflict,
+                minBound = minBound,
+                maxBound = maxBound
+            )
+            DropConflictResolution.MOVE_UNDERLYING -> DragConflictResolver.resolveDropWithMove(
+                baseBlocks = baseline,
+                conflict = conflict,
+                minBound = minBound,
+                maxBound = maxBound
+            )
+        }
+
+        viewModelScope.launch {
+            repository.savePeriodBlocks(activeDateKey, conflict.period, resolved)
+        }
+        interactionFlow.value = cur.copy(
+            selectedBlockId = null,
+            selectedBlockPeriod = null,
+            previewBlocks = null,
+            impact = ScheduleImpact(),
+            pendingDropConflict = null
+        )
+        val firstUnderName = conflict.overlappedBlocks.firstOrNull()?.label ?: "activity"
+        val bannerText = when (resolution) {
+            DropConflictResolution.SPLIT_UNDERLYING ->
+                "Split \"$firstUnderName\" around \"${conflict.draggedBlock.label}\""
+            DropConflictResolution.MOVE_UNDERLYING ->
+                "Moved \"$firstUnderName\" next to \"${conflict.draggedBlock.label}\""
+        }
+        showUndoBanner(
+            msg = bannerText,
+            dateKey = activeDateKey,
+            period = conflict.period,
+            previousBlocks = baseline
+        )
+    }
+
+    fun undoLastScheduleAction() {
+        val ai = aiStateFlow.value
+        val targetDate = ai.undoDateKey ?: selectedDateFlow.value
+        val allPrev = ai.undoAllBlocks
+        val period = ai.undoPeriod
+        val prevPeriodBlocks = ai.undoPreviousBlocks
+        if (allPrev != null) {
+            viewModelScope.launch {
+                repository.replaceAllScheduleBlocks(targetDate, allPrev)
+            }
+        } else if (period != null && prevPeriodBlocks != null) {
+            viewModelScope.launch {
+                repository.savePeriodBlocks(targetDate, period, prevPeriodBlocks)
+            }
+        } else {
+            return
+        }
+        interactionFlow.value = interactionFlow.value.copy(
+            selectedBlockId = null,
+            selectedBlockPeriod = null,
+            previewBlocks = null,
+            impact = ScheduleImpact(),
+            pendingDropConflict = null
+        )
+        showBanner("Undid schedule change")
+    }
+
+    fun cancelDropConflict() {
+        val cur = interactionFlow.value
+        interactionFlow.value = cur.copy(
+            selectedBlockId = null,
+            selectedBlockPeriod = null,
+            previewBlocks = null,
+            impact = ScheduleImpact(),
+            pendingDropConflict = null
+        )
+    }
+
+    fun adjustSelectedDuration(deltaMins: Int) {
+        val cur = interactionFlow.value
+        val blockId = cur.selectedBlockId ?: return
+        val period = cur.selectedBlockPeriod ?: return
+        val currentList = cur.previewBlocks ?: if (period == ClockPeriod.AM) cur.baselineAm else cur.baselinePm
+        val block = currentList.firstOrNull { it.id == blockId } ?: return
+        val maxBound = maxBoundFor(period, block, cur.baselineAm + cur.baselinePm)
+        val nextEnd = (block.endMins + deltaMins).coerceIn(block.startMins + MIN_ACTIVITY_MINS, maxBound)
+        applyRipplePreview(period, blockId, block.startMins, nextEnd)
+    }
+
+    fun resetSelectedPreview() {
+        val cur = interactionFlow.value
+        interactionFlow.value = cur.copy(
+            previewBlocks = null,
+            impact = ScheduleImpact(),
+            pendingDropConflict = null
+        )
+    }
+
+    fun commitSelectedBlock() {
+        val cur = interactionFlow.value
+        val period = cur.selectedBlockPeriod
+        val preview = cur.previewBlocks
+        val activeDateKey = selectedDateFlow.value
+        if (period != null && preview != null) {
+            viewModelScope.launch {
+                repository.savePeriodBlocks(activeDateKey, period, preview.sortedBy { it.startMins })
+            }
+        }
+        interactionFlow.value = cur.copy(
+            selectedBlockId = null,
+            selectedBlockPeriod = null,
+            previewBlocks = null,
+            impact = ScheduleImpact(),
+            pendingDropConflict = null
+        )
+    }
+
+    private fun applyRipplePreview(
+        period: ClockPeriod,
+        editedId: String,
+        newStartM: Int,
+        newEndM: Int
+    ) {
+        val cur = interactionFlow.value
+        val baseList = (if (period == ClockPeriod.AM) cur.baselineAm else cur.baselinePm)
+            .sortedBy { it.startMins }
+        val minBound = if (period == ClockPeriod.AM) 0 else 720
+        val origEditedBlock = baseList.firstOrNull { it.id == editedId }
+        val maxBound = maxBoundFor(period, origEditedBlock, cur.baselineAm + cur.baselinePm)
+
+        val idx = baseList.indexOfFirst { it.id == editedId }
+        if (idx == -1) return
+
+        val origEdited = baseList[idx]
+        val clampedStart = newStartM.coerceIn(minBound, maxBound - MIN_ACTIVITY_MINS)
+        val clampedEnd = newEndM.coerceIn(clampedStart + MIN_ACTIVITY_MINS, maxBound)
+
+        val before = baseList.take(idx)
+        val editedResolved = origEdited.copy(
+            start = minsToHHMM(clampedStart),
+            end = minsToHHMM(clampedEnd)
+        )
+
+        data class AfterItem(
+            val raw: ScheduleBlock,
+            val origS: Int,
+            val origDur: Int,
+            var s: Int,
+            var e: Int,
+            var dropped: Boolean = false
+        )
+
+        val after = baseList.drop(idx + 1).map { b ->
+            val s = b.startMins
+            val e = b.endMins
+            AfterItem(b, s, (e - s).coerceAtLeast(MIN_ACTIVITY_MINS), s, e)
+        }
+
+        var cursor = clampedEnd
+        for (item in after) {
+            item.s = if (cursor > item.origS) cursor else item.origS
+            item.e = item.s + item.origDur
+            cursor = item.e
+        }
+
+        if (after.isNotEmpty() && after.last().e > maxBound) {
+            var chainStartIdx = after.lastIndex
+            while (chainStartIdx > 0 && after[chainStartIdx].s <= after[chainStartIdx - 1].e) {
+                chainStartIdx--
+            }
+            val chain = after.subList(chainStartIdx, after.size)
+            val chainStart = chain.first().s
+            val avail = max(0, maxBound - chainStart)
+            val maxCount = avail / MIN_ACTIVITY_MINS
+
+            if (chain.size > maxCount) {
+                for (i in maxCount until chain.size) {
+                    chain[i].dropped = true
+                }
+                val survivors = chain.take(maxCount)
+                var c = chainStart
+                val extra = avail - maxCount * MIN_ACTIVITY_MINS
+                survivors.forEachIndexed { sIdx, item ->
+                    val add = if (sIdx < extra) 1 else 0
+                    item.s = c
+                    item.e = c + MIN_ACTIVITY_MINS + add
+                    c = item.e
+                }
+            } else {
+                val remainingAvail = avail - chain.size * MIN_ACTIVITY_MINS
+                val totalExtraOrig = chain.sumOf { max(0, it.origDur - MIN_ACTIVITY_MINS) }
+                val extras = IntArray(chain.size)
+                val fracs = DoubleArray(chain.size)
+                var used = 0
+                chain.forEachIndexed { i, item ->
+                    if (totalExtraOrig > 0) {
+                        val share = remainingAvail.toDouble() * max(0, item.origDur - MIN_ACTIVITY_MINS) / totalExtraOrig
+                        val fl = floor(share).toInt()
+                        extras[i] = fl
+                        fracs[i] = share - fl
+                        used += fl
+                    }
+                }
+                val leftover = remainingAvail - used
+                val order = chain.indices.sortedByDescending { fracs[it] }
+                for (k in 0 until leftover) {
+                    extras[order[k % order.size]] += 1
+                }
+                var c = chainStart
+                chain.forEachIndexed { i, item ->
+                    val dur = MIN_ACTIVITY_MINS + extras[i]
+                    item.s = c
+                    item.e = c + dur
+                    c = item.e
+                }
+            }
+        }
+
+        val resolvedAfter = mutableListOf<ScheduleBlock>()
+        var shifted = 0
+        var trimmed = 0
+        var dropped = 0
+        for (item in after) {
+            if (item.dropped) {
+                dropped++
+            } else {
+                val dur = item.e - item.s
+                if (item.s > item.origS) shifted++
+                if (dur < item.origDur) trimmed++
+                resolvedAfter += item.raw.copy(
+                    start = minsToHHMM(item.s),
+                    end = minsToHHMM(item.e)
+                )
+            }
+        }
+
+        interactionFlow.value = cur.copy(
+            previewBlocks = before + editedResolved + resolvedAfter,
+            impact = ScheduleImpact(
+                shifted = shifted,
+                trimmed = trimmed,
+                dropped = dropped,
+                modified = clampedStart != origEdited.startMins || clampedEnd != origEdited.endMins
+            )
+        )
+    }
+
+    fun updateCalories(value: Int) {
+        val dk = selectedDateFlow.value
+        viewModelScope.launch { repository.updateCalories(dk, value) }
+    }
+
+    fun updateProtein(grams: Int) {
+        val dk = selectedDateFlow.value
+        viewModelScope.launch { repository.updateProtein(dk, grams) }
+    }
+
+    fun addQuickMealPreset(calories: Int, protein: Int) {
+        val dk = selectedDateFlow.value
+        viewModelScope.launch {
+            val current = uiState.value.metrics
+            repository.updateCalories(dk, current.calories + calories)
+            repository.updateProtein(dk, current.proteinGrams + protein)
+        }
+    }
+
+    fun updateWater(liters: Float) {
+        val dk = selectedDateFlow.value
+        viewModelScope.launch { repository.updateWater(dk, liters) }
+    }
+
+    fun updateCaffeine(count: Int) {
+        val dk = selectedDateFlow.value
+        viewModelScope.launch { repository.updateCaffeine(dk, count) }
+    }
+
+    fun updateCigarettes(count: Int) {
+        val dk = selectedDateFlow.value
+        viewModelScope.launch { repository.updateCigarettes(dk, count) }
+    }
+
+    fun updateExtraHabit(kind: QuickLogKind, count: Int) {
+        val dk = selectedDateFlow.value
+        viewModelScope.launch { repository.updateExtraHabitCount(dk, kind, count) }
+    }
+
+    fun triggerQuickLog(kind: QuickLogKind) {
+        val dk = selectedDateFlow.value
+        viewModelScope.launch {
+            repository.triggerQuickLog(dk, kind)
+            val msg = when (kind) {
+                QuickLogKind.WATER -> "Logged +0.25L ${kind.label}"
+                else -> "Logged +${kind.quickIncrement} ${kind.unitLabel} ${kind.label}"
+            }
+            showBanner(msg)
+        }
+    }
+
+    fun saveQuickLogSelection(kinds: List<QuickLogKind>) {
+        val dk = selectedDateFlow.value
+        viewModelScope.launch {
+            repository.setActiveQuickLogs(dk, kinds)
+            showBanner("Synced quick-log & habit capsule")
+        }
+    }
+
+    fun toggleActivityCompleted(activity: UpcomingActivity) {
+        val dk = selectedDateFlow.value
+        viewModelScope.launch { repository.toggleActivityCompleted(dk, activity) }
+    }
+
+    fun addCustomActivity(
+        title: String,
+        startTime: String,
+        endTime: String,
+        fillHex: Long,
+        icon: BlockIcon
+    ) {
+        val dk = selectedDateFlow.value
+        viewModelScope.launch {
+            repository.addCustomActivity(dk, title, startTime, endTime, fillHex, icon)
+            showBanner("Added \"$title\" to schedule")
+        }
+    }
+
+    fun updateUpcomingActivity(
+        activity: UpcomingActivity,
+        newTitle: String,
+        startTime: String,
+        endTime: String,
+        fillHex: Long,
+        icon: BlockIcon
+    ) {
+        val dk = selectedDateFlow.value
+        viewModelScope.launch {
+            val cur = interactionFlow.value
+            val oldLinked = activity.linkedBlockId
+            val oldBase = oldLinked?.removeSuffix("-am")?.removeSuffix("-pm")
+            if (cur.selectedBlockId != null && (cur.selectedBlockId == oldLinked || (oldBase != null && cur.selectedBlockId.startsWith("$oldBase-")))) {
+                interactionFlow.value = cur.copy(
+                    selectedBlockId = null,
+                    selectedBlockPeriod = null,
+                    previewBlocks = null,
+                    impact = ScheduleImpact()
+                )
+            }
+            repository.updateUpcomingActivity(dk, activity, newTitle, startTime, endTime, fillHex, icon)
+            showBanner("Updated \"${newTitle.trim()}\"")
+        }
+    }
+
+    fun deleteUpcomingActivity(activity: UpcomingActivity) {
+        val dk = selectedDateFlow.value
+        viewModelScope.launch {
+            val cur = interactionFlow.value
+            val oldLinked = activity.linkedBlockId
+            val oldBase = oldLinked?.removeSuffix("-am")?.removeSuffix("-pm")
+            if (cur.selectedBlockId != null && (cur.selectedBlockId == oldLinked || (oldBase != null && cur.selectedBlockId.startsWith("$oldBase-")))) {
+                interactionFlow.value = cur.copy(
+                    selectedBlockId = null,
+                    selectedBlockPeriod = null,
+                    previewBlocks = null,
+                    impact = ScheduleImpact()
+                )
+            }
+            repository.deleteUpcomingActivity(dk, activity)
+            showBanner("Deleted \"${activity.title}\"")
+        }
+    }
+
+    fun deleteScheduleBlock(block: ScheduleBlock) {
+        val dk = selectedDateFlow.value
+        viewModelScope.launch {
+            val cur = interactionFlow.value
+            if (cur.selectedBlockId == block.id) {
+                interactionFlow.value = cur.copy(
+                    selectedBlockId = null,
+                    selectedBlockPeriod = null,
+                    previewBlocks = null,
+                    impact = ScheduleImpact()
+                )
+            }
+            repository.deleteScheduleBlock(dk, block)
+            showBanner("Removed \"${block.label}\"")
+        }
+    }
+
+    fun addClockBlock(
+        title: String,
+        startTime: String,
+        endTime: String,
+        fillHex: Long,
+        icon: BlockIcon,
+        linkToActivity: UpcomingActivity? = null,
+        goalActivity: GoalActivity? = null
+    ) {
+        val dk = selectedDateFlow.value
+        viewModelScope.launch {
+            repository.addClockBlock(
+                dateKey = dk,
+                title = title,
+                startTime = startTime,
+                endTime = endTime,
+                fillHex = fillHex,
+                icon = icon,
+                linkToActivity = linkToActivity,
+                goalActivity = goalActivity
+            )
+            showBanner("Added \"${title.trim()}\" to clock")
+        }
+    }
+
+    fun updateScheduleBlock(
+        block: ScheduleBlock,
+        newLabel: String,
+        startTime: String,
+        endTime: String,
+        fillHex: Long,
+        icon: BlockIcon
+    ) {
+        val dk = selectedDateFlow.value
+        viewModelScope.launch {
+            val cur = interactionFlow.value
+            if (cur.selectedBlockId == block.id) {
+                interactionFlow.value = cur.copy(
+                    selectedBlockId = null,
+                    selectedBlockPeriod = null,
+                    previewBlocks = null,
+                    impact = ScheduleImpact()
+                )
+            }
+            repository.updateScheduleBlock(dk, block, newLabel, startTime, endTime, fillHex, icon)
+            showBanner("Updated \"${newLabel.trim()}\"")
+        }
+    }
+
+    fun reorderClockBlocks(draggedId: String, orderedIds: List<String>) {
+        val dk = selectedDateFlow.value
+        viewModelScope.launch {
+            val cur = interactionFlow.value
+            if (cur.selectedBlockId != null) {
+                interactionFlow.value = cur.copy(
+                    selectedBlockId = null,
+                    selectedBlockPeriod = null,
+                    previewBlocks = null,
+                    impact = ScheduleImpact(),
+                    pendingDropConflict = null
+                )
+            }
+            val result = repository.reorderClockBlocks(dk, draggedId, orderedIds)
+            if (result != null) {
+                val (prevBlocks, label) = result
+                showFullUndoBanner("Reordered \"$label\"", dk, prevBlocks)
+            }
+        }
+    }
+
+    fun updateGoalPercent(goal: GoalItem, percent: Int) {
+        viewModelScope.launch { repository.updateGoalPercent(goal, percent) }
+    }
+
+    // ---- Goal Hierarchy & Goal Bag Actions ----
+
+    fun createGoalNode(
+        title: String,
+        parentGoalId: String?,
+        fillHex: Long,
+        icon: BlockIcon,
+        onResult: ((GoalMutationResult) -> Unit)? = null
+    ) {
+        viewModelScope.launch {
+            val res = repository.createGoalNode(title, parentGoalId, fillHex, icon)
+            when (res) {
+                is GoalMutationResult.Success -> showBanner(res.message)
+                is GoalMutationResult.Error -> showBanner(res.message)
+            }
+            onResult?.invoke(res)
+        }
+    }
+
+    fun updateGoalNode(
+        goalId: String,
+        title: String,
+        fillHex: Long,
+        icon: BlockIcon,
+        onResult: ((GoalMutationResult) -> Unit)? = null
+    ) {
+        viewModelScope.launch {
+            val res = repository.updateGoalNode(goalId, title, fillHex, icon)
+            when (res) {
+                is GoalMutationResult.Success -> showBanner(res.message)
+                is GoalMutationResult.Error -> showBanner(res.message)
+            }
+            onResult?.invoke(res)
+        }
+    }
+
+    fun deleteGoalNode(goalId: String) {
+        viewModelScope.launch {
+            val deleted = repository.deleteGoalNode(goalId)
+            if (deleted) {
+                showBanner("Goal removed. Scheduled items were preserved.")
+            }
+        }
+    }
+
+    fun createGoalActivity(
+        goalId: String,
+        title: String,
+        description: String,
+        status: GoalActivityStatus,
+        fillHex: Long,
+        icon: BlockIcon,
+        defaultDurationMins: Int = 30,
+        onCreated: ((GoalActivity) -> Unit)? = null
+    ) {
+        viewModelScope.launch {
+            val created = repository.createGoalActivity(
+                goalId = goalId,
+                title = title,
+                description = description,
+                status = status,
+                fillHex = fillHex,
+                icon = icon,
+                defaultDurationMins = defaultDurationMins
+            )
+            if (created != null) {
+                showBanner("Added activity \"${created.title}\"")
+                onCreated?.invoke(created)
+            }
+        }
+    }
+
+    fun updateGoalActivity(
+        activityId: String,
+        title: String,
+        description: String,
+        status: GoalActivityStatus,
+        fillHex: Long,
+        icon: BlockIcon,
+        defaultDurationMins: Int
+    ) {
+        viewModelScope.launch {
+            val updated = repository.updateGoalActivity(
+                activityId = activityId,
+                title = title,
+                description = description,
+                status = status,
+                fillHex = fillHex,
+                icon = icon,
+                defaultDurationMins = defaultDurationMins
+            )
+            if (updated != null) {
+                showBanner("Updated \"${updated.title}\"")
+            }
+        }
+    }
+
+    fun archiveGoalActivity(activityId: String) {
+        viewModelScope.launch {
+            repository.archiveGoalActivity(activityId)
+            showBanner("Archived goal activity")
+        }
+    }
+
+    fun scheduleGoalActivity(
+        activity: GoalActivity,
+        startTime: String,
+        endTime: String,
+        dateKey: String = selectedDateFlow.value,
+        overrideTitle: String? = null,
+        overrideFillHex: Long? = null,
+        overrideIcon: BlockIcon? = null
+    ) {
+        viewModelScope.launch {
+            val scheduled = repository.scheduleGoalActivity(
+                activity = activity,
+                dateKey = dateKey,
+                startTime = startTime,
+                endTime = endTime,
+                overrideTitle = overrideTitle,
+                overrideFillHex = overrideFillHex,
+                overrideIcon = overrideIcon
+            )
+            if (scheduled != null) {
+                showBanner("Scheduled \"${overrideTitle?.takeIf { it.isNotBlank() } ?: activity.title}\" ($startTime–$endTime)")
+            }
+        }
+    }
+
+    // ---- Weekly Holiday, Streak Goal & Scheduling Decision Flows ----
+
+    fun toggleWeeklyHoliday(day: DayOfWeek) {
+        val current = uiState.value.metrics.weeklyHolidays
+        val next = if (day in current) current - day else current + day
+        val sanitized = WeekScheduleConfig.sanitizeHolidays(next)
+        viewModelScope.launch {
+            repository.updateWeeklyHolidays(sanitized)
+        }
+    }
+
+    fun updateStreakDailyRequirement(requirement: Int) {
+        viewModelScope.launch {
+            repository.updateStreakDailyRequirement(requirement)
+        }
+    }
+
+    private fun reconcileDecisionStateWithBlocks(blocks: List<ScheduleBlock>) {
+        val dec = decisionStateFlow.value
+        var next = dec
+
+        val focusId = dec.activeFocusBlockId
+        if (focusId != null) {
+            val match = blocks.firstOrNull { it.id == focusId }
+            if (match == null || match.effectiveStatus != BlockExecutionStatus.IN_PROGRESS) {
+                next = next.copy(
+                    activeFocusBlockId = null,
+                    isFocusScreenVisible = false,
+                    activeAmbientSound = null
+                )
+            }
+        }
+
+        val endPrompt = dec.activeEndPrompt
+        if (endPrompt != null) {
+            val match = blocks.firstOrNull { it.id == endPrompt.block.id }
+            if (match == null ||
+                match.effectiveStatus != BlockExecutionStatus.IN_PROGRESS ||
+                match.isCompleted ||
+                !match.endPromptSent
+            ) {
+                triggeredEndIds.remove(endPrompt.block.id)
+                next = next.copy(
+                    activeEndPrompt = null,
+                    endPromptDeadlineEpochMillis = null
+                )
+            } else if (match != endPrompt.block) {
+                next = next.copy(activeEndPrompt = endPrompt.copy(block = match))
+            }
+        } else {
+            val nowMs = clockSnapshotFlow.value.epochMillis
+            val dk = todayDateFlow.value.toString()
+            val activePromptBlock = blocks.firstOrNull { blk ->
+                !blk.isCompleted &&
+                    blk.effectiveStatus == BlockExecutionStatus.IN_PROGRESS &&
+                    blk.endPromptSent &&
+                    (promptBridge.getActiveEndPromptDeadline(dk, blk.id)?.let { it > nowMs } == true)
+            }
+            if (activePromptBlock != null) {
+                val persistedDeadline = promptBridge.getActiveEndPromptDeadline(dk, activePromptBlock.id)
+                if (persistedDeadline != null && persistedDeadline > nowMs) {
+                    val remSec = ((persistedDeadline - nowMs + 999L) / 1000L).toInt().coerceAtLeast(1)
+                    triggeredEndIds += activePromptBlock.id
+                    next = next.copy(
+                        activeEndPrompt = ActivityEndPromptState(
+                            dateKey = dk,
+                            block = activePromptBlock,
+                            remainingTimeoutSeconds = remSec
+                        ),
+                        endPromptDeadlineEpochMillis = persistedDeadline
+                    )
+                }
+            }
+        }
+
+        val startPrompt = dec.activeStartPrompt
+        if (startPrompt != null) {
+            val match = blocks.firstOrNull { it.id == startPrompt.block.id }
+            if (match == null || match.effectiveStatus != BlockExecutionStatus.SCHEDULED) {
+                next = next.copy(activeStartPrompt = null)
+            }
+        }
+
+        if (next != dec) {
+            decisionStateFlow.value = next
+        }
+    }
+
+    internal suspend fun evaluateSchedulingForTest(
+        now: LocalDateTime,
+        epochMillis: Long
+    ) {
+        clockSnapshotFlow.value = ClockTickSnapshot(now, epochMillis)
+        syncDateAndModeTransitions(now)
+        val todayKey = todayDateFlow.value.toString()
+        repository.ensureSeeded(todayKey)
+        val todayBlocks = repository.getScheduleBlocksForDatesOnce(listOf(todayKey))[todayKey].orEmpty()
+        latestTodayBlocks = todayBlocks
+        evaluateSchedulingStateInternal(now, epochMillis, todayBlocks)
+    }
+
+    private fun evaluateSchedulingState(
+        now: LocalDateTime,
+        epochMillis: Long,
+        dateRolledOver: Boolean = false
+    ) {
+        viewModelScope.launch {
+            val blocksToUse = if (dateRolledOver) {
+                val tk = todayDateFlow.value.toString()
+                repository.ensureSeeded(tk)
+                repository.getScheduleBlocksForDatesOnce(listOf(tk))[tk].orEmpty().also {
+                    latestTodayBlocks = it
+                }
+            } else {
+                latestTodayBlocks
+            }
+            evaluateSchedulingStateInternal(now, epochMillis, blocksToUse)
+        }
+    }
+
+    private suspend fun evaluateSchedulingStateInternal(
+        now: LocalDateTime,
+        epochMillis: Long,
+        blocks: List<ScheduleBlock>
+    ) {
+        val curToday = todayDateFlow.value
+        val curTodayKey = curToday.toString()
+        val nowMins24 = now.hour * 60 + now.minute
+
+        // 1. Scenario 3 / Expiration: Any unstarted SCHEDULED block past its end time becomes MISSED
+        for (blk in blocks) {
+            if (!blk.isManualFocus && blk.effectiveStatus == BlockExecutionStatus.SCHEDULED && nowMins24 >= blk.endMins) {
+                repository.markBlockMissedIfExpired(curTodayKey, blk.id)
+            }
+        }
+
+        // 2. Active End Prompt 120-second deadline check
+        val curDec = decisionStateFlow.value
+        val activeEnd = curDec.activeEndPrompt
+        val deadline = curDec.endPromptDeadlineEpochMillis
+        if (activeEnd != null && deadline != null) {
+            val remainingSec = ((deadline - epochMillis + 999L) / 1000L).toInt().coerceAtLeast(0)
+            if (remainingSec <= 0) {
+                finishFromEndPromptInternal()
+                return
+            } else if (remainingSec != activeEnd.remainingTimeoutSeconds) {
+                decisionStateFlow.value = decisionStateFlow.value.copy(
+                    activeEndPrompt = activeEnd.copy(remainingTimeoutSeconds = remainingSec)
+                )
+            }
+        }
+
+        // 3. End Warning trigger: 60 seconds before scheduled end of IN_PROGRESS block
+        val zoneId = ZoneId.systemDefault()
+        if (decisionStateFlow.value.activeEndPrompt == null) {
+            val inProgress = blocks.firstOrNull { blk ->
+                if (blk.effectiveStatus != BlockExecutionStatus.IN_PROGRESS || blk.isCompleted || blk.endPromptSent) {
+                    false
+                } else {
+                    val endEpoch = ScheduleNotificationScheduler.blockMinsToEpochMillis(curToday, blk.endMins, zoneId)
+                    val warningAt = endEpoch - ScheduleNotificationScheduler.END_WARNING_LEAD_MS
+                    val maxWindow = endEpoch + (ScheduleNotificationScheduler.END_AUTO_FINISH_TIMEOUT_MS - ScheduleNotificationScheduler.END_WARNING_LEAD_MS)
+                    epochMillis >= warningAt && epochMillis <= maxWindow
+                }
+            }
+            if (inProgress != null && inProgress.id !in triggeredEndIds) {
+                triggeredEndIds += inProgress.id
+                val existingDeadline = promptBridge.getActiveEndPromptDeadline(curTodayKey, inProgress.id)
+                val deadlineMs = existingDeadline ?: (epochMillis + ScheduleNotificationScheduler.END_AUTO_FINISH_TIMEOUT_MS)
+                val updatedBlock = inProgress.copy(endPromptSent = true)
+                repository.markEndPromptSent(inProgress.id)
+                if (existingDeadline == null) {
+                    promptBridge.onEndWarningTriggered(
+                        dateKey = curTodayKey,
+                        block = updatedBlock,
+                        deadlineEpochMillis = deadlineMs
+                    )
+                }
+                val remSec = ((deadlineMs - epochMillis + 999L) / 1000L).toInt().coerceAtLeast(1)
+                decisionStateFlow.value = decisionStateFlow.value.copy(
+                    activeEndPrompt = ActivityEndPromptState(
+                        dateKey = curTodayKey,
+                        block = updatedBlock,
+                        remainingTimeoutSeconds = remSec
+                    ),
+                    endPromptDeadlineEpochMillis = deadlineMs
+                )
+                return
+            }
+        }
+
+        // 4. Foreground Start Prompt trigger when block's startTime arrives
+        val updatedDec = decisionStateFlow.value
+        if (updatedDec.activeStartPrompt == null &&
+            updatedDec.activeEndPrompt == null &&
+            !updatedDec.isFocusScreenVisible
+        ) {
+            val dueBlock = blocks
+                .sortedBy { it.startMins }
+                .firstOrNull { blk ->
+                    !blk.isManualFocus &&
+                        blk.effectiveStatus == BlockExecutionStatus.SCHEDULED &&
+                        !blk.startPromptSent &&
+                        blk.id !in triggeredStartIds &&
+                        nowMins24 in blk.startMins until blk.endMins
+                }
+            if (dueBlock != null) {
+                triggeredStartIds += dueBlock.id
+                repository.markStartPromptSent(dueBlock.id)
+                val alts = ScheduleDecisionEngine.nextNonSleepAlternatives(blocks, dueBlock, limit = 3)
+                decisionStateFlow.value = decisionStateFlow.value.copy(
+                    activeStartPrompt = ActivityStartPromptState(
+                        dateKey = curTodayKey,
+                        block = dueBlock.copy(startPromptSent = true),
+                        nextAlternatives = alts
+                    )
+                )
+            }
+        }
+    }
+
+    fun acceptStartPrompt(nowEpochMillis: Long = clockSnapshotFlow.value.epochMillis) {
+        val prompt = decisionStateFlow.value.activeStartPrompt ?: return
+        viewModelScope.launch {
+            promptBridge.onStartPromptResolved(prompt.block.id)
+            val started = repository.startFocusSession(prompt.block.id, nowEpochMillis)
+            if (started != null) {
+                decisionStateFlow.value = decisionStateFlow.value.copy(
+                    activeStartPrompt = null,
+                    activeFocusBlockId = started.id,
+                    isFocusScreenVisible = true
+                )
+            } else {
+                decisionStateFlow.value = decisionStateFlow.value.copy(activeStartPrompt = null)
+            }
+        }
+    }
+
+    fun expandDeclineStartPrompt() {
+        val prompt = decisionStateFlow.value.activeStartPrompt ?: return
+        decisionStateFlow.value = decisionStateFlow.value.copy(
+            activeStartPrompt = prompt.copy(
+                isDeclineExpanded = true,
+                selectedAlternativeBlockId = null
+            )
+        )
+    }
+
+    fun postponeFromStartPrompt(nowMins24: Int = clockSnapshotFlow.value.dateTime.let { it.hour * 60 + it.minute }) {
+        val prompt = decisionStateFlow.value.activeStartPrompt ?: return
+        viewModelScope.launch {
+            promptBridge.onStartPromptResolved(prompt.block.id)
+            val postponed = repository.postponeScheduleBlock(prompt.dateKey, prompt.block.id, nowMins24)
+            triggeredStartIds.remove(prompt.block.id)
+            decisionStateFlow.value = decisionStateFlow.value.copy(activeStartPrompt = null)
+            if (postponed != null) {
+                showBanner("Postponed \"${postponed.label}\" to ${postponed.start}–${postponed.end}")
+            } else {
+                showBanner("No free slot left today to postpone \"${prompt.block.label}\"")
+            }
+        }
+    }
+
+    fun skipFromStartPrompt() {
+        val prompt = decisionStateFlow.value.activeStartPrompt ?: return
+        viewModelScope.launch {
+            promptBridge.onStartPromptResolved(prompt.block.id)
+            repository.skipOrDeleteScheduleBlock(prompt.dateKey, prompt.block.id)
+            decisionStateFlow.value = decisionStateFlow.value.copy(activeStartPrompt = null)
+            showBanner("Removed \"${prompt.block.label}\"")
+        }
+    }
+
+    fun selectAlternativeInStartPrompt(altBlockId: String?) {
+        val prompt = decisionStateFlow.value.activeStartPrompt ?: return
+        decisionStateFlow.value = decisionStateFlow.value.copy(
+            activeStartPrompt = prompt.copy(
+                selectedAlternativeBlockId = altBlockId,
+                isDeclineExpanded = false
+            )
+        )
+    }
+
+    fun deleteCurrentKeepAlternative(altBlockId: String) {
+        val prompt = decisionStateFlow.value.activeStartPrompt ?: return
+        viewModelScope.launch {
+            promptBridge.onStartPromptResolved(prompt.block.id)
+            val kept = repository.deleteCurrentAndKeepAlternative(prompt.dateKey, prompt.block.id, altBlockId)
+            decisionStateFlow.value = decisionStateFlow.value.copy(activeStartPrompt = null)
+            if (kept != null) {
+                showBanner("Removed \"${prompt.block.label}\", kept \"${kept.label}\" at ${kept.start}")
+            }
+        }
+    }
+
+    fun replaceCurrentWithAlternative(
+        altBlockId: String,
+        nowEpochMillis: Long = clockSnapshotFlow.value.epochMillis
+    ) {
+        val prompt = decisionStateFlow.value.activeStartPrompt ?: return
+        viewModelScope.launch {
+            promptBridge.onStartPromptResolved(prompt.block.id)
+            val replaced = repository.replaceCurrentWithAlternative(
+                dateKey = prompt.dateKey,
+                currentBlockId = prompt.block.id,
+                alternativeBlockId = altBlockId,
+                nowEpochMillis = nowEpochMillis
+            )
+            decisionStateFlow.value = if (replaced != null) {
+                decisionStateFlow.value.copy(
+                    activeStartPrompt = null,
+                    activeFocusBlockId = replaced.id,
+                    isFocusScreenVisible = true
+                )
+            } else {
+                decisionStateFlow.value.copy(activeStartPrompt = null)
+            }
+        }
+    }
+
+    fun dismissStartPromptIgnore() {
+        decisionStateFlow.value = decisionStateFlow.value.copy(activeStartPrompt = null)
+    }
+
+    fun toggleFocusPause(nowEpochMillis: Long = clockSnapshotFlow.value.epochMillis) {
+        val focusId = uiState.value.activeFocusBlock?.id ?: return
+        viewModelScope.launch {
+            repository.toggleFocusPause(focusId, nowEpochMillis)
+        }
+    }
+
+    fun finishActiveFocus(
+        actualStopDateTime: LocalDateTime = clockSnapshotFlow.value.dateTime,
+        actualStopEpochMillis: Long = clockSnapshotFlow.value.epochMillis
+    ) {
+        val focusBlock = uiState.value.activeFocusBlock ?: return
+        val dk = todayDateFlow.value.toString()
+        val actualStopMins24 = actualStopDateTime.hour * 60 + actualStopDateTime.minute
+        viewModelScope.launch {
+            promptBridge.onEndPromptResolved(dk, focusBlock.id)
+            val completed = repository.completeScheduleBlock(
+                dateKey = dk,
+                blockId = focusBlock.id,
+                actualStopMins24 = actualStopMins24,
+                nowEpochMillis = actualStopEpochMillis
+            )
+            decisionStateFlow.value = decisionStateFlow.value.copy(
+                activeFocusBlockId = null,
+                isFocusScreenVisible = false,
+                activeAmbientSound = null,
+                activeEndPrompt = null,
+                endPromptDeadlineEpochMillis = null
+            )
+            val label = completed?.label ?: focusBlock.label
+            val endLabel = completed?.end
+            if (endLabel != null && endLabel != focusBlock.end) {
+                showBanner("Completed \"$label\" ($endLabel)")
+            } else {
+                showBanner("Completed \"$label\"")
+            }
+        }
+    }
+
+    fun minimizeFocusScreen() {
+        decisionStateFlow.value = decisionStateFlow.value.copy(isFocusScreenVisible = false)
+    }
+
+    fun openFocusModeIfActive() {
+        if (uiState.value.activeFocusBlock != null) {
+            decisionStateFlow.value = decisionStateFlow.value.copy(isFocusScreenVisible = true)
+        }
+    }
+
+    fun startManualFocusSession(
+        title: String,
+        durationMins: Int,
+        fillHex: Long,
+        icon: BlockIcon,
+        nowDateTime: LocalDateTime = clockSnapshotFlow.value.dateTime,
+        nowEpochMillis: Long = clockSnapshotFlow.value.epochMillis
+    ) {
+        val dk = todayDateFlow.value.toString()
+        val nowMins = nowDateTime.hour * 60 + nowDateTime.minute
+        viewModelScope.launch {
+            val started = repository.startManualFocusSession(
+                dateKey = dk,
+                title = title,
+                startMins24 = nowMins,
+                durationMins = durationMins,
+                fillHex = fillHex,
+                icon = icon,
+                nowEpochMillis = nowEpochMillis
+            )
+            if (started != null) {
+                decisionStateFlow.value = decisionStateFlow.value.copy(
+                    activeStartPrompt = null,
+                    activeFocusBlockId = started.id,
+                    isFocusScreenVisible = true,
+                    activeEndPrompt = null,
+                    endPromptDeadlineEpochMillis = null
+                )
+            }
+        }
+    }
+
+    fun selectAmbientSound(kind: AmbientSoundKind) {
+        val cur = decisionStateFlow.value.activeAmbientSound
+        decisionStateFlow.value = decisionStateFlow.value.copy(
+            activeAmbientSound = if (cur == kind) null else kind
+        )
+    }
+
+    fun openEndContinue() {
+        val prompt = decisionStateFlow.value.activeEndPrompt ?: return
+        decisionStateFlow.value = decisionStateFlow.value.copy(
+            activeEndPrompt = prompt.copy(isContinueExpanded = true)
+        )
+    }
+
+    fun requestExtendMinutes(mins: Int) {
+        val prompt = decisionStateFlow.value.activeEndPrompt ?: return
+        decisionStateFlow.value = decisionStateFlow.value.copy(
+            activeEndPrompt = prompt.copy(pendingExtensionMins = mins)
+        )
+    }
+
+    fun cancelExtendRequest() {
+        val prompt = decisionStateFlow.value.activeEndPrompt ?: return
+        decisionStateFlow.value = decisionStateFlow.value.copy(
+            activeEndPrompt = prompt.copy(pendingExtensionMins = null)
+        )
+    }
+
+    fun confirmExtendActivity() {
+        val prompt = decisionStateFlow.value.activeEndPrompt ?: return
+        val addMins = prompt.pendingExtensionMins ?: return
+        viewModelScope.launch {
+            promptBridge.onEndPromptResolved(prompt.dateKey, prompt.block.id)
+            val extended = repository.extendScheduleBlock(prompt.dateKey, prompt.block.id, addMins)
+            triggeredEndIds.remove(prompt.block.id)
+            decisionStateFlow.value = decisionStateFlow.value.copy(
+                activeEndPrompt = null,
+                endPromptDeadlineEpochMillis = null
+            )
+            if (extended != null) {
+                showBanner("Extended \"${extended.label}\" until ${extended.end}")
+            }
+        }
+    }
+
+    fun finishFromEndPrompt() {
+        viewModelScope.launch {
+            finishFromEndPromptInternal()
+        }
+    }
+
+    private suspend fun finishFromEndPromptInternal() {
+        val prompt = decisionStateFlow.value.activeEndPrompt ?: return
+        promptBridge.onEndPromptResolved(prompt.dateKey, prompt.block.id)
+        repository.completeScheduleBlock(prompt.dateKey, prompt.block.id)
+        decisionStateFlow.value = decisionStateFlow.value.copy(
+            activeEndPrompt = null,
+            endPromptDeadlineEpochMillis = null,
+            activeFocusBlockId = null,
+            isFocusScreenVisible = false,
+            activeAmbientSound = null
+        )
+        showBanner("Completed \"${prompt.block.label}\"")
+    }
+
+    fun handleNotificationIntent(
+        promptType: String?,
+        blockId: String?,
+        dateKey: String?,
+        expandDecline: Boolean = false
+    ) {
+        if (promptType.isNullOrBlank() || blockId.isNullOrBlank()) return
+        val dk = dateKey?.takeIf { it.isNotBlank() } ?: todayDateFlow.value.toString()
+        viewModelScope.launch {
+            val dayBlocks = repository.getScheduleBlocksForDatesOnce(listOf(dk))[dk].orEmpty()
+            val target = dayBlocks.firstOrNull { it.id == blockId } ?: repository.getBlockOnce(blockId) ?: return@launch
+            when (promptType) {
+                ScheduleNotificationChannels.PROMPT_START -> {
+                    val alts = ScheduleDecisionEngine.nextNonSleepAlternatives(dayBlocks, target, limit = 3)
+                    decisionStateFlow.value = decisionStateFlow.value.copy(
+                        activeStartPrompt = ActivityStartPromptState(
+                            dateKey = dk,
+                            block = target,
+                            nextAlternatives = alts,
+                            isDeclineExpanded = expandDecline
+                        )
+                    )
+                }
+                ScheduleNotificationChannels.PROMPT_FOCUS -> {
+                    val started = if (target.effectiveStatus == BlockExecutionStatus.IN_PROGRESS) {
+                        target
+                    } else {
+                        repository.startFocusSession(target.id, clockSnapshotFlow.value.epochMillis) ?: target
+                    }
+                    decisionStateFlow.value = decisionStateFlow.value.copy(
+                        activeStartPrompt = null,
+                        activeFocusBlockId = started.id,
+                        isFocusScreenVisible = true
+                    )
+                }
+                ScheduleNotificationChannels.PROMPT_END,
+                ScheduleNotificationChannels.PROMPT_END_CONTINUE -> {
+                    if (target.isCompleted || target.effectiveStatus != BlockExecutionStatus.IN_PROGRESS) {
+                        return@launch
+                    }
+                    val nowMs = clockSnapshotFlow.value.epochMillis
+                    val deadlineMs = promptBridge.getActiveEndPromptDeadline(dk, target.id)
+                        ?: (nowMs + ScheduleNotificationScheduler.END_AUTO_FINISH_TIMEOUT_MS)
+                    val remSec = ((deadlineMs - nowMs + 999L) / 1000L).toInt().coerceAtLeast(1)
+                    val existing = decisionStateFlow.value.activeEndPrompt
+                    val preserveOpenChoices = existing?.block?.id == target.id
+                    decisionStateFlow.value = decisionStateFlow.value.copy(
+                        activeEndPrompt = ActivityEndPromptState(
+                            dateKey = dk,
+                            block = target,
+                            isContinueExpanded = if (promptType == ScheduleNotificationChannels.PROMPT_END_CONTINUE) {
+                                true
+                            } else if (preserveOpenChoices) {
+                                existing?.isContinueExpanded == true
+                            } else {
+                                false
+                            },
+                            pendingExtensionMins = if (preserveOpenChoices) existing?.pendingExtensionMins else null,
+                            remainingTimeoutSeconds = remSec
+                        ),
+                        endPromptDeadlineEpochMillis = deadlineMs
+                    )
+                }
+            }
+        }
+    }
+
+    fun openAiDrawer() {
+        aiStateFlow.value = aiStateFlow.value.copy(isOpen = true)
+    }
+
+    fun closeAiDrawer() {
+        aiStateFlow.value = aiStateFlow.value.copy(isOpen = false)
+    }
+
+    fun sendAiPrompt(rawPrompt: String) {
+        val prompt = rawPrompt.trim()
+        if (prompt.isEmpty()) {
+            openAiDrawer()
+            return
+        }
+        val userMsg = ChatMessage(id = "u-${System.currentTimeMillis()}", isUser = true, text = prompt)
+        val currentAi = aiStateFlow.value
+        aiStateFlow.value = currentAi.copy(
+            isOpen = true,
+            isLoading = true,
+            messages = currentAi.messages + userMsg
+        )
+        viewModelScope.launch {
+            val state = uiState.value
+            val replyText = aiRepository.reply(
+                prompt = prompt,
+                context = AiCoachContext(
+                    metrics = state.metrics,
+                    amBlocks = state.amBlocks,
+                    pmBlocks = state.pmBlocks,
+                    nowMins24 = state.nowMins24
+                )
+            )
+            val botMsg = ChatMessage(
+                id = "a-${System.currentTimeMillis()}",
+                isUser = false,
+                text = replyText,
+                isPlaceholderNotice = !aiRepository.isLiveGeminiEnabled
+            )
+            val updated = aiStateFlow.value
+            aiStateFlow.value = updated.copy(
+                isLoading = false,
+                messages = updated.messages + botMsg
+            )
+        }
+    }
+
+    fun clearBanner() {
+        aiStateFlow.value = aiStateFlow.value.copy(
+            statusBanner = null,
+            canUndoBanner = false,
+            undoDateKey = null,
+            undoPeriod = null,
+            undoPreviousBlocks = null,
+            undoAllBlocks = null
+        )
+    }
+
+    private fun showBanner(msg: String) {
+        val token = System.nanoTime()
+        aiStateFlow.value = aiStateFlow.value.copy(
+            statusBanner = msg,
+            canUndoBanner = false,
+            undoDateKey = null,
+            undoPeriod = null,
+            undoPreviousBlocks = null,
+            undoAllBlocks = null,
+            bannerToken = token
+        )
+        viewModelScope.launch {
+            delay(2200L)
+            if (aiStateFlow.value.bannerToken == token) {
+                aiStateFlow.value = aiStateFlow.value.copy(statusBanner = null)
+            }
+        }
+    }
+
+    private fun showUndoBanner(
+        msg: String,
+        dateKey: String,
+        period: ClockPeriod,
+        previousBlocks: List<ScheduleBlock>
+    ) {
+        val token = System.nanoTime()
+        aiStateFlow.value = aiStateFlow.value.copy(
+            statusBanner = msg,
+            canUndoBanner = true,
+            undoDateKey = dateKey,
+            undoPeriod = period,
+            undoPreviousBlocks = previousBlocks,
+            undoAllBlocks = null,
+            bannerToken = token
+        )
+        viewModelScope.launch {
+            delay(6000L)
+            if (aiStateFlow.value.bannerToken == token) {
+                aiStateFlow.value = aiStateFlow.value.copy(
+                    statusBanner = null,
+                    canUndoBanner = false,
+                    undoDateKey = null,
+                    undoPeriod = null,
+                    undoPreviousBlocks = null,
+                    undoAllBlocks = null
+                )
+            }
+        }
+    }
+
+    private fun showFullUndoBanner(
+        msg: String,
+        dateKey: String,
+        previousAllBlocks: List<ScheduleBlock>
+    ) {
+        val token = System.nanoTime()
+        aiStateFlow.value = aiStateFlow.value.copy(
+            statusBanner = msg,
+            canUndoBanner = true,
+            undoDateKey = dateKey,
+            undoPeriod = null,
+            undoPreviousBlocks = null,
+            undoAllBlocks = previousAllBlocks,
+            bannerToken = token
+        )
+        viewModelScope.launch {
+            delay(6000L)
+            if (aiStateFlow.value.bannerToken == token) {
+                aiStateFlow.value = aiStateFlow.value.copy(
+                    statusBanner = null,
+                    canUndoBanner = false,
+                    undoDateKey = null,
+                    undoPeriod = null,
+                    undoPreviousBlocks = null,
+                    undoAllBlocks = null
+                )
+            }
+        }
+    }
+
+    companion object {
+        fun factory(
+            repository: WellnessRepository,
+            aiRepository: AiCoachRepository,
+            promptBridge: SchedulePromptBridge = NoOpSchedulePromptBridge
+        ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                return WellnessViewModel(
+                    repository = repository,
+                    aiRepository = aiRepository,
+                    promptBridge = promptBridge
+                ) as T
+            }
+        }
+    }
+}

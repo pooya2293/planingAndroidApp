@@ -1,0 +1,6 @@
+{
+  "name": "Sketchbook",
+  "description": "Sketchbook daily wellness dashboard with a live 12-hour analog coin schedule clock, habit tracking, goals, and AI wellness coach.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

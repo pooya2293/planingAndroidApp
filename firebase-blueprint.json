@@ -1,0 +1,242 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user's wellness profile document.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the profile owner." },
+        "username": { "type": "string", "description": "Display username chosen by the user (3-30 chars)." },
+        "photoUrl": { "type": "string", "description": "Optional remote avatar URL." },
+        "authProvider": { "type": "string", "enum": ["google"], "description": "Authentication provider identifier." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "username", "authProvider", "createdAt", "updatedAt"]
+    },
+    "UserWellnessSettings": {
+      "title": "UserWellnessSettings",
+      "description": "User-scoped global wellness preferences, streak settings, holidays, and seed flags.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "streakDays": { "type": "integer" },
+        "earnedUsd": { "type": "number" },
+        "bedtimeMins": { "type": "integer" },
+        "locationName": { "type": "string" },
+        "weeklyHolidaysCsv": { "type": "string" },
+        "streakDailyRequirement": { "type": "integer" },
+        "waterMaxLiters": { "type": "number" },
+        "caffeineMax": { "type": "integer" },
+        "cigMax": { "type": "integer" },
+        "defaultGoalTreeSeeded": { "type": "boolean" },
+        "defaultScheduleSeeded": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "streakDays", "earnedUsd", "bedtimeMins", "locationName",
+        "weeklyHolidaysCsv", "streakDailyRequirement", "waterMaxLiters",
+        "caffeineMax", "cigMax", "defaultGoalTreeSeeded", "defaultScheduleSeeded",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "DayMetricsDoc": {
+      "title": "DayMetricsDoc",
+      "description": "Per-date health & quick-log counters isolated to a single user.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "dateKey": { "type": "string" },
+        "calories": { "type": "integer" },
+        "proteinGrams": { "type": "integer" },
+        "waterLiters": { "type": "number" },
+        "waterMaxLiters": { "type": "number" },
+        "caffeineCount": { "type": "integer" },
+        "caffeineMax": { "type": "integer" },
+        "cigCount": { "type": "integer" },
+        "cigMax": { "type": "integer" },
+        "activeQuickLogIdsCsv": { "type": "string" },
+        "habitCountsCsv": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "dateKey", "calories", "proteinGrams", "waterLiters",
+        "waterMaxLiters", "caffeineCount", "caffeineMax", "cigCount", "cigMax",
+        "activeQuickLogIdsCsv", "habitCountsCsv", "createdAt", "updatedAt"
+      ]
+    },
+    "ScheduleBlockDoc": {
+      "title": "ScheduleBlockDoc",
+      "description": "User-scoped scheduled or manual focus block on the daily clock.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "dateKey": { "type": "string" },
+        "periodName": { "type": "string", "enum": ["AM", "PM"] },
+        "startTime": { "type": "string" },
+        "endTime": { "type": "string" },
+        "label": { "type": "string" },
+        "fillHex": { "type": "integer" },
+        "iconKey": { "type": "string" },
+        "completed": { "type": "boolean" },
+        "sortOrder": { "type": "integer" },
+        "executionStatus": { "type": "string", "enum": ["SCHEDULED", "IN_PROGRESS", "COMPLETED", "MISSED"] },
+        "focusStartedAtMillis": { "type": "integer" },
+        "focusElapsedMs": { "type": "integer" },
+        "focusPaused": { "type": "boolean" },
+        "startPromptSent": { "type": "boolean" },
+        "endPromptSent": { "type": "boolean" },
+        "manualFocus": { "type": "boolean" },
+        "activityId": { "type": "string" },
+        "goalId": { "type": "string" },
+        "scheduledActivityId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "dateKey", "periodName", "startTime", "endTime", "label",
+        "fillHex", "iconKey", "completed", "sortOrder", "executionStatus",
+        "focusElapsedMs", "focusPaused", "startPromptSent", "endPromptSent",
+        "manualFocus", "createdAt", "updatedAt"
+      ]
+    },
+    "UpcomingActivityDoc": {
+      "title": "UpcomingActivityDoc",
+      "description": "User-scoped activity entry shown on a day's upcoming list.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "dateKey": { "type": "string" },
+        "title": { "type": "string" },
+        "durationLabel": { "type": "string" },
+        "progressFraction": { "type": "number" },
+        "fillHex": { "type": "integer" },
+        "iconKey": { "type": "string" },
+        "completed": { "type": "boolean" },
+        "linkedBlockId": { "type": "string" },
+        "sortOrder": { "type": "integer" },
+        "activityId": { "type": "string" },
+        "goalId": { "type": "string" },
+        "scheduledActivityId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "dateKey", "title", "durationLabel", "progressFraction",
+        "fillHex", "iconKey", "completed", "sortOrder", "createdAt", "updatedAt"
+      ]
+    },
+    "GoalItemDoc": {
+      "title": "GoalItemDoc",
+      "description": "User-scoped summary goal progress ring item.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "percent": { "type": "integer" },
+        "fillHex": { "type": "integer" },
+        "iconKey": { "type": "string" },
+        "sortOrder": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "percent", "fillHex", "iconKey", "sortOrder", "createdAt", "updatedAt"]
+    },
+    "GoalNodeDoc": {
+      "title": "GoalNodeDoc",
+      "description": "User-scoped node in the My Goals hierarchical mind map.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "parentGoalId": { "type": "string" },
+        "level": { "type": "integer" },
+        "fillHex": { "type": "integer" },
+        "iconKey": { "type": "string" },
+        "sortOrder": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "level", "fillHex", "iconKey", "sortOrder", "createdAt", "updatedAt"]
+    },
+    "GoalActivityDoc": {
+      "title": "GoalActivityDoc",
+      "description": "User-scoped activity definition attached to a goal node.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "goalId": { "type": "string" },
+        "description": { "type": "string" },
+        "status": { "type": "string", "enum": ["NOT_STARTED", "IN_PROGRESS", "COMPLETED"] },
+        "fillHex": { "type": "integer" },
+        "iconKey": { "type": "string" },
+        "defaultDurationMins": { "type": "integer" },
+        "archived": { "type": "boolean" },
+        "sortOrder": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "title", "goalId", "description", "status", "fillHex",
+        "iconKey", "defaultDurationMins", "archived", "sortOrder", "createdAt", "updatedAt"
+      ]
+    },
+    "ScheduledActivityDoc": {
+      "title": "ScheduledActivityDoc",
+      "description": "User-scoped scheduling link between a GoalActivity and a calendar time slot.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "activityId": { "type": "string" },
+        "date": { "type": "string" },
+        "startTime": { "type": "string" },
+        "endTime": { "type": "string" },
+        "linkedBlockBaseId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "activityId", "date", "startTime", "endTime", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Per-user profile document isolated strictly to the authenticated owner."
+    },
+    "/users/{userId}/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/UserWellnessSettings" },
+      "description": "User-scoped global wellness settings and seed markers."
+    },
+    "/users/{userId}/dayMetrics/{dateKey}": {
+      "schema": { "$ref": "#/entities/DayMetricsDoc" },
+      "description": "Per-day health and quick-log counters isolated per user."
+    },
+    "/users/{userId}/scheduleBlocks/{blockId}": {
+      "schema": { "$ref": "#/entities/ScheduleBlockDoc" },
+      "description": "Per-user scheduled clock blocks and focus execution state."
+    },
+    "/users/{userId}/upcomingActivities/{activityId}": {
+      "schema": { "$ref": "#/entities/UpcomingActivityDoc" },
+      "description": "Per-user daily upcoming activity items."
+    },
+    "/users/{userId}/goals/{goalId}": {
+      "schema": { "$ref": "#/entities/GoalItemDoc" },
+      "description": "Per-user summary goal progress items."
+    },
+    "/users/{userId}/goalNodes/{nodeId}": {
+      "schema": { "$ref": "#/entities/GoalNodeDoc" },
+      "description": "Per-user My Goals mind-map goal and sub-goal nodes."
+    },
+    "/users/{userId}/goalActivities/{activityId}": {
+      "schema": { "$ref": "#/entities/GoalActivityDoc" },
+      "description": "Per-user Goal Bag activity templates linked to goal nodes."
+    },
+    "/users/{userId}/scheduledActivities/{scheduledId}": {
+      "schema": { "$ref": "#/entities/ScheduledActivityDoc" },
+      "description": "Per-user scheduled GoalActivity instances."
+    }
+  }
+}
