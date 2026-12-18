@@ -217,4 +217,80 @@ class SemanticIconRecommendationTest {
         )
         assertEquals(2, parsed.elements.size)
     }
+
+    @Test
+    fun browseIcons_supportsOnlineCatalogPaginationCachingAndBilingualPartialSearch() = runTest {
+        val lucideCatalog = (1..60).map { "lucide:icon-$it" } + listOf("lucide:coffee", "lucide:book", "lucide:book-open")
+        var collectionFetches = 0
+        var pageSearches = 0
+
+        val remote = object : IconRemoteDataSource {
+            override suspend fun search(keyword: String, limit: Int): List<String> = emptyList()
+
+            override suspend fun fetchCollectionIcons(prefix: String): Result<List<String>> {
+                collectionFetches++
+                return if (prefix == "lucide") Result.success(lucideCatalog) else Result.success(emptyList())
+            }
+
+            override suspend fun searchPage(keyword: String, limit: Int, start: Int): Result<com.example.icons.IconSearchPage> {
+                pageSearches++
+                val q = keyword.lowercase()
+                val matches = (1..60).map { "lucide:$q-item-$it" }
+                val slice = if (start >= matches.size) emptyList() else matches.drop(start).take(limit)
+                return Result.success(com.example.icons.IconSearchPage(slice, matches.size, start, limit))
+            }
+
+            override suspend fun fetchVectors(prefix: String, names: List<String>): Map<String, CachedSvgRecord> {
+                return names.associate { name ->
+                    "$prefix:$name" to CachedSvgRecord(24f, 24f, """<path d="M4 12h16"/>""")
+                }
+            }
+        }
+
+        val repo = IconSearchRepository(remoteDataSource = remote)
+
+        // 1. Initial catalog load & pagination
+        val page1 = repo.browseIcons("", offset = 0, pageSize = 48)
+        assertFalse(page1.isError)
+        assertEquals(48, page1.items.size)
+        assertTrue(page1.hasMore)
+        assertEquals(48, page1.nextOffset)
+        assertEquals(1, collectionFetches)
+
+        val page2 = repo.browseIcons("", offset = page1.nextOffset!!, pageSize = 48)
+        assertFalse(page2.isError)
+        assertEquals(15, page2.items.size)
+        assertFalse(page2.fromCache)
+
+        // Repeating page1 uses cache with no extra network call
+        val cachedPage1 = repo.browseIcons("", offset = 0, pageSize = 48)
+        assertTrue(cachedPage1.fromCache)
+        assertEquals(page1.items, cachedPage1.items)
+
+        // 2. Partial English search + pagination
+        val searchP1 = repo.browseIcons("coff", offset = 0, pageSize = 48)
+        assertFalse(searchP1.isError)
+        assertTrue(searchP1.items.any { it.fullId == "lucide:coffee" })
+        assertTrue(searchP1.hasMore)
+
+        val searchP2 = repo.browseIcons("coff", offset = searchP1.nextOffset!!, pageSize = 48)
+        assertFalse(searchP2.isError)
+        assertEquals(12, searchP2.items.size)
+        assertFalse(searchP2.hasMore)
+
+        val callsBeforeRepeat = pageSearches
+        val cachedSearchP1 = repo.browseIcons("coff", offset = 0, pageSize = 48)
+        assertTrue(cachedSearchP1.fromCache)
+        assertEquals(callsBeforeRepeat, pageSearches)
+
+        // 3. Partial Persian search ("مطال" -> "مطالعه" -> "book")
+        val persianSearch = repo.browseIcons("مطال", offset = 0, pageSize = 48)
+        assertFalse(persianSearch.isError)
+        assertTrue(persianSearch.items.isNotEmpty())
+
+        // 4. Unknown Persian query returns clean empty state
+        val unknownPersian = repo.browseIcons("ژژژژژ", offset = 0, pageSize = 48)
+        assertFalse(unknownPersian.isError)
+        assertTrue(unknownPersian.items.isEmpty())
+    }
 }

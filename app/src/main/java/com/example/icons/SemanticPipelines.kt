@@ -35,6 +35,7 @@ class PersianSemanticMapper(
                             token == normKw || tokenCompact == kwCompact -> 1.0
                             normKw.length >= 4 && token.startsWith(normKw) -> 0.85
                             token.length >= 4 && normKw.startsWith(token) -> 0.80
+                            token.length >= 3 && normKw.startsWith(token) -> 0.72
                             else -> 0.0
                         }
                         if (score > bestScore) bestScore = score

@@ -5,9 +5,29 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import java.util.concurrent.ConcurrentHashMap
 
+data class BrowseIconItem(
+    val fullId: String,
+    val prefix: String,
+    val name: String,
+    val displayLabel: String
+)
+
+data class IconBrowseResult(
+    val query: String,
+    val offset: Int,
+    val items: List<BrowseIconItem>,
+    val totalEstimated: Int,
+    val hasMore: Boolean,
+    val nextOffset: Int?,
+    val fromCache: Boolean,
+    val errorMessage: String? = null
+) {
+    val isError: Boolean get() = errorMessage != null
+}
+
 /**
- * Coordinates language detection, semantic dictionary lookup, remote Iconify API search,
- * offline semantic fallback, concept deduplication, ranking (max 6), and vector pre-caching.
+ * Coordinates language detection, semantic dictionary lookup, remote Iconify API search & catalog browsing,
+ * pagination, result caching, and vector pre-caching.
  */
 class IconSearchRepository(
     private val groupResolver: SemanticGroupResolver = SemanticGroupResolver(),
@@ -15,6 +35,8 @@ class IconSearchRepository(
     private val remoteDataSource: IconRemoteDataSource = IconifyApiClient()
 ) {
     private val searchCache = ConcurrentHashMap<String, CachedSearchEntry>()
+    private val collectionCache = ConcurrentHashMap<String, List<String>>()
+    private val browsePageCache = ConcurrentHashMap<String, IconBrowseResult>()
 
     private data class CachedSearchEntry(
         val recommendations: List<IconRecommendation>,
@@ -98,7 +120,7 @@ class IconSearchRepository(
         // 6. Pre-fetch & cache missing SVG vectors for selected recommendations in background/batched call
         val isOfflineFallback = !anyNetworkHits && ranked.isNotEmpty()
         if (anyNetworkHits) {
-            prefetchMissingVectors(ranked)
+            prefetchVectorsByIds(ranked.map { it.fullId })
         }
 
         searchCache[cacheKey] = CachedSearchEntry(
@@ -115,6 +137,287 @@ class IconSearchRepository(
         )
     }
 
+    /**
+     * Fetches a paginated page of online Iconify icons for the "More" Icon Browser.
+     * - When [rawQuery] is blank: streams full online Iconify collections (lucide, tabler, material-symbols-light, mdi).
+     * - When [rawQuery] is non-blank: runs English, Persian, mixed, and partial-match search via Iconify API.
+     * - Caches successful pages and pre-fetches SVG vectors for visible grid rendering.
+     */
+    suspend fun browseIcons(
+        rawQuery: String,
+        offset: Int = 0,
+        pageSize: Int = DEFAULT_BROWSE_PAGE_SIZE
+    ): IconBrowseResult = coroutineScope {
+        val trimmed = rawQuery.trim()
+        val safeOffset = offset.coerceAtLeast(0)
+        val safePageSize = pageSize.coerceIn(12, 100)
+        val cacheKey = "${trimmed.lowercase()}|$safeOffset|$safePageSize"
+
+        browsePageCache[cacheKey]?.let { cached ->
+            // Ensure cached items still have their vectors cached in case disk/memory was evicted
+            prefetchVectorsByIds(cached.items.map { it.fullId })
+            return@coroutineScope cached.copy(fromCache = true)
+        }
+
+        val result = if (trimmed.isEmpty()) {
+            browseAllCatalog(offset = safeOffset, pageSize = safePageSize)
+        } else {
+            searchCatalog(query = trimmed, offset = safeOffset, pageSize = safePageSize)
+        }
+
+        if (!result.isError) {
+            browsePageCache[cacheKey] = result
+        }
+        result
+    }
+
+    private suspend fun browseAllCatalog(offset: Int, pageSize: Int): IconBrowseResult {
+        val prefixes = IconifyApiClient.BROWSE_PREFIXES
+        val targetEnd = offset + pageSize
+        val accumulated = LinkedHashSet<String>()
+        var lastError: Throwable? = null
+        var anyCollectionFetchedOrCached = false
+        var exhaustedAllPrefixes = true
+
+        for (prefix in prefixes) {
+            val existing = collectionCache[prefix]
+            val list = if (existing != null) {
+                anyCollectionFetchedOrCached = true
+                existing
+            } else {
+                val res = remoteDataSource.fetchCollectionIcons(prefix)
+                res.onFailure { lastError = it }
+                val fetched = res.getOrNull()
+                if (fetched != null) {
+                    anyCollectionFetchedOrCached = true
+                    if (fetched.isNotEmpty()) {
+                        collectionCache[prefix] = fetched
+                    }
+                    fetched
+                } else {
+                    exhaustedAllPrefixes = false
+                    break
+                }
+            }
+            accumulated.addAll(list)
+            if (accumulated.size > targetEnd) {
+                exhaustedAllPrefixes = false
+                break
+            }
+        }
+
+        val err = lastError
+        if (err != null && accumulated.size <= offset) {
+            return IconBrowseResult(
+                query = "",
+                offset = offset,
+                items = emptyList(),
+                totalEstimated = accumulated.size,
+                hasMore = false,
+                nextOffset = null,
+                fromCache = false,
+                errorMessage = err.localizedMessage?.takeIf { it.isNotBlank() }
+                    ?: "Couldn't load icons online. Please check your connection."
+            )
+        }
+
+        // If the remote source doesn't implement /collection (e.g., minimal test fake) and returned empty,
+        // gracefully fall back to /search pagination.
+        if (accumulated.isEmpty() && anyCollectionFetchedOrCached) {
+            val fallbackSearch = remoteDataSource.searchPage(
+                keyword = "icon",
+                limit = pageSize,
+                start = offset
+            )
+            return fallbackSearch.fold(
+                onSuccess = { page ->
+                    val items = page.icons.mapNotNull(::toBrowseItem)
+                    prefetchVectorsByIds(items.map { it.fullId })
+                    val hasMore = page.icons.size >= pageSize && page.icons.isNotEmpty()
+                    IconBrowseResult(
+                        query = "",
+                        offset = offset,
+                        items = items,
+                        totalEstimated = maxOf(page.total, offset + items.size),
+                        hasMore = hasMore,
+                        nextOffset = if (hasMore) offset + page.icons.size else null,
+                        fromCache = false
+                    )
+                },
+                onFailure = { err ->
+                    IconBrowseResult(
+                        query = "",
+                        offset = offset,
+                        items = emptyList(),
+                        totalEstimated = 0,
+                        hasMore = false,
+                        nextOffset = null,
+                        fromCache = false,
+                        errorMessage = err.localizedMessage?.takeIf { it.isNotBlank() }
+                            ?: "Couldn't load icons online. Please check your connection."
+                    )
+                }
+            )
+        }
+
+        val allList = accumulated.toList()
+        val sliceIds = if (offset >= allList.size) emptyList() else allList.drop(offset).take(pageSize)
+        val items = sliceIds.mapNotNull(::toBrowseItem)
+        prefetchVectorsByIds(items.map { it.fullId })
+
+        val nextOffset = offset + items.size
+        val hasMore = nextOffset < allList.size || !exhaustedAllPrefixes
+        return IconBrowseResult(
+            query = "",
+            offset = offset,
+            items = items,
+            totalEstimated = allList.size,
+            hasMore = hasMore && items.isNotEmpty(),
+            nextOffset = if (hasMore && items.isNotEmpty()) nextOffset else null,
+            fromCache = false
+        )
+    }
+
+    private suspend fun searchCatalog(query: String, offset: Int, pageSize: Int): IconBrowseResult = coroutineScope {
+        val expansion = groupResolver.resolve(query)
+        val orderedKeywords = buildBrowseSearchKeywords(query, expansion)
+        if (orderedKeywords.isEmpty()) {
+            return@coroutineScope IconBrowseResult(
+                query = query,
+                offset = offset,
+                items = emptyList(),
+                totalEstimated = 0,
+                hasMore = false,
+                nextOffset = null,
+                fromCache = false
+            )
+        }
+
+        val primaryKeyword = orderedKeywords.first()
+        if (offset == 0) {
+            val queriesToRun = orderedKeywords.take(4)
+            val results = queriesToRun.mapIndexed { idx, kw ->
+                async {
+                    val limit = if (idx == 0) pageSize else 24
+                    kw to remoteDataSource.searchPage(keyword = kw, limit = limit, start = 0)
+                }
+            }.awaitAll()
+
+            val successes = results.mapNotNull { (kw, res) -> res.getOrNull()?.let { kw to it } }
+            if (successes.isEmpty()) {
+                val err = results.firstNotNullOfOrNull { it.second.exceptionOrNull() }
+                return@coroutineScope IconBrowseResult(
+                    query = query,
+                    offset = 0,
+                    items = emptyList(),
+                    totalEstimated = 0,
+                    hasMore = false,
+                    nextOffset = null,
+                    fromCache = false,
+                    errorMessage = err?.localizedMessage?.takeIf { it.isNotBlank() }
+                        ?: "Search failed. Please check your internet connection."
+                )
+            }
+
+            val dedupedIds = LinkedHashSet<String>()
+            var primaryPage: IconSearchPage? = null
+            successes.forEach { (kw, page) ->
+                if (kw == primaryKeyword) primaryPage = page
+                page.icons.forEach { dedupedIds.add(it) }
+            }
+
+            // Boost with any partial substring matches from already-loaded online collection indexes
+            if (expansion.normalizedEnglishQuery.length >= 2) {
+                val tokens = expansion.normalizedEnglishQuery.split(' ').filter { it.length >= 2 }
+                collectionCache.values.forEach { cachedList ->
+                    var added = 0
+                    for (fullId in cachedList) {
+                        if (added >= 24) break
+                        val iconName = fullId.substringAfter(':')
+                        if (tokens.any { tok -> iconName.contains(tok, ignoreCase = true) }) {
+                            if (dedupedIds.add(fullId)) added++
+                        }
+                    }
+                }
+            }
+
+            val items = dedupedIds.mapNotNull(::toBrowseItem)
+            prefetchVectorsByIds(items.map { it.fullId })
+
+            val pPage = primaryPage
+            val canPaginatePrimary = pPage != null && pPage.icons.size >= pageSize
+            val totalEst = maxOf(items.size, pPage?.total ?: 0)
+            return@coroutineScope IconBrowseResult(
+                query = query,
+                offset = 0,
+                items = items,
+                totalEstimated = totalEst,
+                hasMore = canPaginatePrimary,
+                nextOffset = if (canPaginatePrimary) pPage.icons.size else null,
+                fromCache = false
+            )
+        } else {
+            val pageRes = remoteDataSource.searchPage(
+                keyword = primaryKeyword,
+                limit = pageSize,
+                start = offset
+            )
+            return@coroutineScope pageRes.fold(
+                onSuccess = { page ->
+                    val items = page.icons.distinct().mapNotNull(::toBrowseItem)
+                    prefetchVectorsByIds(items.map { it.fullId })
+                    val hasMore = page.icons.size >= pageSize && page.icons.isNotEmpty()
+                    IconBrowseResult(
+                        query = query,
+                        offset = offset,
+                        items = items,
+                        totalEstimated = maxOf(page.total, offset + items.size),
+                        hasMore = hasMore,
+                        nextOffset = if (hasMore) offset + page.icons.size else null,
+                        fromCache = false
+                    )
+                },
+                onFailure = { err ->
+                    IconBrowseResult(
+                        query = query,
+                        offset = offset,
+                        items = emptyList(),
+                        totalEstimated = offset,
+                        hasMore = false,
+                        nextOffset = null,
+                        fromCache = false,
+                        errorMessage = err.localizedMessage?.takeIf { it.isNotBlank() }
+                            ?: "Couldn't load more icons."
+                    )
+                }
+            )
+        }
+    }
+
+    private fun buildBrowseSearchKeywords(
+        rawQuery: String,
+        expansion: SemanticExpansionResult
+    ): List<String> {
+        val result = LinkedHashSet<String>()
+        if (expansion.detectedLanguage != DetectedLanguage.PERSIAN) {
+            val eng = expansion.normalizedEnglishQuery
+            if (eng.isNotBlank()) {
+                result.add(eng)
+                eng.split(' ').filter { it.length >= 2 }.forEach { result.add(it) }
+            } else {
+                val ascii = rawQuery.lowercase().replace(Regex("[^a-z0-9\\s-]"), " ").trim()
+                if (ascii.isNotEmpty()) result.add(ascii)
+            }
+        }
+        expansion.searchKeywords.forEach { if (it.isNotBlank()) result.add(it) }
+        expansion.conceptTerms.forEach { term ->
+            term.iconifyQueries.forEach { q ->
+                if (q.isNotBlank()) result.add(q)
+            }
+        }
+        return result.toList()
+    }
+
     suspend fun ensureVectorCached(fullIconId: String) {
         val cleanId = fullIconId.removePrefix("iconify:")
         if (IconVectorCache.contains(cleanId)) return
@@ -126,9 +429,10 @@ class IconSearchRepository(
         }
     }
 
-    private suspend fun prefetchMissingVectors(recommendations: List<IconRecommendation>) = coroutineScope {
-        val missingByPrefix = recommendations
-            .map { it.fullId }
+    private suspend fun prefetchVectorsByIds(fullIds: List<String>) = coroutineScope {
+        val missingByPrefix = fullIds
+            .map { it.removePrefix("iconify:") }
+            .distinct()
             .filter { !IconVectorCache.contains(it) }
             .mapNotNull { full ->
                 val p = full.split(':')
@@ -136,14 +440,39 @@ class IconSearchRepository(
             }
             .groupBy({ it.first }, { it.second })
 
-        missingByPrefix.map { (prefix, names) ->
-            async {
-                val vectors = remoteDataSource.fetchVectors(prefix, names.distinct())
-                vectors.forEach { (id, rec) ->
-                    IconVectorCache.putRaw(id, rec.width, rec.height, rec.body)
+        missingByPrefix.flatMap { (prefix, names) ->
+            names.distinct().chunked(VECTOR_BATCH_SIZE).map { chunk ->
+                async {
+                    val vectors = remoteDataSource.fetchVectors(prefix, chunk)
+                    vectors.forEach { (id, rec) ->
+                        IconVectorCache.putRaw(id, rec.width, rec.height, rec.body)
+                    }
                 }
             }
         }.awaitAll()
+    }
+
+    private fun toBrowseItem(fullId: String): BrowseIconItem? {
+        val clean = fullId.removePrefix("iconify:")
+        val idx = clean.indexOf(':')
+        if (idx <= 0 || idx >= clean.lastIndex) return null
+        val prefix = clean.substring(0, idx)
+        val name = clean.substring(idx + 1)
+        return BrowseIconItem(
+            fullId = clean,
+            prefix = prefix,
+            name = name,
+            displayLabel = formatBrowseLabel(name)
+        )
+    }
+
+    private fun formatBrowseLabel(name: String): String {
+        return name.split('-', '_')
+            .filter { it.isNotBlank() }
+            .joinToString(" ") { part ->
+                part.replaceFirstChar { ch -> ch.uppercaseChar() }
+            }
+            .ifBlank { name }
     }
 
     private fun collectCuratedCandidates(expansion: SemanticExpansionResult): List<CandidateIcon> {
@@ -183,5 +512,10 @@ class IconSearchRepository(
         return dictionary
             .flatMap { it.candidateConcepts }
             .firstOrNull { it.conceptRoot == term.conceptRoot }
+    }
+
+    companion object {
+        const val DEFAULT_BROWSE_PAGE_SIZE = 48
+        private const val VECTOR_BATCH_SIZE = 30
     }
 }

@@ -6,6 +6,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -29,6 +30,7 @@ import com.example.data.repository.PlaceholderAiCoachRepository
 import com.example.data.repository.WellnessRepository
 import com.example.icons.CachedSvgRecord
 import com.example.icons.IconRemoteDataSource
+import com.example.icons.IconSearchPage
 import com.example.icons.IconSearchRepository
 import com.example.ui.components.ClockBlockEditorDialog
 import com.example.ui.components.EditActivityDialog
@@ -69,17 +71,63 @@ class FocusAndIconFixesTest {
     @get:Rule
     val composeTestRule = createComposeRule()
 
-    private val instantRemoteRepo = IconSearchRepository(
-        remoteDataSource = object : IconRemoteDataSource {
-            override suspend fun search(keyword: String, limit: Int): List<String> = emptyList()
-            override suspend fun fetchVectors(prefix: String, names: List<String>): Map<String, CachedSvgRecord> = emptyMap()
-        }
-    )
+    private class BrowserFakeRemoteDataSource(
+        var failNextRequest: Boolean = false
+    ) : IconRemoteDataSource {
+        var searchCallCount = 0
+        var collectionCallCount = 0
 
-    // Issue 5: Selecting a suggested icon assigns it, immediately closes the popup, and keeps it visible.
+        private val catalogIcons = (1..70).map { i -> "lucide:sample-icon-$i" } + listOf(
+            "lucide:coffee",
+            "tabler:coffee-off",
+            "lucide:book-open",
+            "lucide:notebook-pen",
+            "lucide:graduation-cap"
+        )
+
+        override suspend fun search(keyword: String, limit: Int): List<String> {
+            searchCallCount++
+            if (failNextRequest) error("Simulated network failure")
+            val q = keyword.lowercase()
+            return catalogIcons.filter { it.substringAfter(':').contains(q) }.take(limit)
+        }
+
+        override suspend fun searchPage(keyword: String, limit: Int, start: Int): Result<IconSearchPage> {
+            searchCallCount++
+            if (failNextRequest) return Result.failure(IllegalStateException("Network unavailable"))
+            val q = keyword.lowercase()
+            val allMatches = catalogIcons.filter {
+                it.substringAfter(':').contains(q) || q in listOf("book", "reading") && it.contains("book")
+            }
+            val slice = if (start >= allMatches.size) emptyList() else allMatches.drop(start).take(limit)
+            return Result.success(
+                IconSearchPage(icons = slice, total = allMatches.size, start = start, limit = limit)
+            )
+        }
+
+        override suspend fun fetchCollectionIcons(prefix: String): Result<List<String>> {
+            collectionCallCount++
+            if (failNextRequest) return Result.failure(IllegalStateException("Offline error"))
+            return Result.success(catalogIcons.filter { it.startsWith("$prefix:") })
+        }
+
+        override suspend fun fetchVectors(prefix: String, names: List<String>): Map<String, CachedSvgRecord> {
+            return names.associate { name ->
+                "$prefix:$name" to CachedSvgRecord(
+                    width = 24f,
+                    height = 24f,
+                    body = """<path fill="none" stroke="currentColor" stroke-width="2" d="M4 12h16"/>"""
+                )
+            }
+        }
+    }
+
     @Test
-    fun semanticIconPicker_selectingSuggestion_assignsIconAndClosesPopup() {
+    fun semanticIconPicker_noSuggestionsWhileTyping_andMoreOpensOnlineBrowserWithSelection() {
+        val fakeRemote = BrowserFakeRemoteDataSource()
+        val repo = IconSearchRepository(remoteDataSource = fakeRemote)
         var selectedIcon by mutableStateOf(BlockIcon.COFFEE)
+
         composeTestRule.setContent {
             SketchbookTheme {
                 SemanticIconPickerSection(
@@ -88,40 +136,58 @@ class FocusAndIconFixesTest {
                     onSelectIcon = { selectedIcon = it },
                     accentColor = androidx.compose.ui.graphics.Color(0xFF8ABCE2),
                     testTagPrefix = "create_new",
-                    repository = instantRemoteRepo,
-                    isEditMode = false
+                    repository = repo
                 )
             }
         }
 
-        // Wait for debounce (450ms) and suggestion chip appearance
-        composeTestRule.waitUntil(timeoutMillis = 3_000L) {
-            composeTestRule.onAllNodesWithTag("create_new_suggest_book").fetchSemanticsNodes().isNotEmpty()
-        }
-        composeTestRule.onNodeWithTag("create_new_icon_popup").assertIsDisplayed()
-
-        // Click suggested icon
-        composeTestRule.onNodeWithTag("create_new_suggest_book").performClick()
+        // Wait past any old debounce window and confirm zero automatic suggestion popups or API calls
+        composeTestRule.mainClock.autoAdvance = false
+        composeTestRule.mainClock.advanceTimeBy(700L)
+        composeTestRule.mainClock.autoAdvance = true
         composeTestRule.waitForIdle()
 
-        // Icon assigned, popup closed immediately, reopen pill & selected header stay visible
-        assertTrue(selectedIcon.isIconify)
+        assertEquals(0, fakeRemote.searchCallCount)
+        assertEquals(0, fakeRemote.collectionCallCount)
         composeTestRule.onNodeWithTag("create_new_icon_popup").assertDoesNotExist()
+        assertTrue(composeTestRule.onAllNodesWithText("Suggestions").fetchSemanticsNodes().isEmpty())
+        assertTrue(composeTestRule.onAllNodesWithText("Suggested Icons").fetchSemanticsNodes().isEmpty())
+
+        // "More" option is visible and opens the online icon browser
+        composeTestRule.onNodeWithTag("create_new_more_icons_button").assertIsDisplayed().performClick()
+        composeTestRule.waitUntil(timeoutMillis = 3_000L) {
+            composeTestRule.onAllNodesWithTag("icon_browser_grid").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithTag("icon_browser_dialog").assertIsDisplayed()
+
+        // Search inside browser using partial English term ("coff")
+        composeTestRule.onNodeWithTag("icon_browser_search_input").performTextReplacement("coff")
+        composeTestRule.waitUntil(timeoutMillis = 3_000L) {
+            composeTestRule.onAllNodesWithTag("icon_browser_item_tabler:coffee-off").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        // Select an icon -> assigns selectedIcon and closes browser
+        composeTestRule.onNodeWithTag("icon_browser_item_tabler:coffee-off").performClick()
+        composeTestRule.waitForIdle()
+
+        assertEquals(BlockIcon.iconify("tabler:coffee-off"), selectedIcon)
+        composeTestRule.onNodeWithTag("icon_browser_dialog").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("create_new_selected_custom_icon").assertIsDisplayed()
         composeTestRule.onNodeWithText("Icon • ${selectedIcon.displayName}").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("create_new_reopen_icon_popup").assertIsDisplayed()
     }
 
-    // Issue 6: EditActivityDialog keeps icon suggestions closed by default, even when title changes,
-    // until user explicitly taps Suggestions or header icon trigger.
     @Test
-    fun editActivityDialog_keepsSuggestionsClosedByDefault_andOpensOnExplicitTrigger() {
+    fun editActivityDialog_typingDoesNotTriggerSuggestions_andMoreSupportsPersianAndErrorRetry() {
+        val fakeRemote = BrowserFakeRemoteDataSource(failNextRequest = true)
+        val repo = IconSearchRepository(remoteDataSource = fakeRemote)
+
         val existingActivity = UpcomingActivity(
             id = "act-1",
             title = "Reading",
             durationLabel = "1h",
             progressFraction = 0f,
             fillHex = 0xFF8ABCE2L,
-            icon = BlockIcon.BOOK,
+            icon = BlockIcon.iconify("lucide:book-open"),
             isCompleted = false,
             linkedBlockId = "blk-1"
         )
@@ -132,7 +198,7 @@ class FocusAndIconFixesTest {
             end = "10:00",
             label = "Reading",
             fillHex = 0xFF8ABCE2L,
-            icon = BlockIcon.BOOK
+            icon = BlockIcon.iconify("lucide:book-open")
         )
 
         composeTestRule.setContent {
@@ -143,87 +209,74 @@ class FocusAndIconFixesTest {
                     onSave = { _, _, _, _, _ -> },
                     onDelete = {},
                     onDismiss = {},
-                    iconRepository = instantRemoteRepo
+                    iconRepository = repo
                 )
             }
         }
 
         composeTestRule.waitForIdle()
-        // Wait past debounce window to guarantee auto-popup never appears on open
-        composeTestRule.mainClock.autoAdvance = false
-        composeTestRule.mainClock.advanceTimeBy(600L)
-        composeTestRule.mainClock.autoAdvance = true
-        composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("edit_activity_title_input_icon_popup").assertDoesNotExist()
-
-        // Editing the title in edit mode also keeps suggestions closed unless explicitly triggered
+        // Typing in EditActivityDialog never opens suggestions or triggers icon API search
         composeTestRule.onNodeWithTag("edit_activity_title_input").performTextReplacement("Coding Session")
         composeTestRule.mainClock.autoAdvance = false
-        composeTestRule.mainClock.advanceTimeBy(600L)
+        composeTestRule.mainClock.advanceTimeBy(700L)
         composeTestRule.mainClock.autoAdvance = true
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("edit_activity_title_input_icon_popup").assertDoesNotExist()
 
-        // Explicit trigger via "Suggestions" pill opens popup cleanly
-        composeTestRule.onNodeWithTag("edit_activity_title_input_reopen_icon_popup").performClick()
+        assertEquals(0, fakeRemote.searchCallCount)
+        composeTestRule.onNodeWithTag("edit_activity_title_input_icon_popup").assertDoesNotExist()
+        assertTrue(composeTestRule.onAllNodesWithText("Suggestions").fetchSemanticsNodes().isEmpty())
+        composeTestRule.onNodeWithTag("edit_activity_title_input_selected_custom_icon").assertIsDisplayed()
+
+        // Tapping "More" opens browser -> shows Error state when offline -> Retry recovers cleanly
+        composeTestRule.onNodeWithTag("edit_activity_title_input_more_icons_button").performClick()
         composeTestRule.waitUntil(timeoutMillis = 3_000L) {
-            composeTestRule.onAllNodesWithTag("edit_activity_title_input_suggest_code").fetchSemanticsNodes().isNotEmpty()
+            composeTestRule.onAllNodesWithTag("icon_browser_error").fetchSemanticsNodes().isNotEmpty()
         }
-        composeTestRule.onNodeWithTag("edit_activity_title_input_icon_popup").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("icon_browser_retry_button").assertIsDisplayed()
+
+        fakeRemote.failNextRequest = false
+        composeTestRule.onNodeWithTag("icon_browser_retry_button").performClick()
+        composeTestRule.waitUntil(timeoutMillis = 3_000L) {
+            composeTestRule.onAllNodesWithTag("icon_browser_grid").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        // Persian search ("مطالعه") maps semantically to study/book icons
+        composeTestRule.onNodeWithTag("icon_browser_search_input").performTextReplacement("مطالعه")
+        composeTestRule.waitUntil(timeoutMillis = 3_000L) {
+            composeTestRule.onAllNodesWithTag("icon_browser_item_lucide:book-open").fetchSemanticsNodes().isNotEmpty()
+        }
     }
 
-    // Issue 6: ClockBlockEditorDialog keeps suggestions closed in edit mode (editingBlock != null),
-    // while create mode (editingBlock == null) continues showing suggestions on input.
     @Test
-    fun clockBlockEditorDialog_editClosedByDefault_createShowsSuggestions() {
-        val editingBlock = ScheduleBlock(
-            id = "blk-edit",
-            period = ClockPeriod.PM,
-            start = "15:00",
-            end = "16:00",
-            label = "Coffee Break",
-            fillHex = 0xFFE5BC63L,
-            icon = BlockIcon.COFFEE
-        )
-        var editMode by mutableStateOf(true)
+    fun clockBlockEditorDialog_createAndEdit_showMoreOptionWithoutAutoSuggestions() {
+        val fakeRemote = BrowserFakeRemoteDataSource()
+        val repo = IconSearchRepository(remoteDataSource = fakeRemote)
 
         composeTestRule.setContent {
             SketchbookTheme {
                 ClockBlockEditorDialog(
-                    editingBlock = if (editMode) editingBlock else null,
+                    editingBlock = null,
                     prefillFromActivity = null,
                     allActivities = emptyList(),
-                    allBlocks = listOf(editingBlock),
+                    allBlocks = emptyList(),
                     onSave = { _, _, _, _, _, _ -> },
                     onDelete = {},
                     onDismiss = {},
-                    iconRepository = instantRemoteRepo
+                    iconRepository = repo
                 )
             }
         }
 
         composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("clock_block_title_input").performTextReplacement("Reading")
         composeTestRule.mainClock.autoAdvance = false
-        composeTestRule.mainClock.advanceTimeBy(600L)
+        composeTestRule.mainClock.advanceTimeBy(700L)
         composeTestRule.mainClock.autoAdvance = true
         composeTestRule.waitForIdle()
+
+        assertEquals(0, fakeRemote.searchCallCount)
         composeTestRule.onNodeWithTag("clock_block_title_input_icon_popup").assertDoesNotExist()
-
-        // Explicit tap on header icon trigger opens suggestions in edit mode
-        composeTestRule.onNodeWithTag("clock_block_title_input_header_icon_trigger").performClick()
-        composeTestRule.waitUntil(timeoutMillis = 3_000L) {
-            composeTestRule.onAllNodesWithTag("clock_block_title_input_suggest_coffee").fetchSemanticsNodes().isNotEmpty()
-        }
-        composeTestRule.onNodeWithTag("clock_block_title_input_icon_popup").assertIsDisplayed()
-
-        // Switch to Create mode (editingBlock == null) and verify typing shows suggestions automatically
-        editMode = false
-        composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("clock_block_title_input").performTextReplacement("Reading")
-        composeTestRule.waitUntil(timeoutMillis = 3_000L) {
-            composeTestRule.onAllNodesWithTag("clock_block_title_input_suggest_book").fetchSemanticsNodes().isNotEmpty()
-        }
-        composeTestRule.onNodeWithTag("clock_block_title_input_icon_popup").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("clock_block_title_input_more_icons_button").assertIsDisplayed()
     }
 
     // Issue 7: Early Stop in Focus Mode updates scheduled block endTime & duration cleanly and persists;

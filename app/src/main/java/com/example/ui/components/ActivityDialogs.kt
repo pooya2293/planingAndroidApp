@@ -306,7 +306,6 @@ private fun ScheduleEditorModal(
     }
     var selectedColor by remember(headerTitle, initialColor) { mutableLongStateOf(initialColor) }
     var selectedIcon by remember(headerTitle, initialIcon) { mutableStateOf(initialIcon) }
-    var manualSuggestionTriggerCount by remember(headerTitle, initialTitle) { mutableIntStateOf(0) }
 
     LaunchedEffect(pickedGoalActivity?.id) {
         val gAct = pickedGoalActivity ?: return@LaunchedEffect
@@ -354,13 +353,9 @@ private fun ScheduleEditorModal(
                     Box(
                         modifier = Modifier
                             .size(40.dp)
-                            .testTag("${titleTag}_header_icon_trigger")
                             .clip(CircleShape)
                             .background(Color(selectedColor).copy(alpha = 0.28f))
-                            .border(1.dp, SoftBorderBlue, CircleShape)
-                            .clickable(enabled = title.trim().length >= 2) {
-                                manualSuggestionTriggerCount++
-                            },
+                            .border(1.dp, SoftBorderBlue, CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
                         SketchBlockIconView(icon = selectedIcon, size = 20.dp, tint = InkNavy)
@@ -499,14 +494,11 @@ private fun ScheduleEditorModal(
                     }
 
                     SemanticIconPickerSection(
-                        queryText = title,
                         selectedIcon = selectedIcon,
                         onSelectIcon = { selectedIcon = it },
                         accentColor = Color(selectedColor),
                         testTagPrefix = titleTag,
-                        repository = iconRepository,
-                        isEditMode = isEditMode,
-                        triggerOpenSignal = manualSuggestionTriggerCount
+                        repository = iconRepository
                     )
                 }
 

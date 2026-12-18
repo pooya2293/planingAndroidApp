@@ -13,7 +13,23 @@ import java.util.concurrent.TimeUnit
 
 data class IconifySearchResponse(
     @Json(name = "icons") val icons: List<String> = emptyList(),
-    @Json(name = "total") val total: Int = 0
+    @Json(name = "total") val total: Int = 0,
+    @Json(name = "limit") val limit: Int = 0,
+    @Json(name = "start") val start: Int = 0
+)
+
+data class IconifyCollectionIndexResponse(
+    @Json(name = "prefix") val prefix: String = "",
+    @Json(name = "total") val total: Int = 0,
+    @Json(name = "uncategorized") val uncategorized: List<String> = emptyList(),
+    @Json(name = "categories") val categories: Map<String, List<String>> = emptyMap()
+)
+
+data class IconSearchPage(
+    val icons: List<String>,
+    val total: Int,
+    val start: Int,
+    val limit: Int
 )
 
 data class IconifyIconItemDto(
@@ -34,8 +50,14 @@ interface IconifyRetrofitService {
     suspend fun searchIcons(
         @Query("query") query: String,
         @Query("prefixes") prefixes: String = "lucide,tabler,material-symbols-light,mdi",
-        @Query("limit") limit: Int = 24
+        @Query("limit") limit: Int = 48,
+        @Query("start") start: Int = 0
     ): IconifySearchResponse
+
+    @GET("collection")
+    suspend fun fetchCollectionIndex(
+        @Query("prefix") prefix: String
+    ): IconifyCollectionIndexResponse
 
     @GET("{prefix}.json")
     suspend fun fetchIconVectors(
@@ -47,6 +69,22 @@ interface IconifyRetrofitService {
 interface IconRemoteDataSource {
     suspend fun search(keyword: String, limit: Int = 24): List<String>
     suspend fun fetchVectors(prefix: String, names: List<String>): Map<String, CachedSvgRecord>
+
+    suspend fun searchPage(keyword: String, limit: Int = 48, start: Int = 0): Result<IconSearchPage> {
+        return try {
+            val list = search(keyword, start + limit)
+            val slice = if (start >= list.size) emptyList() else list.drop(start).take(limit)
+            Result.success(IconSearchPage(icons = slice, total = list.size, start = start, limit = limit))
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
+    suspend fun fetchCollectionIcons(prefix: String): Result<List<String>> {
+        return Result.success(emptyList())
+    }
 }
 
 class IconifyApiClient(
@@ -54,18 +92,53 @@ class IconifyApiClient(
 ) : IconRemoteDataSource {
 
     override suspend fun search(keyword: String, limit: Int): List<String> {
-        return runCatching {
-            service.searchIcons(
+        return searchPage(keyword = keyword, limit = limit, start = 0)
+            .map { it.icons }
+            .getOrDefault(emptyList())
+    }
+
+    override suspend fun searchPage(keyword: String, limit: Int, start: Int): Result<IconSearchPage> {
+        return try {
+            val res = service.searchIcons(
                 query = keyword,
                 prefixes = PREFERRED_PREFIXES,
-                limit = limit
-            ).icons
-        }.getOrDefault(emptyList())
+                limit = limit,
+                start = start
+            )
+            Result.success(
+                IconSearchPage(
+                    icons = res.icons,
+                    total = res.total,
+                    start = res.start,
+                    limit = limit
+                )
+            )
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
+    override suspend fun fetchCollectionIcons(prefix: String): Result<List<String>> {
+        return try {
+            val res = service.fetchCollectionIndex(prefix)
+            val names = LinkedHashSet<String>(res.uncategorized.size + 256)
+            res.uncategorized.forEach { if (it.isNotBlank()) names.add("$prefix:$it") }
+            res.categories.values.forEach { catList ->
+                catList.forEach { if (it.isNotBlank()) names.add("$prefix:$it") }
+            }
+            Result.success(names.toList())
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
     }
 
     override suspend fun fetchVectors(prefix: String, names: List<String>): Map<String, CachedSvgRecord> {
         if (names.isEmpty()) return emptyMap()
-        return runCatching {
+        return try {
             val res = service.fetchIconVectors(
                 prefix = prefix,
                 iconsCommaSeparated = names.joinToString(",")
@@ -82,17 +155,22 @@ class IconifyApiClient(
                     )
                 }
             }.toMap()
-        }.getOrDefault(emptyMap())
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            emptyMap()
+        }
     }
 
     companion object {
         const val BASE_URL = "https://api.iconify.design/"
         const val PREFERRED_PREFIXES = "lucide,tabler,material-symbols-light,mdi"
+        val BROWSE_PREFIXES = listOf("lucide", "tabler", "material-symbols-light", "mdi")
 
         private fun defaultService(): IconifyRetrofitService {
             val client = OkHttpClient.Builder()
-                .connectTimeout(4, TimeUnit.SECONDS)
-                .readTimeout(5, TimeUnit.SECONDS)
+                .connectTimeout(6, TimeUnit.SECONDS)
+                .readTimeout(8, TimeUnit.SECONDS)
                 .build()
             val moshi = Moshi.Builder()
                 .addLast(KotlinJsonAdapterFactory())
