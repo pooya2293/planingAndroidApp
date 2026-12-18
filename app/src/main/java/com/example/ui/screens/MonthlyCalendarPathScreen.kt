@@ -79,6 +79,7 @@ import com.example.ui.theme.PastelPeriwinkle
 import com.example.ui.theme.SoftBorderBlue
 import com.example.ui.theme.SurfaceContainer
 import com.example.ui.theme.SurfaceLow
+import com.example.ui.theme.OnInkNavy
 import com.example.ui.viewmodel.WellnessUiState
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.mapNotNull
@@ -674,7 +675,7 @@ private fun NewYearContinuationCard(
             Button(
                 onClick = onContinue,
                 shape = CircleShape,
-                colors = ButtonDefaults.buttonColors(containerColor = InkNavy, contentColor = Color.White),
+                colors = ButtonDefaults.buttonColors(containerColor = InkNavy, contentColor = OnInkNavy),
                 modifier = Modifier.testTag("continue_new_year_button")
             ) {
                 Text(

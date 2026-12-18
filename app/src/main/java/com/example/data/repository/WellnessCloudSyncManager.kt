@@ -8,9 +8,13 @@ import com.example.data.local.GoalEntity
 import com.example.data.local.GoalNodeEntity
 import com.example.data.local.GoalSeedStateEntity
 import com.example.data.local.GoalTreeDao
+import com.example.data.local.InMemorySyncOutboxDao
 import com.example.data.local.LegacyMigrationStateEntity
+import com.example.data.local.PendingSyncEntityType
+import com.example.data.local.PendingSyncOperation
 import com.example.data.local.ScheduleBlockEntity
 import com.example.data.local.ScheduledActivityEntity
+import com.example.data.local.SyncOutboxDao
 import com.example.data.local.UpcomingActivityEntity
 import com.example.data.local.WellnessDao
 import kotlinx.coroutines.CancellationException
@@ -20,17 +24,20 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 private const val TAG = "WellnessCloudSync"
 
 /**
  * Coordinates UID-isolated Cloud Firestore synchronization, initial server-first seeding checks,
- * real-time multi-device reconciliation into Room cache, and explicit ownership-verified migration
- * of legacy unowned (`ownerKey = "default"`) local data.
+ * real-time multi-device reconciliation into Room cache, explicit ownership-verified migration
+ * of legacy unowned (`ownerKey = "default"`) local data, and durable outbox-backed manual sync.
  */
 internal class WellnessCloudSyncManager(
     private val dao: WellnessDao,
     private val goalDao: GoalTreeDao,
+    private val syncOutboxDao: SyncOutboxDao = InMemorySyncOutboxDao(),
     private val ownerKey: String,
     private val firebaseUid: String?,
     private val remote: FirestoreWellnessDataSource,
@@ -39,8 +46,28 @@ internal class WellnessCloudSyncManager(
 ) {
     private var listenerJobs: List<Job> = emptyList()
     private var pendingLegacyLocalOwnerKey: String? = legacyLocalOwnerKey
+    private val importMutex = Mutex()
     private val hasRemote: Boolean
         get() = remote.isEnabled && !firebaseUid.isNullOrBlank()
+
+    private val outboxCoordinator = SyncOutboxCoordinator(
+        dao = dao,
+        goalDao = goalDao,
+        syncOutboxDao = syncOutboxDao,
+        ownerKey = ownerKey,
+        firebaseUid = firebaseUid,
+        remote = remote
+    )
+
+    fun observeManualSyncUiState(): Flow<ManualSyncUiState> =
+        outboxCoordinator.observeManualSyncUiState()
+
+    suspend fun syncPendingChangesNow(): Result<Unit> =
+        outboxCoordinator.syncPendingChangesNow()
+
+    fun clearManualSyncSuccess() {
+        outboxCoordinator.clearJustSyncedSuccess()
+    }
 
     fun stop() {
         listenerJobs.forEach { it.cancel() }
@@ -162,14 +189,13 @@ internal class WellnessCloudSyncManager(
                 goalDao.upsertGoalNodes(defaultNodes)
                 goalDao.markDefaultGoalsSeeded(GoalSeedStateEntity(ownerKey, System.currentTimeMillis()))
                 onGoalTreeMarkedSeeded()
-                remote.upsertGoalNodes(uid, defaultNodes).onFailure { reportError(it) }
+                pushGoalNodes(defaultNodes)
                 val metrics = dao.getMetricsOnce(ownerKey) ?: defaultMetricsFactory().also { dao.upsertMetrics(it) }
-                remote.upsertSettings(
-                    uid = uid,
+                pushSettings(
                     metrics = metrics,
-                    defaultGoalTreeSeeded = true,
-                    defaultScheduleSeeded = bundle.settings?.defaultScheduleSeeded ?: true
-                ).onFailure { reportError(it) }
+                    defaultGoalTreeSeededOverride = true,
+                    defaultScheduleSeededOverride = bundle.settings?.defaultScheduleSeeded ?: true
+                )
             }
 
             return
@@ -220,29 +246,28 @@ internal class WellnessCloudSyncManager(
             }
         }
 
-        remote.upsertGoals(uid, goalsToSave).onFailure { reportError(it) }
-        remote.upsertDayMetrics(uid, dayMetricsToSave).onFailure { reportError(it) }
+        pushGoals(goalsToSave)
+        pushDayMetricsList(dayMetricsToSave)
         if (blocksToSave.isNotEmpty()) {
-            remote.upsertScheduleBlocks(uid, blocksToSave).onFailure { reportError(it) }
+            pushScheduleBlocks(blocksToSave)
         }
         if (upcomingToSave.isNotEmpty()) {
-            remote.upsertUpcomingActivities(uid, upcomingToSave).onFailure { reportError(it) }
+            pushUpcomingActivities(upcomingToSave)
         }
         if (nodesToSave.isNotEmpty()) {
-            remote.upsertGoalNodes(uid, nodesToSave).onFailure { reportError(it) }
+            pushGoalNodes(nodesToSave)
         }
         if (existingGoalActs.isNotEmpty()) {
-            remote.upsertGoalActivities(uid, existingGoalActs).onFailure { reportError(it) }
+            pushGoalActivities(existingGoalActs)
         }
         if (existingScheduled.isNotEmpty()) {
-            remote.upsertScheduledActivities(uid, existingScheduled).onFailure { reportError(it) }
+            pushScheduledActivities(existingScheduled)
         }
-        remote.upsertSettings(
-            uid = uid,
+        pushSettings(
             metrics = metricsToSave,
-            defaultGoalTreeSeeded = true,
-            defaultScheduleSeeded = hadOwnedLocalData || blocksToSave.isNotEmpty()
-        ).onFailure { reportError(it) }
+            defaultGoalTreeSeededOverride = true,
+            defaultScheduleSeededOverride = hadOwnedLocalData || blocksToSave.isNotEmpty()
+        )
     }
 
     private enum class LocalMigrationResult {
@@ -403,45 +428,7 @@ internal class WellnessCloudSyncManager(
                 remote.observeSettings(uid).collect { batch ->
                     val settings = batch.items.firstOrNull { it.id == "main" } ?: batch.items.firstOrNull()
                     if (settings != null) {
-                        val current = dao.getMetricsOnce(ownerKey)
-                        val updated = (current ?: DailyMetricsEntity(
-                            id = 1,
-                            calories = 0,
-                            proteinGrams = 0,
-                            waterLiters = 0f,
-                            waterMaxLiters = settings.waterMaxLiters.toFloat(),
-                            caffeineCount = 0,
-                            caffeineMax = settings.caffeineMax,
-                            cigCount = 0,
-                            cigMax = settings.cigMax,
-                            streakDays = settings.streakDays,
-                            earnedUsd = settings.earnedUsd,
-                            bedtimeMins = settings.bedtimeMins,
-                            locationName = settings.locationName,
-                            activeQuickLogIdsCsv = "cig,caffeine,water",
-                            habitCountsCsv = "",
-                            weeklyHolidaysCsv = settings.weeklyHolidaysCsv,
-                            streakDailyRequirement = settings.streakDailyRequirement,
-                            ownerKey = ownerKey
-                        )).copy(
-                            streakDays = settings.streakDays,
-                            earnedUsd = settings.earnedUsd,
-                            bedtimeMins = settings.bedtimeMins,
-                            locationName = settings.locationName,
-                            weeklyHolidaysCsv = settings.weeklyHolidaysCsv,
-                            streakDailyRequirement = settings.streakDailyRequirement,
-                            waterMaxLiters = settings.waterMaxLiters.toFloat(),
-                            caffeineMax = settings.caffeineMax,
-                            cigMax = settings.cigMax,
-                            ownerKey = ownerKey
-                        )
-                        if (current != updated) {
-                            dao.upsertMetrics(updated)
-                        }
-                        if (settings.defaultGoalTreeSeeded) {
-                            goalDao.markDefaultGoalsSeeded(GoalSeedStateEntity(ownerKey, System.currentTimeMillis()))
-                            onGoalTreeMarkedSeeded()
-                        }
+                        reconcileSettings(settings, onGoalTreeMarkedSeeded)
                     }
                 }
             }.onFailure { if (it !is CancellationException) reportError(it) }
@@ -510,7 +497,48 @@ internal class WellnessCloudSyncManager(
         bundle: RemoteWellnessInitialBundle,
         onGoalTreeMarkedSeeded: () -> Unit
     ) {
+        val pendingByType = outboxCoordinator.getPendingIdsByType()
         bundle.settings?.let { settings ->
+            reconcileSettings(settings, onGoalTreeMarkedSeeded, pendingByType[PendingSyncEntityType.SETTINGS].orEmpty())
+        }
+        reconcileDayMetrics(
+            RemoteSnapshotBatch(bundle.dayMetrics, hasPendingWrites = false, isFromCache = bundle.isFromCache),
+            pendingByType[PendingSyncEntityType.DAY_METRICS].orEmpty()
+        )
+        reconcileScheduleBlocks(
+            RemoteSnapshotBatch(bundle.scheduleBlocks, hasPendingWrites = false, isFromCache = bundle.isFromCache),
+            pendingByType[PendingSyncEntityType.SCHEDULE_BLOCK].orEmpty()
+        )
+        reconcileUpcomingActivities(
+            RemoteSnapshotBatch(bundle.upcomingActivities, hasPendingWrites = false, isFromCache = bundle.isFromCache),
+            pendingByType[PendingSyncEntityType.UPCOMING_ACTIVITY].orEmpty()
+        )
+        reconcileGoals(
+            RemoteSnapshotBatch(bundle.goals, hasPendingWrites = false, isFromCache = bundle.isFromCache),
+            pendingByType[PendingSyncEntityType.GOAL].orEmpty()
+        )
+        reconcileGoalNodes(
+            RemoteSnapshotBatch(bundle.goalNodes, hasPendingWrites = false, isFromCache = bundle.isFromCache),
+            onGoalTreeMarkedSeeded,
+            pendingByType[PendingSyncEntityType.GOAL_NODE].orEmpty()
+        )
+        reconcileGoalActivities(
+            RemoteSnapshotBatch(bundle.goalActivities, hasPendingWrites = false, isFromCache = bundle.isFromCache),
+            pendingByType[PendingSyncEntityType.GOAL_ACTIVITY].orEmpty()
+        )
+        reconcileScheduledActivities(
+            RemoteSnapshotBatch(bundle.scheduledActivities, hasPendingWrites = false, isFromCache = bundle.isFromCache),
+            pendingByType[PendingSyncEntityType.SCHEDULED_ACTIVITY].orEmpty()
+        )
+    }
+
+    private suspend fun reconcileSettings(
+        settings: UserWellnessSettingsDoc,
+        onGoalTreeMarkedSeeded: () -> Unit,
+        pendingIdsOverride: Set<String>? = null
+    ) {
+        val pendingIds = pendingIdsOverride ?: outboxCoordinator.getPendingIdsByType()[PendingSyncEntityType.SETTINGS].orEmpty()
+        if ("main" !in pendingIds) {
             val current = dao.getMetricsOnce(ownerKey)
             val entity = (current ?: DailyMetricsEntity(
                 id = 1,
@@ -543,183 +571,336 @@ internal class WellnessCloudSyncManager(
                 cigMax = settings.cigMax,
                 ownerKey = ownerKey
             )
-            dao.upsertMetrics(entity)
-            if (settings.defaultGoalTreeSeeded) {
-                goalDao.markDefaultGoalsSeeded(GoalSeedStateEntity(ownerKey, System.currentTimeMillis()))
-                onGoalTreeMarkedSeeded()
+            if (current != entity) {
+                dao.upsertMetrics(entity)
             }
         }
-        reconcileDayMetrics(RemoteSnapshotBatch(bundle.dayMetrics, hasPendingWrites = false, isFromCache = bundle.isFromCache))
-        reconcileScheduleBlocks(RemoteSnapshotBatch(bundle.scheduleBlocks, hasPendingWrites = false, isFromCache = bundle.isFromCache))
-        reconcileUpcomingActivities(RemoteSnapshotBatch(bundle.upcomingActivities, hasPendingWrites = false, isFromCache = bundle.isFromCache))
-        reconcileGoals(RemoteSnapshotBatch(bundle.goals, hasPendingWrites = false, isFromCache = bundle.isFromCache))
-        reconcileGoalNodes(RemoteSnapshotBatch(bundle.goalNodes, hasPendingWrites = false, isFromCache = bundle.isFromCache), onGoalTreeMarkedSeeded)
-        reconcileGoalActivities(RemoteSnapshotBatch(bundle.goalActivities, hasPendingWrites = false, isFromCache = bundle.isFromCache))
-        reconcileScheduledActivities(RemoteSnapshotBatch(bundle.scheduledActivities, hasPendingWrites = false, isFromCache = bundle.isFromCache))
+        if (settings.defaultGoalTreeSeeded) {
+            goalDao.markDefaultGoalsSeeded(GoalSeedStateEntity(ownerKey, System.currentTimeMillis()))
+            onGoalTreeMarkedSeeded()
+        }
     }
 
-    private suspend fun reconcileDayMetrics(batch: RemoteSnapshotBatch<DayMetricsEntity>) {
+    private suspend fun reconcileDayMetrics(
+        batch: RemoteSnapshotBatch<DayMetricsEntity>,
+        pendingIdsOverride: Set<String>? = null
+    ) {
+        val pendingIds = pendingIdsOverride ?: outboxCoordinator.getPendingIdsByType()[PendingSyncEntityType.DAY_METRICS].orEmpty()
         val current = dao.getAllDayMetricsOnce(ownerKey)
         val currentByKey = current.associateBy { it.dateKey }
         val remoteByKey = batch.items.associateBy { it.dateKey }
         if (!batch.hasPendingWrites && !batch.isFromCache) {
-            val toDelete = currentByKey.keys.filter { it !in remoteByKey.keys }
+            val toDelete = currentByKey.keys.filter {
+                it !in remoteByKey.keys && !outboxCoordinator.isPendingId(it, pendingIds)
+            }
             if (toDelete.isNotEmpty()) dao.deleteDayMetricsByDateKeys(ownerKey, toDelete)
         }
-        if (batch.items.isNotEmpty() && currentByKey != remoteByKey) {
-            dao.upsertDayMetricsList(batch.items)
+        val toUpsert = batch.items.filter { item ->
+            !outboxCoordinator.isPendingId(item.dateKey, pendingIds) && currentByKey[item.dateKey] != item
+        }
+        if (toUpsert.isNotEmpty()) {
+            dao.upsertDayMetricsList(toUpsert)
         }
     }
 
-    private suspend fun reconcileScheduleBlocks(batch: RemoteSnapshotBatch<ScheduleBlockEntity>) {
+    private suspend fun reconcileScheduleBlocks(
+        batch: RemoteSnapshotBatch<ScheduleBlockEntity>,
+        pendingIdsOverride: Set<String>? = null
+    ) {
+        val pendingIds = pendingIdsOverride ?: outboxCoordinator.getPendingIdsByType()[PendingSyncEntityType.SCHEDULE_BLOCK].orEmpty()
         val current = dao.getAllScheduleBlocksOnce(ownerKey)
         val currentById = current.associateBy { it.id }
         val remoteById = batch.items.associateBy { it.id }
         if (!batch.hasPendingWrites && !batch.isFromCache) {
-            val toDelete = currentById.keys.filter { it !in remoteById.keys }
+            val toDelete = currentById.keys.filter {
+                it !in remoteById.keys && !outboxCoordinator.isPendingId(it, pendingIds)
+            }
             if (toDelete.isNotEmpty()) dao.deleteScheduleBlocksByIds(ownerKey, toDelete)
         }
-        if (batch.items.isNotEmpty() && currentById != remoteById) {
-            dao.insertScheduleBlocks(batch.items)
+        val toUpsert = batch.items.filter { item ->
+            !outboxCoordinator.isPendingId(item.id, pendingIds) && currentById[item.id] != item
+        }
+        if (toUpsert.isNotEmpty()) {
+            dao.insertScheduleBlocks(toUpsert)
         }
     }
 
-    private suspend fun reconcileUpcomingActivities(batch: RemoteSnapshotBatch<UpcomingActivityEntity>) {
+    private suspend fun reconcileUpcomingActivities(
+        batch: RemoteSnapshotBatch<UpcomingActivityEntity>,
+        pendingIdsOverride: Set<String>? = null
+    ) {
+        val pendingIds = pendingIdsOverride ?: outboxCoordinator.getPendingIdsByType()[PendingSyncEntityType.UPCOMING_ACTIVITY].orEmpty()
         val current = dao.getAllUpcomingActivitiesOnce(ownerKey)
         val currentById = current.associateBy { it.id }
         val remoteById = batch.items.associateBy { it.id }
         if (!batch.hasPendingWrites && !batch.isFromCache) {
-            val toDelete = currentById.keys.filter { it !in remoteById.keys }
+            val toDelete = currentById.keys.filter {
+                it !in remoteById.keys && !outboxCoordinator.isPendingId(it, pendingIds)
+            }
             if (toDelete.isNotEmpty()) dao.deleteUpcomingActivitiesByIds(ownerKey, toDelete)
         }
-        if (batch.items.isNotEmpty() && currentById != remoteById) {
-            dao.insertUpcomingActivities(batch.items)
+        val toUpsert = batch.items.filter { item ->
+            !outboxCoordinator.isPendingId(item.id, pendingIds) && currentById[item.id] != item
+        }
+        if (toUpsert.isNotEmpty()) {
+            dao.insertUpcomingActivities(toUpsert)
         }
     }
 
-    private suspend fun reconcileGoals(batch: RemoteSnapshotBatch<GoalEntity>) {
+    private suspend fun reconcileGoals(
+        batch: RemoteSnapshotBatch<GoalEntity>,
+        pendingIdsOverride: Set<String>? = null
+    ) {
+        val pendingIds = pendingIdsOverride ?: outboxCoordinator.getPendingIdsByType()[PendingSyncEntityType.GOAL].orEmpty()
         val current = dao.getAllGoalsOnce(ownerKey)
         val currentById = current.associateBy { it.id }
         val remoteById = batch.items.associateBy { it.id }
         if (!batch.hasPendingWrites && !batch.isFromCache) {
-            val toDelete = currentById.keys.filter { it !in remoteById.keys }
+            val toDelete = currentById.keys.filter {
+                it !in remoteById.keys && !outboxCoordinator.isPendingId(it, pendingIds)
+            }
             if (toDelete.isNotEmpty()) dao.deleteGoalsByIds(ownerKey, toDelete)
         }
-        if (batch.items.isNotEmpty() && currentById != remoteById) {
-            dao.insertGoals(batch.items)
+        val toUpsert = batch.items.filter { item ->
+            !outboxCoordinator.isPendingId(item.id, pendingIds) && currentById[item.id] != item
+        }
+        if (toUpsert.isNotEmpty()) {
+            dao.insertGoals(toUpsert)
         }
     }
 
     private suspend fun reconcileGoalNodes(
         batch: RemoteSnapshotBatch<GoalNodeEntity>,
-        onGoalTreeMarkedSeeded: () -> Unit
+        onGoalTreeMarkedSeeded: () -> Unit,
+        pendingIdsOverride: Set<String>? = null
     ) {
+        val pendingIds = pendingIdsOverride ?: outboxCoordinator.getPendingIdsByType()[PendingSyncEntityType.GOAL_NODE].orEmpty()
         val current = goalDao.getAllGoalNodesOnce(ownerKey)
         val currentById = current.associateBy { it.id }
         val remoteById = batch.items.associateBy { it.id }
         if (!batch.hasPendingWrites && !batch.isFromCache) {
-            val toDelete = currentById.keys.filter { it !in remoteById.keys }
+            val toDelete = currentById.keys.filter {
+                it !in remoteById.keys && !outboxCoordinator.isPendingId(it, pendingIds)
+            }
             if (toDelete.isNotEmpty()) goalDao.deleteGoalNodesByIds(toDelete, ownerKey)
         }
         if (batch.items.isNotEmpty()) {
-            if (currentById != remoteById) {
-                goalDao.upsertGoalNodes(batch.items)
+            val toUpsert = batch.items.filter { item ->
+                !outboxCoordinator.isPendingId(item.id, pendingIds) && currentById[item.id] != item
+            }
+            if (toUpsert.isNotEmpty()) {
+                goalDao.upsertGoalNodes(toUpsert)
             }
             goalDao.markDefaultGoalsSeeded(GoalSeedStateEntity(ownerKey, System.currentTimeMillis()))
             onGoalTreeMarkedSeeded()
         }
     }
 
-    private suspend fun reconcileGoalActivities(batch: RemoteSnapshotBatch<GoalActivityEntity>) {
+    private suspend fun reconcileGoalActivities(
+        batch: RemoteSnapshotBatch<GoalActivityEntity>,
+        pendingIdsOverride: Set<String>? = null
+    ) {
+        val pendingIds = pendingIdsOverride ?: outboxCoordinator.getPendingIdsByType()[PendingSyncEntityType.GOAL_ACTIVITY].orEmpty()
         val current = goalDao.getAllGoalActivitiesOnce(ownerKey)
         val currentById = current.associateBy { it.id }
         val remoteById = batch.items.associateBy { it.id }
         if (!batch.hasPendingWrites && !batch.isFromCache) {
-            val toDelete = currentById.keys.filter { it !in remoteById.keys }
+            val toDelete = currentById.keys.filter {
+                it !in remoteById.keys && !outboxCoordinator.isPendingId(it, pendingIds)
+            }
             if (toDelete.isNotEmpty()) goalDao.deleteGoalActivitiesByIds(toDelete, ownerKey)
         }
-        if (batch.items.isNotEmpty() && currentById != remoteById) {
-            goalDao.upsertGoalActivities(batch.items)
+        val toUpsert = batch.items.filter { item ->
+            !outboxCoordinator.isPendingId(item.id, pendingIds) && currentById[item.id] != item
+        }
+        if (toUpsert.isNotEmpty()) {
+            goalDao.upsertGoalActivities(toUpsert)
         }
     }
 
-    private suspend fun reconcileScheduledActivities(batch: RemoteSnapshotBatch<ScheduledActivityEntity>) {
+    private suspend fun reconcileScheduledActivities(
+        batch: RemoteSnapshotBatch<ScheduledActivityEntity>,
+        pendingIdsOverride: Set<String>? = null
+    ) {
+        val pendingIds = pendingIdsOverride ?: outboxCoordinator.getPendingIdsByType()[PendingSyncEntityType.SCHEDULED_ACTIVITY].orEmpty()
         val current = goalDao.getAllScheduledActivitiesOnce(ownerKey)
         val currentById = current.associateBy { it.id }
         val remoteById = batch.items.associateBy { it.id }
         if (!batch.hasPendingWrites && !batch.isFromCache) {
-            val toDelete = currentById.keys.filter { it !in remoteById.keys }
+            val toDelete = currentById.keys.filter {
+                it !in remoteById.keys && !outboxCoordinator.isPendingId(it, pendingIds)
+            }
             if (toDelete.isNotEmpty()) goalDao.deleteScheduledActivitiesByIds(toDelete, ownerKey)
         }
-        if (batch.items.isNotEmpty() && currentById != remoteById) {
-            goalDao.upsertScheduledActivities(batch.items)
+        val toUpsert = batch.items.filter { item ->
+            !outboxCoordinator.isPendingId(item.id, pendingIds) && currentById[item.id] != item
+        }
+        if (toUpsert.isNotEmpty()) {
+            goalDao.upsertScheduledActivities(toUpsert)
         }
     }
 
-    suspend fun pushSettings(metrics: DailyMetricsEntity) {
+    suspend fun pushSettings(
+        metrics: DailyMetricsEntity,
+        defaultGoalTreeSeededOverride: Boolean? = null,
+        defaultScheduleSeededOverride: Boolean? = null
+    ) {
         if (!hasRemote) return
-        val seeded = goalDao.hasSeededDefaultGoals(ownerKey)
-        remote.upsertSettings(
-            uid = firebaseUid!!,
-            metrics = metrics,
-            defaultGoalTreeSeeded = seeded,
-            defaultScheduleSeeded = true
-        ).onFailure { reportError(it) }
+        val seeded = defaultGoalTreeSeededOverride ?: goalDao.hasSeededDefaultGoals(ownerKey)
+        val scheduleSeeded = defaultScheduleSeededOverride ?: true
+        outboxCoordinator.recordAndAttemptPush(
+            entityType = PendingSyncEntityType.SETTINGS,
+            entityIds = listOf("main"),
+            operation = PendingSyncOperation.UPSERT,
+            onError = ::reportError
+        ) { uid ->
+            remote.upsertSettings(
+                uid = uid,
+                metrics = metrics,
+                defaultGoalTreeSeeded = seeded,
+                defaultScheduleSeeded = scheduleSeeded
+            )
+        }
     }
 
     suspend fun pushDayMetrics(entity: DayMetricsEntity) {
-        if (!hasRemote) return
-        remote.upsertDayMetrics(firebaseUid!!, listOf(entity)).onFailure { reportError(it) }
+        pushDayMetricsList(listOf(entity))
+    }
+
+    suspend fun pushDayMetricsList(list: List<DayMetricsEntity>) {
+        if (!hasRemote || list.isEmpty()) return
+        outboxCoordinator.recordAndAttemptPush(
+            entityType = PendingSyncEntityType.DAY_METRICS,
+            entityIds = list.map { it.dateKey },
+            operation = PendingSyncOperation.UPSERT,
+            onError = ::reportError
+        ) { uid ->
+            remote.upsertDayMetrics(uid, list)
+        }
     }
 
     suspend fun pushScheduleBlocks(blocks: List<ScheduleBlockEntity>) {
         if (!hasRemote || blocks.isEmpty()) return
-        remote.upsertScheduleBlocks(firebaseUid!!, blocks).onFailure { reportError(it) }
+        outboxCoordinator.recordAndAttemptPush(
+            entityType = PendingSyncEntityType.SCHEDULE_BLOCK,
+            entityIds = blocks.map { it.id },
+            operation = PendingSyncOperation.UPSERT,
+            onError = ::reportError
+        ) { uid ->
+            remote.upsertScheduleBlocks(uid, blocks)
+        }
     }
 
     suspend fun deleteScheduleBlocks(ids: List<String>) {
         if (!hasRemote || ids.isEmpty()) return
-        remote.deleteScheduleBlocks(firebaseUid!!, ids).onFailure { reportError(it) }
+        outboxCoordinator.recordAndAttemptPush(
+            entityType = PendingSyncEntityType.SCHEDULE_BLOCK,
+            entityIds = ids,
+            operation = PendingSyncOperation.DELETE,
+            onError = ::reportError
+        ) { uid ->
+            remote.deleteScheduleBlocks(uid, ids)
+        }
     }
 
     suspend fun pushUpcomingActivities(activities: List<UpcomingActivityEntity>) {
         if (!hasRemote || activities.isEmpty()) return
-        remote.upsertUpcomingActivities(firebaseUid!!, activities).onFailure { reportError(it) }
+        outboxCoordinator.recordAndAttemptPush(
+            entityType = PendingSyncEntityType.UPCOMING_ACTIVITY,
+            entityIds = activities.map { it.id },
+            operation = PendingSyncOperation.UPSERT,
+            onError = ::reportError
+        ) { uid ->
+            remote.upsertUpcomingActivities(uid, activities)
+        }
     }
 
     suspend fun deleteUpcomingActivities(ids: List<String>) {
         if (!hasRemote || ids.isEmpty()) return
-        remote.deleteUpcomingActivities(firebaseUid!!, ids).onFailure { reportError(it) }
+        outboxCoordinator.recordAndAttemptPush(
+            entityType = PendingSyncEntityType.UPCOMING_ACTIVITY,
+            entityIds = ids,
+            operation = PendingSyncOperation.DELETE,
+            onError = ::reportError
+        ) { uid ->
+            remote.deleteUpcomingActivities(uid, ids)
+        }
     }
 
     suspend fun pushGoal(goal: GoalEntity) {
-        if (!hasRemote) return
-        remote.upsertGoals(firebaseUid!!, listOf(goal)).onFailure { reportError(it) }
+        pushGoals(listOf(goal))
+    }
+
+    suspend fun pushGoals(goals: List<GoalEntity>) {
+        if (!hasRemote || goals.isEmpty()) return
+        outboxCoordinator.recordAndAttemptPush(
+            entityType = PendingSyncEntityType.GOAL,
+            entityIds = goals.map { it.id },
+            operation = PendingSyncOperation.UPSERT,
+            onError = ::reportError
+        ) { uid ->
+            remote.upsertGoals(uid, goals)
+        }
     }
 
     suspend fun pushGoalNodes(nodes: List<GoalNodeEntity>) {
         if (!hasRemote || nodes.isEmpty()) return
-        remote.upsertGoalNodes(firebaseUid!!, nodes).onFailure { reportError(it) }
+        outboxCoordinator.recordAndAttemptPush(
+            entityType = PendingSyncEntityType.GOAL_NODE,
+            entityIds = nodes.map { it.id },
+            operation = PendingSyncOperation.UPSERT,
+            onError = ::reportError
+        ) { uid ->
+            remote.upsertGoalNodes(uid, nodes)
+        }
     }
 
     suspend fun deleteGoalNodes(ids: List<String>) {
         if (!hasRemote || ids.isEmpty()) return
-        remote.deleteGoalNodes(firebaseUid!!, ids).onFailure { reportError(it) }
+        outboxCoordinator.recordAndAttemptPush(
+            entityType = PendingSyncEntityType.GOAL_NODE,
+            entityIds = ids,
+            operation = PendingSyncOperation.DELETE,
+            onError = ::reportError
+        ) { uid ->
+            remote.deleteGoalNodes(uid, ids)
+        }
     }
 
     suspend fun pushGoalActivities(activities: List<GoalActivityEntity>) {
         if (!hasRemote || activities.isEmpty()) return
-        remote.upsertGoalActivities(firebaseUid!!, activities).onFailure { reportError(it) }
+        outboxCoordinator.recordAndAttemptPush(
+            entityType = PendingSyncEntityType.GOAL_ACTIVITY,
+            entityIds = activities.map { it.id },
+            operation = PendingSyncOperation.UPSERT,
+            onError = ::reportError
+        ) { uid ->
+            remote.upsertGoalActivities(uid, activities)
+        }
     }
 
     suspend fun pushScheduledActivities(scheduled: List<ScheduledActivityEntity>) {
         if (!hasRemote || scheduled.isEmpty()) return
-        remote.upsertScheduledActivities(firebaseUid!!, scheduled).onFailure { reportError(it) }
+        outboxCoordinator.recordAndAttemptPush(
+            entityType = PendingSyncEntityType.SCHEDULED_ACTIVITY,
+            entityIds = scheduled.map { it.id },
+            operation = PendingSyncOperation.UPSERT,
+            onError = ::reportError
+        ) { uid ->
+            remote.upsertScheduledActivities(uid, scheduled)
+        }
     }
 
     suspend fun deleteScheduledActivities(ids: List<String>) {
         if (!hasRemote || ids.isEmpty()) return
-        remote.deleteScheduledActivities(firebaseUid!!, ids).onFailure { reportError(it) }
+        outboxCoordinator.recordAndAttemptPush(
+            entityType = PendingSyncEntityType.SCHEDULED_ACTIVITY,
+            entityIds = ids,
+            operation = PendingSyncOperation.DELETE,
+            onError = ::reportError
+        ) { uid ->
+            remote.deleteScheduledActivities(uid, ids)
+        }
     }
 
     fun observeHasUnclaimedLegacyData(): Flow<Boolean> {
@@ -750,98 +931,213 @@ internal class WellnessCloudSyncManager(
 
     /**
      * Explicit, ownership-verified migration of legacy unowned (`"default"`) local data
-     * into the current user's isolated account & Cloud Firestore path. Never deletes legacy rows
-     * without safely preserving them, and marks the claim so another account cannot claim it again.
+     * into the current user's isolated account & Cloud Firestore path. Never overwrites existing
+     * cloud or local user data, aborts cleanly on remote failure before mutating local state, and
+     * records the claim only after verification succeeds.
      */
-    suspend fun importLegacyDefaultData(): Result<Unit> {
+    suspend fun importLegacyDefaultData(): Result<Unit> = importMutex.withLock {
         if (ownerKey == "default") {
-            return Result.failure(IllegalStateException("Sign in to an account to import legacy data."))
+            return@withLock Result.failure(IllegalStateException("Sign in to an account to import legacy data."))
         }
-        val state = dao.getLegacyMigrationStateOnce()
-        if (state?.claimedByOwnerKey != null && state.claimedByOwnerKey != ownerKey) {
-            return Result.failure(IllegalStateException("Legacy local data was already claimed by another account."))
+        if (remote.isEnabled) {
+            val uid = firebaseUid
+                ?: return@withLock Result.failure(IllegalStateException("Authenticated Firebase UID is required to import data."))
+            if (ownerKey != "google:$uid") {
+                return@withLock Result.failure(IllegalStateException("Account owner key mismatch; refusing cross-account import."))
+            }
+            val authCheck = remote.verifyAuthenticatedUid(uid)
+            if (authCheck.isFailure) {
+                return@withLock Result.failure(
+                    authCheck.exceptionOrNull()
+                        ?: IllegalStateException("Authenticated Firebase user does not match active account.")
+                )
+            }
         }
 
-        val legacyMetrics = dao.getMetricsOnce("default")?.copy(ownerKey = ownerKey)
-        val legacyDays = dao.getAllDayMetricsOnce("default").map { it.copy(ownerKey = ownerKey) }
-        val legacyBlocks = dao.getAllScheduleBlocksOnce("default").map { it.copy(ownerKey = ownerKey) }
-        val legacyUpcoming = dao.getAllUpcomingActivitiesOnce("default").map { it.copy(ownerKey = ownerKey) }
-        val legacyGoals = dao.getAllGoalsOnce("default").map { it.copy(ownerKey = ownerKey) }
+        val state = dao.getLegacyMigrationStateOnce()
+        if (state?.claimedByOwnerKey != null && state.claimedByOwnerKey != ownerKey) {
+            return@withLock Result.failure(IllegalStateException("Legacy local data was already claimed by another account."))
+        }
+
         val legacyPrefix = "default::"
-        val legacyGoalNodes = goalDao.getAllGoalNodesOnce("default").map {
-            it.copy(
-                id = it.id.removePrefix(legacyPrefix),
-                parentGoalId = it.parentGoalId?.removePrefix(legacyPrefix),
-                ownerKey = ownerKey
-            )
-        }
-        val legacyGoalActs = goalDao.getAllGoalActivitiesOnce("default").map {
-            it.copy(
-                id = it.id.removePrefix(legacyPrefix),
-                goalId = it.goalId.removePrefix(legacyPrefix),
-                ownerKey = ownerKey
-            )
-        }
-        val legacyScheduled = goalDao.getAllScheduledActivitiesOnce("default").map {
-            it.copy(
-                id = it.id.removePrefix(legacyPrefix),
-                activityId = it.activityId.removePrefix(legacyPrefix),
-                ownerKey = ownerKey
-            )
-        }
+        fun cleanLegacyId(raw: String): String =
+            FirestoreWellnessRepository.sanitizeFirestoreDocId(raw.removePrefix(legacyPrefix))
+
+        fun cleanOptionalLegacyId(raw: String?): String? =
+            FirestoreWellnessRepository.sanitizeOptionalFirestoreDocId(raw?.removePrefix(legacyPrefix))
+
+        val legacyMetrics = dao.getMetricsOnce("default")?.copy(ownerKey = ownerKey)
+        val legacyDays = dao.getAllDayMetricsOnce("default")
+            .map { it.copy(ownerKey = ownerKey) }
+            .distinctBy { FirestoreWellnessRepository.sanitizeFirestoreDocId(it.dateKey) }
+        val legacyBlocks = dao.getAllScheduleBlocksOnce("default")
+            .map {
+                it.copy(
+                    id = cleanLegacyId(it.id),
+                    activityId = cleanOptionalLegacyId(it.activityId),
+                    goalId = cleanOptionalLegacyId(it.goalId),
+                    scheduledActivityId = cleanOptionalLegacyId(it.scheduledActivityId),
+                    ownerKey = ownerKey
+                )
+            }
+            .distinctBy { it.id }
+        val legacyUpcoming = dao.getAllUpcomingActivitiesOnce("default")
+            .map {
+                it.copy(
+                    id = cleanLegacyId(it.id),
+                    linkedBlockId = cleanOptionalLegacyId(it.linkedBlockId),
+                    activityId = cleanOptionalLegacyId(it.activityId),
+                    goalId = cleanOptionalLegacyId(it.goalId),
+                    scheduledActivityId = cleanOptionalLegacyId(it.scheduledActivityId),
+                    ownerKey = ownerKey
+                )
+            }
+            .distinctBy { it.id }
+        val legacyGoals = dao.getAllGoalsOnce("default")
+            .map { it.copy(id = cleanLegacyId(it.id), ownerKey = ownerKey) }
+            .distinctBy { it.id }
+        val legacyGoalNodes = goalDao.getAllGoalNodesOnce("default")
+            .map {
+                it.copy(
+                    id = cleanLegacyId(it.id),
+                    parentGoalId = cleanOptionalLegacyId(it.parentGoalId),
+                    ownerKey = ownerKey
+                )
+            }
+            .distinctBy { it.id }
+        val legacyGoalActs = goalDao.getAllGoalActivitiesOnce("default")
+            .map {
+                it.copy(
+                    id = cleanLegacyId(it.id),
+                    goalId = cleanLegacyId(it.goalId),
+                    ownerKey = ownerKey
+                )
+            }
+            .distinctBy { it.id }
+        val legacyScheduled = goalDao.getAllScheduledActivitiesOnce("default")
+            .map {
+                it.copy(
+                    id = cleanLegacyId(it.id),
+                    activityId = cleanLegacyId(it.activityId),
+                    linkedBlockBaseId = cleanOptionalLegacyId(it.linkedBlockBaseId),
+                    ownerKey = ownerKey
+                )
+            }
+            .distinctBy { it.id }
 
         if (hasRemote) {
             val uid = firebaseUid!!
-            if (legacyDays.isNotEmpty()) {
-                val res = remote.upsertDayMetrics(uid, legacyDays)
-                if (res.isFailure) return res
+            val bundle = remote.fetchInitialBundle(uid).getOrElse { err ->
+                Log.e(TAG, "Legacy import aborted: failed to verify existing cloud data for uid=$uid", err)
+                return@withLock Result.failure(err)
             }
-            if (legacyBlocks.isNotEmpty()) {
-                val res = remote.upsertScheduleBlocks(uid, legacyBlocks)
-                if (res.isFailure) return res
+            if (bundle.isFromCache) {
+                val err = IllegalStateException(
+                    "Unable to verify cloud data while offline. Existing data was preserved; reconnect and retry import."
+                )
+                Log.w(TAG, "Legacy import aborted for uid=$uid because initial fetch came from cache")
+                return@withLock Result.failure(err)
             }
-            if (legacyUpcoming.isNotEmpty()) {
-                val res = remote.upsertUpcomingActivities(uid, legacyUpcoming)
-                if (res.isFailure) return res
+
+            val remoteDayKeys = bundle.dayMetrics
+                .map { FirestoreWellnessRepository.sanitizeFirestoreDocId(it.dateKey) }
+                .toSet()
+            val remoteBlockIds = bundle.scheduleBlocks
+                .map { FirestoreWellnessRepository.sanitizeFirestoreDocId(it.id) }
+                .toSet()
+            val remoteUpcomingIds = bundle.upcomingActivities
+                .map { FirestoreWellnessRepository.sanitizeFirestoreDocId(it.id) }
+                .toSet()
+            val remoteGoalIds = bundle.goals
+                .map { FirestoreWellnessRepository.sanitizeFirestoreDocId(it.id) }
+                .toSet()
+            val remoteNodeIds = bundle.goalNodes
+                .map { FirestoreWellnessRepository.sanitizeFirestoreDocId(it.id) }
+                .toSet()
+            val remoteActIds = bundle.goalActivities
+                .map { FirestoreWellnessRepository.sanitizeFirestoreDocId(it.id) }
+                .toSet()
+            val remoteScheduledIds = bundle.scheduledActivities
+                .map { FirestoreWellnessRepository.sanitizeFirestoreDocId(it.id) }
+                .toSet()
+
+            val daysToUpload = legacyDays.filter {
+                FirestoreWellnessRepository.sanitizeFirestoreDocId(it.dateKey) !in remoteDayKeys
             }
-            if (legacyGoals.isNotEmpty()) {
-                val res = remote.upsertGoals(uid, legacyGoals)
-                if (res.isFailure) return res
+            val blocksToUpload = legacyBlocks.filter { it.id !in remoteBlockIds }
+            val upcomingToUpload = legacyUpcoming.filter { it.id !in remoteUpcomingIds }
+            val goalsToUpload = legacyGoals.filter { it.id !in remoteGoalIds }
+            val nodesToUpload = legacyGoalNodes.filter { it.id !in remoteNodeIds }
+            val actsToUpload = legacyGoalActs.filter { it.id !in remoteActIds }
+            val scheduledToUpload = legacyScheduled.filter { it.id !in remoteScheduledIds }
+
+            if (daysToUpload.isNotEmpty()) {
+                val res = remote.upsertDayMetrics(uid, daysToUpload)
+                if (res.isFailure) return@withLock res
             }
-            if (legacyGoalNodes.isNotEmpty()) {
-                val res = remote.upsertGoalNodes(uid, legacyGoalNodes)
-                if (res.isFailure) return res
+            if (blocksToUpload.isNotEmpty()) {
+                val res = remote.upsertScheduleBlocks(uid, blocksToUpload)
+                if (res.isFailure) return@withLock res
             }
-            if (legacyGoalActs.isNotEmpty()) {
-                val res = remote.upsertGoalActivities(uid, legacyGoalActs)
-                if (res.isFailure) return res
+            if (upcomingToUpload.isNotEmpty()) {
+                val res = remote.upsertUpcomingActivities(uid, upcomingToUpload)
+                if (res.isFailure) return@withLock res
             }
-            if (legacyScheduled.isNotEmpty()) {
-                val res = remote.upsertScheduledActivities(uid, legacyScheduled)
-                if (res.isFailure) return res
+            if (goalsToUpload.isNotEmpty()) {
+                val res = remote.upsertGoals(uid, goalsToUpload)
+                if (res.isFailure) return@withLock res
             }
-            if (legacyMetrics != null) {
+            if (nodesToUpload.isNotEmpty()) {
+                val res = remote.upsertGoalNodes(uid, nodesToUpload)
+                if (res.isFailure) return@withLock res
+            }
+            if (actsToUpload.isNotEmpty()) {
+                val res = remote.upsertGoalActivities(uid, actsToUpload)
+                if (res.isFailure) return@withLock res
+            }
+            if (scheduledToUpload.isNotEmpty()) {
+                val res = remote.upsertScheduledActivities(uid, scheduledToUpload)
+                if (res.isFailure) return@withLock res
+            }
+            if (legacyMetrics != null && bundle.settings == null) {
                 val res = remote.upsertSettings(
                     uid = uid,
                     metrics = legacyMetrics,
-                    defaultGoalTreeSeeded = true,
-                    defaultScheduleSeeded = true
+                    defaultGoalTreeSeeded = nodesToUpload.isNotEmpty() || bundle.goalNodes.isNotEmpty(),
+                    defaultScheduleSeeded = blocksToUpload.isNotEmpty() || upcomingToUpload.isNotEmpty() || bundle.scheduleBlocks.isNotEmpty()
                 )
-                if (res.isFailure) return res
+                if (res.isFailure) return@withLock res
             }
         }
 
-        if (legacyMetrics != null) dao.upsertMetrics(legacyMetrics)
-        if (legacyDays.isNotEmpty()) dao.upsertDayMetricsList(legacyDays)
-        if (legacyBlocks.isNotEmpty()) dao.insertScheduleBlocks(legacyBlocks)
-        if (legacyUpcoming.isNotEmpty()) dao.insertUpcomingActivities(legacyUpcoming)
-        if (legacyGoals.isNotEmpty()) dao.insertGoals(legacyGoals)
-        if (legacyGoalNodes.isNotEmpty()) {
-            goalDao.upsertGoalNodes(legacyGoalNodes)
+        val existingRoomMetrics = dao.getMetricsOnce(ownerKey)
+        val existingRoomDayKeys = dao.getAllDayMetricsOnce(ownerKey).map { it.dateKey }.toSet()
+        val existingRoomBlockIds = dao.getAllScheduleBlocksOnce(ownerKey).map { it.id }.toSet()
+        val existingRoomUpcomingIds = dao.getAllUpcomingActivitiesOnce(ownerKey).map { it.id }.toSet()
+        val existingRoomGoalIds = dao.getAllGoalsOnce(ownerKey).map { it.id }.toSet()
+        val existingRoomNodeIds = goalDao.getAllGoalNodesOnce(ownerKey).map { it.id }.toSet()
+        val existingRoomActIds = goalDao.getAllGoalActivitiesOnce(ownerKey).map { it.id }.toSet()
+        val existingRoomScheduledIds = goalDao.getAllScheduledActivitiesOnce(ownerKey).map { it.id }.toSet()
+
+        val daysToInsert = legacyDays.filter { it.dateKey !in existingRoomDayKeys }
+        val blocksToInsert = legacyBlocks.filter { it.id !in existingRoomBlockIds }
+        val upcomingToInsert = legacyUpcoming.filter { it.id !in existingRoomUpcomingIds }
+        val goalsToInsert = legacyGoals.filter { it.id !in existingRoomGoalIds }
+        val nodesToInsert = legacyGoalNodes.filter { it.id !in existingRoomNodeIds }
+        val actsToInsert = legacyGoalActs.filter { it.id !in existingRoomActIds }
+        val scheduledToInsert = legacyScheduled.filter { it.id !in existingRoomScheduledIds }
+
+        if (legacyMetrics != null && existingRoomMetrics == null) dao.upsertMetrics(legacyMetrics)
+        if (daysToInsert.isNotEmpty()) dao.upsertDayMetricsList(daysToInsert)
+        if (blocksToInsert.isNotEmpty()) dao.insertScheduleBlocks(blocksToInsert)
+        if (upcomingToInsert.isNotEmpty()) dao.insertUpcomingActivities(upcomingToInsert)
+        if (goalsToInsert.isNotEmpty()) dao.insertGoals(goalsToInsert)
+        if (nodesToInsert.isNotEmpty()) {
+            goalDao.upsertGoalNodes(nodesToInsert)
             goalDao.markDefaultGoalsSeeded(GoalSeedStateEntity(ownerKey, System.currentTimeMillis()))
         }
-        if (legacyGoalActs.isNotEmpty()) goalDao.upsertGoalActivities(legacyGoalActs)
-        if (legacyScheduled.isNotEmpty()) goalDao.upsertScheduledActivities(legacyScheduled)
+        if (actsToInsert.isNotEmpty()) goalDao.upsertGoalActivities(actsToInsert)
+        if (scheduledToInsert.isNotEmpty()) goalDao.upsertScheduledActivities(scheduledToInsert)
 
         dao.upsertLegacyMigrationState(
             LegacyMigrationStateEntity(
@@ -851,7 +1147,7 @@ internal class WellnessCloudSyncManager(
                 updatedAtMillis = System.currentTimeMillis()
             )
         )
-        return Result.success(Unit)
+        return@withLock Result.success(Unit)
     }
 
     suspend fun dismissLegacyDefaultDataForCurrentUser() {

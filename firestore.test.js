@@ -398,3 +398,238 @@ test("Subcollections isolation & lifecycle: Alice and Bob have strictly isolated
     aliceRoot.collection("scheduledActivities").doc("sa-1").delete()
   );
 });
+
+test("Legacy data import: owner can create and update all 8 user subcollections safely; invalid legacy fields & cross-user import fail", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const aliceRoot = aliceDb.collection("users").doc(ALICE_UID);
+  const bobTargetAlice = bobDb.collection("users").doc(ALICE_UID);
+  const created = tsNow(-5000);
+  const updated = tsNow(-1000);
+
+  // Seed initial cloud doc for settings/main and one goalNode (simulating post-login ensureSeeded)
+  await assertSucceeds(
+    aliceRoot.collection("settings").doc("main").set({
+      userId: ALICE_UID,
+      streakDays: 0,
+      earnedUsd: 12.5,
+      bedtimeMins: 1440,
+      locationName: "Tehran, IR",
+      weeklyHolidaysCsv: "FRIDAY",
+      streakDailyRequirement: 3,
+      waterMaxLiters: 2.5,
+      caffeineMax: 4,
+      cigMax: 5,
+      defaultGoalTreeSeeded: true,
+      defaultScheduleSeeded: true,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(
+    aliceRoot.collection("goalNodes").doc("default-goal-work").set({
+      userId: ALICE_UID,
+      title: "Work",
+      level: 1,
+      fillHex: 0xFF5C8CE8,
+      iconKey: "iconify:lucide:briefcase",
+      sortOrder: 0,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Updating existing doc without violating immutable fields succeeds
+  await assertSucceeds(
+    aliceRoot.collection("goalNodes").doc("default-goal-work").update({
+      title: "Work",
+      level: 1,
+      fillHex: 0xFF5C8CE8,
+      iconKey: "iconify:lucide:briefcase",
+      sortOrder: 0,
+      updatedAt: updated,
+    })
+  );
+
+  // Unsanitized legacy fields (POSTPONED executionStatus, empty optional ID, negative fillHex) fail rules
+  await assertFails(
+    aliceRoot.collection("scheduleBlocks").doc("2026-12-10_bad-1").set({
+      userId: ALICE_UID,
+      dateKey: "2026-12-10",
+      periodName: "AM",
+      startTime: "08:00",
+      endTime: "09:00",
+      label: "Legacy Task",
+      fillHex: 0xFF8ABCE2,
+      iconKey: "code",
+      completed: false,
+      sortOrder: 0,
+      executionStatus: "POSTPONED",
+      focusElapsedMs: 0,
+      focusPaused: false,
+      startPromptSent: false,
+      endPromptSent: false,
+      manualFocus: false,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertFails(
+    aliceRoot.collection("goalNodes").doc("goalnode-bad-fill").set({
+      userId: ALICE_UID,
+      title: "Negative Color",
+      level: 1,
+      fillHex: -1,
+      iconKey: "book",
+      sortOrder: 0,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertFails(
+    aliceRoot.collection("upcomingActivities").doc("act-bad-link").set({
+      userId: ALICE_UID,
+      dateKey: "2026-12-10",
+      title: "Empty Linked Block",
+      durationLabel: "1h",
+      progressFraction: 0.5,
+      fillHex: 0xFF8ABCE2,
+      iconKey: "book",
+      completed: false,
+      linkedBlockId: "",
+      sortOrder: 0,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Importing normalized legacy items under Alice's UID succeeds across all collections
+  await assertSucceeds(
+    aliceRoot.collection("dayMetrics").doc("2026-12-10").set({
+      userId: ALICE_UID,
+      dateKey: "2026-12-10",
+      calories: 1800,
+      proteinGrams: 110,
+      waterLiters: 2.0,
+      waterMaxLiters: 2.5,
+      caffeineCount: 2,
+      caffeineMax: 4,
+      cigCount: 0,
+      cigMax: 5,
+      activeQuickLogIdsCsv: "cig,caffeine,water",
+      habitCountsCsv: "",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(
+    aliceRoot.collection("scheduleBlocks").doc("2026-12-10_custom-1-am").set({
+      userId: ALICE_UID,
+      dateKey: "2026-12-10",
+      periodName: "AM",
+      startTime: "08:00",
+      endTime: "09:00",
+      label: "Legacy Deep Work",
+      fillHex: 0xFF8ABCE2,
+      iconKey: "code",
+      completed: true,
+      sortOrder: 0,
+      executionStatus: "COMPLETED",
+      focusElapsedMs: 3600000,
+      focusPaused: false,
+      startPromptSent: true,
+      endPromptSent: true,
+      manualFocus: false,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(
+    aliceRoot.collection("upcomingActivities").doc("act-2026-12-10_custom-1").set({
+      userId: ALICE_UID,
+      dateKey: "2026-12-10",
+      title: "Legacy Deep Work (08:00)",
+      durationLabel: "1h",
+      progressFraction: 1.0,
+      fillHex: 0xFF8ABCE2,
+      iconKey: "code",
+      completed: true,
+      linkedBlockId: "2026-12-10_custom-1-am",
+      sortOrder: 0,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(
+    aliceRoot.collection("goalNodes").doc("goalnode-legacy-1").set({
+      userId: ALICE_UID,
+      title: "Side Project",
+      parentGoalId: "default-goal-work",
+      level: 2,
+      fillHex: 0xFF5C8CE8,
+      iconKey: "iconify:lucide:rocket",
+      sortOrder: 4,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(
+    aliceRoot.collection("goalActivities").doc("gact-legacy-1").set({
+      userId: ALICE_UID,
+      title: "Imported Goal Activity",
+      goalId: "goalnode-legacy-1",
+      description: "Imported from local storage",
+      status: "ACTIVE",
+      fillHex: 0xFF5C8CE8,
+      iconKey: "iconify:lucide:rocket",
+      defaultDurationMins: 45,
+      archived: false,
+      sortOrder: 0,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(
+    aliceRoot.collection("scheduledActivities").doc("sa-legacy-1").set({
+      userId: ALICE_UID,
+      activityId: "gact-legacy-1",
+      date: "2026-12-10",
+      startTime: "10:00",
+      endTime: "10:45",
+      linkedBlockBaseId: "2026-12-10_goal-sched-1",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Bob cannot import/write into Alice's UID path
+  await assertFails(
+    bobTargetAlice.collection("goalNodes").doc("goalnode-legacy-2").set({
+      userId: ALICE_UID,
+      title: "Hijacked",
+      level: 1,
+      fillHex: 0xFF5C8CE8,
+      iconKey: "book",
+      sortOrder: 0,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertFails(
+    bobTargetAlice.collection("goalActivities").doc("gact-legacy-2").set({
+      userId: BOB_UID,
+      title: "Hijacked Activity",
+      goalId: "default-goal-work",
+      description: "",
+      status: "ACTIVE",
+      fillHex: 0xFF5C8CE8,
+      iconKey: "book",
+      defaultDurationMins: 30,
+      archived: false,
+      sortOrder: 0,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+});
+

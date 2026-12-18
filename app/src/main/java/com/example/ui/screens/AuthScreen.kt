@@ -68,6 +68,7 @@ import com.example.ui.theme.MatteTerracotta
 import com.example.ui.theme.SoftBorderBlue
 import com.example.ui.theme.SurfaceContainer
 import com.example.ui.theme.SurfaceLow
+import com.example.ui.theme.OnInkNavy
 import com.example.ui.viewmodel.AuthUiFeedback
 import com.google.firebase.auth.FirebaseUser
 
@@ -308,7 +309,7 @@ fun AuthScreen(
                         shape = RoundedCornerShape(14.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = InkNavy,
-                            contentColor = Color.White
+                            contentColor = OnInkNavy
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -318,7 +319,7 @@ fun AuthScreen(
                         if (feedback.isBusy && !isGoogleLoading) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(20.dp),
-                                color = Color.White,
+                                color = OnInkNavy,
                                 strokeWidth = 2.dp
                             )
                         } else {
@@ -426,7 +427,7 @@ private fun AuthModePill(
         Text(
             text = text,
             style = MaterialTheme.typography.labelLarge,
-            color = if (selected) Color.White else InkNavy,
+            color = if (selected) OnInkNavy else InkNavy,
             textAlign = TextAlign.Center,
             modifier = Modifier.padding(vertical = 10.dp, horizontal = 12.dp)
         )

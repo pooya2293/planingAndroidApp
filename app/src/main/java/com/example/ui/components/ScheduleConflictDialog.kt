@@ -79,6 +79,7 @@ import com.example.ui.theme.PastelAmber
 import com.example.ui.theme.SkyAccent
 import com.example.ui.theme.SoftBorderBlue
 import com.example.ui.theme.SurfaceLow
+import com.example.ui.theme.OnInkNavy
 import kotlin.math.PI
 import kotlin.math.sin
 
@@ -320,7 +321,7 @@ fun ScheduleConflictDialog(
                             shape = RoundedCornerShape(14.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = InkNavy,
-                                contentColor = Color.White
+                                contentColor = OnInkNavy
                             )
                         ) {
                             Icon(
@@ -819,7 +820,7 @@ fun ScheduleStatusBanner(
                     Text(
                         text = message,
                         style = MaterialTheme.typography.labelSmall,
-                        color = Color.White,
+                        color = OnInkNavy,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)

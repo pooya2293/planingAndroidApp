@@ -16,7 +16,10 @@ import com.example.data.model.GoalActivityStatus
 import com.example.data.model.GoalNode
 import com.example.data.repository.GoalMutationResult
 import com.example.data.repository.WellnessRepository
+import androidx.compose.ui.test.performScrollTo
+import com.example.data.model.UpcomingActivity
 import com.example.ui.components.GoalBagDialog
+import com.example.ui.components.ManualFocusDialog
 import com.example.ui.components.UpcomingActivitiesCard
 import com.example.ui.screens.GoalsMindMapScreen
 import com.example.ui.theme.SketchbookTheme
@@ -437,23 +440,133 @@ class GoalsAndGoalBagTest {
         composeTestRule.onNodeWithTag("open_goal_bag_button").performClick()
         composeTestRule.onNodeWithTag("goal_bag_dialog").assertIsDisplayed()
 
-        // Initially g1 is selected (first goal with activities) -> only act1 visible, act3 hidden
+        // Initially only L1 goal (g1) is displayed and selected -> only act1 visible, g2/g3/act3 hidden
+        composeTestRule.onNodeWithTag("goal_bag_goal_g1").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("goal_bag_goal_g2").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("goal_bag_goal_g3").assertDoesNotExist()
         composeTestRule.onNodeWithTag("goal_bag_activity_a1").assertIsDisplayed()
         composeTestRule.onNodeWithTag("goal_bag_activity_a3").assertDoesNotExist()
 
-        // Select Level 2 goal (g2) which has 0 activities -> empty notice shown, neither a1 nor a3 shown
+        // Tap L1 goal (g1) to expand its L2 child (g2), then select g2 (which also expands g3)
+        composeTestRule.onNodeWithTag("goal_bag_goal_g1").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("goal_bag_goal_g2").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("goal_bag_goal_g3").assertDoesNotExist()
+
         composeTestRule.onNodeWithTag("goal_bag_goal_g2").performClick()
+        composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("goal_bag_no_activities").assertIsDisplayed()
         composeTestRule.onNodeWithTag("goal_bag_activity_a1").assertDoesNotExist()
         composeTestRule.onNodeWithTag("goal_bag_activity_a3").assertDoesNotExist()
 
         // Select Level 3 goal (g3) -> only act3 visible
         composeTestRule.onNodeWithTag("goal_bag_goal_g3").performClick()
+        composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("goal_bag_activity_a3").assertIsDisplayed()
         composeTestRule.onNodeWithTag("goal_bag_activity_a1").assertDoesNotExist()
 
         // Add selected activity to schedule
         composeTestRule.onNodeWithTag("goal_bag_schedule_confirm_button").performClick()
         assertEquals("a3", scheduledActivity?.id)
+    }
+
+    @Test
+    fun goalBag_expandsAndCollapsesL1GoalsIndependently() {
+        val g1a = GoalNode("l1_a", "Health", null, 1, 0xFFDF8578L, BlockIcon.DUMBBELL, 0)
+        val g2a = GoalNode("l2_a", "Cardio", "l1_a", 2, 0xFFDF8578L, BlockIcon.DUMBBELL, 0)
+        val g1b = GoalNode("l1_b", "Career", null, 1, 0xFF8ABCE2L, BlockIcon.CODE, 1)
+        val g2b = GoalNode("l2_b", "Android", "l1_b", 2, 0xFF8ABCE2L, BlockIcon.CODE, 0)
+
+        composeTestRule.setContent {
+            SketchbookTheme {
+                GoalBagDialog(
+                    goalNodes = listOf(g1a, g2a, g1b, g2b),
+                    goalActivities = emptyList(),
+                    onCreateGoalActivity = { _, _, _, _, _, _, _, _ -> },
+                    onUpdateGoalActivity = { _, _, _, _, _, _, _ -> },
+                    onScheduleGoalActivity = { _, _, _ -> },
+                    onDismiss = {}
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        // Initially only L1 goals are visible
+        composeTestRule.onNodeWithTag("goal_bag_goal_l1_a").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("goal_bag_goal_l1_b").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("goal_bag_goal_l2_a").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("goal_bag_goal_l2_b").assertDoesNotExist()
+
+        // Expand first L1 goal -> only its L2 child appears
+        composeTestRule.onNodeWithTag("goal_bag_goal_l1_a").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("goal_bag_goal_l2_a").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("goal_bag_goal_l2_b").assertDoesNotExist()
+
+        // Expand second L1 goal independently -> both L2 children remain visible
+        composeTestRule.onNodeWithTag("goal_bag_goal_l1_b").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("goal_bag_goal_l2_a").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("goal_bag_goal_l2_b").assertIsDisplayed()
+
+        // Collapse first L1 goal -> only its L2 child hides; second remains expanded
+        composeTestRule.onNodeWithTag("goal_bag_goal_l1_a").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("goal_bag_goal_l2_a").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("goal_bag_goal_l2_b").assertIsDisplayed()
+    }
+
+    @Test
+    fun manualFocusDialog_showsGoalBagButtonBelowChooseActivity_andAppliesPickedGoalActivity() {
+        val g1 = GoalNode("fg1", "Learning", null, 1, 0xFF8ABCE2L, BlockIcon.BOOK, 0)
+        val gAct = GoalActivity("fa1", "Deep Reading", "fg1", "", GoalActivityStatus.ACTIVE, 0xFFE5BC63L, BlockIcon.BOOK, 40)
+        val quickAct = UpcomingActivity(
+            id = "u1",
+            title = "Morning Run",
+            durationLabel = "30m",
+            progressFraction = 0f,
+            fillHex = 0xFFDF8578L,
+            icon = BlockIcon.DUMBBELL,
+            isCompleted = false
+        )
+        var startedTitle = ""
+        var startedDuration = 0
+
+        composeTestRule.setContent {
+            SketchbookTheme {
+                ManualFocusDialog(
+                    nowMins24 = 10 * 60,
+                    activities = listOf(quickAct),
+                    scheduleBlocks = emptyList(),
+                    onStartFocus = { t, d, _, _ ->
+                        startedTitle = t
+                        startedDuration = d
+                    },
+                    onDismiss = {},
+                    goalNodes = listOf(g1),
+                    goalActivities = listOf(gAct)
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithText("Choose an activity").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("manual_focus_goal_bag_button").assertIsDisplayed().performClick()
+        composeTestRule.waitForIdle()
+
+        // Opens existing GoalBagDialog
+        composeTestRule.onNodeWithTag("goal_bag_dialog").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("goal_bag_activity_fa1").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("goal_bag_schedule_confirm_button").performClick()
+        composeTestRule.waitForIdle()
+
+        // Returns to Start Focus Session with picked title & duration applied
+        composeTestRule.onNodeWithTag("goal_bag_dialog").assertDoesNotExist()
+        composeTestRule.onNodeWithText("Goal Bag • Deep Reading").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("manual_focus_start_button").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+
+        assertEquals("Deep Reading", startedTitle)
+        assertEquals(40, startedDuration)
     }
 }

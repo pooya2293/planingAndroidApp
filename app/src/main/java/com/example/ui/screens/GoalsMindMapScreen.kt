@@ -1,6 +1,11 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -20,12 +25,14 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Person
@@ -60,6 +67,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -88,9 +99,16 @@ import com.example.ui.components.SketchQuickLogIconView
 import com.example.ui.theme.CardWhite
 import com.example.ui.theme.InkMuted
 import com.example.ui.theme.InkNavy
+import com.example.ui.theme.LocalIsDarkTheme
+import com.example.ui.theme.LocalToggleDarkTheme
+import com.example.ui.theme.OnInkNavy
 import com.example.ui.theme.PastelPeriwinkle
 import com.example.ui.theme.SoftBorderBlue
 import com.example.ui.theme.SurfaceLow
+import com.example.ui.theme.ToggleActiveThumbNavy
+import com.example.ui.theme.ToggleSunGold
+import com.example.ui.theme.WarmCreamBorder
+import com.example.ui.theme.WarmCreamSurface
 import com.example.ui.viewmodel.WellnessUiState
 import kotlin.math.hypot
 import kotlin.math.roundToInt
@@ -103,6 +121,8 @@ private const val MAX_GOALS_ZOOM = 1.60f
 fun GoalsMindMapScreen(
     uiState: WellnessUiState,
     userAvatarModel: String? = null,
+    isDarkTheme: Boolean = LocalIsDarkTheme.current,
+    onToggleDarkTheme: () -> Unit = LocalToggleDarkTheme.current,
     onCreateGoalNode: (title: String, parentGoalId: String?, fillHex: Long, icon: BlockIcon) -> Unit,
     onUpdateGoalNode: (goalId: String, title: String, fillHex: Long, icon: BlockIcon) -> Unit,
     onDeleteGoalNode: (goalId: String) -> Unit,
@@ -159,7 +179,11 @@ fun GoalsMindMapScreen(
         Canvas(modifier = Modifier.fillMaxSize()) {
             val spacingPx = 18.dp.toPx()
             val dotRadiusPx = 1.15.dp.toPx()
-            val dotColor = Color(0xFF9FB0E8).copy(alpha = 0.28f)
+            val dotColor = if (isDarkTheme) {
+                Color(0xFF6B80C7).copy(alpha = 0.24f)
+            } else {
+                Color(0xFF9FB0E8).copy(alpha = 0.30f)
+            }
             var x = spacingPx / 2f
             while (x < size.width) {
                 var y = spacingPx / 2f
@@ -362,8 +386,8 @@ fun GoalsMindMapScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Icon(Icons.Rounded.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
-                                Text("Add Main Goal", style = MaterialTheme.typography.labelMedium, color = Color.White)
+                                Icon(Icons.Rounded.Add, contentDescription = null, tint = OnInkNavy, modifier = Modifier.size(16.dp))
+                                Text("Add Main Goal", style = MaterialTheme.typography.labelMedium, color = OnInkNavy)
                             }
                         }
                     }
@@ -375,52 +399,43 @@ fun GoalsMindMapScreen(
             val _viewportCenter = centerXPx + centerYPx
         }
 
-        // Top Bar: Sun recenter, Moon habits ledger, "My Goals" with curved underline, (+) add main goal
-        Row(
+        // Upper Section matching reference: Day/Night theme toggle (left), centered "My Goals" with curved underline, circular (+) button (right)
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .align(Alignment.TopCenter)
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+                .padding(horizontal = 16.dp, vertical = 14.dp)
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                TopCircleFloatingButton(
-                    icon = Icons.Rounded.WbSunny,
-                    contentDescription = "Recenter goal map",
-                    tag = "goals_recenter_button",
-                    onClick = {
-                        zoom = DEFAULT_GOALS_ZOOM
-                        panX = 0f
-                        panY = 0f
-                    }
-                )
-                TopCircleFloatingButton(
-                    icon = Icons.Rounded.Bedtime,
-                    contentDescription = "Open daily habits ledger",
-                    tag = "goals_habits_sheet_button",
-                    onClick = { showHabitsLedgerSheet = true }
-                )
-            }
+            DayNightThemeTogglePill(
+                isDarkTheme = isDarkTheme,
+                onToggle = onToggleDarkTheme,
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .testTag("goals_theme_toggle")
+            )
 
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(
+                modifier = Modifier.align(Alignment.Center),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
                 Text(
                     text = "My Goals",
                     style = MaterialTheme.typography.headlineMedium.copy(
-                        fontSize = 23.sp,
+                        fontSize = 24.sp,
                         fontWeight = FontWeight.Bold
                     ),
                     color = InkNavy
                 )
-                Canvas(modifier = Modifier.size(width = 86.dp, height = 7.dp)) {
+                Spacer(modifier = Modifier.height(1.dp))
+                Canvas(modifier = Modifier.size(width = 96.dp, height = 8.dp)) {
                     val path = Path().apply {
-                        moveTo(4f, size.height * 0.65f)
-                        quadraticTo(size.width / 2f, -1f, size.width - 4f, size.height * 0.65f)
+                        moveTo(4f, size.height * 0.70f)
+                        quadraticTo(size.width / 2f, -1f, size.width - 4f, size.height * 0.70f)
                     }
                     drawPath(
                         path = path,
-                        color = Color(0xFF8C9EE8),
-                        style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round)
+                        color = Color(0xFF90A4FC),
+                        style = Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round)
                     )
                 }
             }
@@ -429,6 +444,7 @@ fun GoalsMindMapScreen(
                 icon = Icons.Rounded.Add,
                 contentDescription = "Add main goal",
                 tag = "goals_add_root_button",
+                modifier = Modifier.align(Alignment.CenterEnd),
                 onClick = {
                     if (rootNodes.size >= WellnessRepository.MAX_MAIN_GOALS) {
                         showRootLimitNotice = true
@@ -474,58 +490,69 @@ fun GoalsMindMapScreen(
                 .testTag("goals_minimap")
         )
 
-        // Bottom-Right Zoom Pill (- 68% +)
-        Surface(
+        // Bottom-Right Controls: Habits Ledger + Zoom Pill (- 68% +)
+        Row(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(end = 16.dp, bottom = 14.dp),
-            shape = RoundedCornerShape(24.dp),
-            color = CardWhite.copy(alpha = 0.96f),
-            border = BorderStroke(1.dp, SoftBorderBlue),
-            shadowElevation = 6.dp
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            TopCircleFloatingButton(
+                icon = Icons.Rounded.Bedtime,
+                contentDescription = "Open daily habits ledger",
+                tag = "goals_habits_sheet_button",
+                onClick = { showHabitsLedgerSheet = true }
+            )
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = CardWhite.copy(alpha = 0.96f),
+                border = BorderStroke(1.dp, SoftBorderBlue),
+                shadowElevation = 6.dp
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(32.dp)
-                        .testTag("goals_zoom_out")
-                        .clip(CircleShape)
-                        .clickable {
-                            zoom = (zoom - 0.1f).coerceIn(MIN_GOALS_ZOOM, MAX_GOALS_ZOOM)
-                        },
-                    contentAlignment = Alignment.Center
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Icon(Icons.Rounded.Remove, contentDescription = "Zoom out", tint = InkNavy, modifier = Modifier.size(18.dp))
-                }
-                Text(
-                    text = "${(zoom * 100f).roundToInt()}%",
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = InkNavy,
-                    modifier = Modifier
-                        .testTag("goals_zoom_label")
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable {
-                            zoom = DEFAULT_GOALS_ZOOM
-                            panX = 0f
-                            panY = 0f
-                        }
-                        .padding(horizontal = 6.dp, vertical = 4.dp)
-                )
-                Box(
-                    modifier = Modifier
-                        .size(32.dp)
-                        .testTag("goals_zoom_in")
-                        .clip(CircleShape)
-                        .clickable {
-                            zoom = (zoom + 0.1f).coerceIn(MIN_GOALS_ZOOM, MAX_GOALS_ZOOM)
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.Rounded.Add, contentDescription = "Zoom in", tint = InkNavy, modifier = Modifier.size(18.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .testTag("goals_zoom_out")
+                            .clip(CircleShape)
+                            .clickable {
+                                zoom = (zoom - 0.1f).coerceIn(MIN_GOALS_ZOOM, MAX_GOALS_ZOOM)
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Rounded.Remove, contentDescription = "Zoom out", tint = InkNavy, modifier = Modifier.size(18.dp))
+                    }
+                    Text(
+                        text = "${(zoom * 100f).roundToInt()}%",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = InkNavy,
+                        modifier = Modifier
+                            .testTag("goals_zoom_label")
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable {
+                                zoom = DEFAULT_GOALS_ZOOM
+                                panX = 0f
+                                panY = 0f
+                            }
+                            .padding(horizontal = 6.dp, vertical = 4.dp)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .testTag("goals_zoom_in")
+                            .clip(CircleShape)
+                            .clickable {
+                                zoom = (zoom + 0.1f).coerceIn(MIN_GOALS_ZOOM, MAX_GOALS_ZOOM)
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = "Zoom in", tint = InkNavy, modifier = Modifier.size(18.dp))
+                    }
                 }
             }
         }
@@ -677,21 +704,111 @@ fun GoalsMindMapScreen(
 }
 
 @Composable
+private fun DayNightThemeTogglePill(
+    isDarkTheme: Boolean,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val thumbOffsetX by animateDpAsState(
+        targetValue = if (isDarkTheme) 40.dp else 0.dp,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "theme_toggle_thumb_x"
+    )
+    val thumbColor by animateColorAsState(
+        targetValue = if (isDarkTheme) Color(0xFF2B3F7D) else ToggleActiveThumbNavy,
+        animationSpec = tween(durationMillis = 220),
+        label = "theme_toggle_thumb_color"
+    )
+    val sunColor by animateColorAsState(
+        targetValue = if (!isDarkTheme) ToggleSunGold else InkMuted,
+        animationSpec = tween(durationMillis = 200),
+        label = "theme_toggle_sun_color"
+    )
+    val moonColor by animateColorAsState(
+        targetValue = if (isDarkTheme) ToggleSunGold else Color(0xFF425282),
+        animationSpec = tween(durationMillis = 200),
+        label = "theme_toggle_moon_color"
+    )
+
+    Surface(
+        modifier = modifier
+            .size(width = 88.dp, height = 48.dp)
+            .clip(CircleShape)
+            .semantics {
+                role = Role.Switch
+                contentDescription = if (isDarkTheme) "Switch to light mode" else "Switch to dark mode"
+            }
+            .clickable(onClick = onToggle),
+        shape = CircleShape,
+        color = CardWhite,
+        border = BorderStroke(1.dp, SoftBorderBlue.copy(alpha = 0.75f)),
+        shadowElevation = 6.dp
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(4.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .offset(x = thumbOffsetX)
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(thumbColor)
+            )
+            Row(
+                modifier = Modifier.fillMaxSize(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.WbSunny,
+                        contentDescription = null,
+                        tint = sunColor,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(40.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.DarkMode,
+                        contentDescription = null,
+                        tint = moonColor,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun TopCircleFloatingButton(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     contentDescription: String,
     tag: String,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     Surface(
-        modifier = Modifier
-            .size(44.dp)
+        modifier = modifier
+            .size(48.dp)
             .testTag(tag)
             .clip(CircleShape)
             .clickable(onClick = onClick),
         shape = CircleShape,
         color = CardWhite.copy(alpha = 0.96f),
-        border = BorderStroke(1.dp, SoftBorderBlue),
+        border = BorderStroke(1.dp, SoftBorderBlue.copy(alpha = 0.75f)),
         shadowElevation = 6.dp
     ) {
         Box(contentAlignment = Alignment.Center) {
@@ -699,7 +816,7 @@ private fun TopCircleFloatingButton(
                 imageVector = icon,
                 contentDescription = contentDescription,
                 tint = InkNavy,
-                modifier = Modifier.size(21.dp)
+                modifier = Modifier.size(22.dp)
             )
         }
     }
@@ -862,8 +979,8 @@ private fun DetachedActivityPillBadge(
             .clip(CircleShape)
             .clickable(onClick = onClick),
         shape = CircleShape,
-        color = Color(0xFFFDF5D8),
-        border = BorderStroke(1.dp, Color(0xFFEDD997))
+        color = WarmCreamSurface,
+        border = BorderStroke(1.dp, WarmCreamBorder)
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
@@ -1023,7 +1140,7 @@ private fun DailyHabitsLedgerModal(
                                 Text(
                                     text = "+ Log",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = Color.White,
+                                    color = OnInkNavy,
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                                 )
                             }
@@ -1064,7 +1181,7 @@ private fun DailyHabitsLedgerModal(
                             Text(
                                 text = "Close",
                                 style = MaterialTheme.typography.labelLarge,
-                                color = Color.White,
+                                color = OnInkNavy,
                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 7.dp)
                             )
                         }

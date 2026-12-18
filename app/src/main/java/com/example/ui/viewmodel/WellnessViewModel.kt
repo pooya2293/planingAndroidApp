@@ -30,6 +30,7 @@ import com.example.data.repository.AiCoachRepository
 import com.example.data.repository.DragConflictResolver
 import com.example.data.repository.DropConflictResolution
 import com.example.data.repository.GoalMutationResult
+import com.example.data.repository.ManualSyncUiState
 import com.example.data.repository.NighttimeSleepResolver
 import com.example.data.repository.PendingDropConflict
 import com.example.data.repository.ScheduleDecisionEngine
@@ -132,8 +133,15 @@ data class WellnessUiState(
     val isFocusScreenVisible: Boolean = false,
     val activeAmbientSound: AmbientSoundKind? = null,
     val activeEndPrompt: ActivityEndPromptState? = null,
-    val hasUnclaimedLegacyData: Boolean = false
+    val hasUnclaimedLegacyData: Boolean = false,
+    val manualSyncState: ManualSyncUiState = ManualSyncUiState(),
+    val activityEditorMode: ActivityEditorMode? = null
 )
+
+sealed interface ActivityEditorMode {
+    data object Create : ActivityEditorMode
+    data class Edit(val activity: UpcomingActivity) : ActivityEditorMode
+}
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class WellnessViewModel(
@@ -175,7 +183,8 @@ class WellnessViewModel(
         val impact: ScheduleImpact = ScheduleImpact(),
         val pendingDropConflict: PendingDropConflict? = null,
         val baselineAm: List<ScheduleBlock> = emptyList(),
-        val baselinePm: List<ScheduleBlock> = emptyList()
+        val baselinePm: List<ScheduleBlock> = emptyList(),
+        val activityEditorMode: ActivityEditorMode? = null
     )
 
     private data class AiUiState(
@@ -352,13 +361,22 @@ class WellnessViewModel(
         GoalTreeBundle(nodes, activities, scheduled)
     }
 
+    private val cloudSyncMetaFlow: Flow<Pair<Boolean, ManualSyncUiState>> = combine(
+        repository.hasUnclaimedLegacyDataFlow,
+        repository.manualSyncUiStateFlow
+    ) { hasLegacy, manualSync ->
+        hasLegacy to manualSync
+    }
+
     val uiState: StateFlow<WellnessUiState> = combine(
         uiCoreFlow,
         aiStateFlow,
         liveBundleFlow,
         goalTreeFlow,
-        repository.hasUnclaimedLegacyDataFlow
-    ) { core, ai, bundle, goalTree, hasUnclaimedLegacyData ->
+        cloudSyncMetaFlow
+    ) { core, ai, bundle, goalTree, cloudMeta ->
+        val hasUnclaimedLegacyData = cloudMeta.first
+        val manualSyncState = cloudMeta.second
         val dateData = core.dateData
         val goals = core.goals
         val window = core.calendarPair.first
@@ -459,7 +477,9 @@ class WellnessViewModel(
             isFocusScreenVisible = decision.isFocusScreenVisible && focusBlock != null && focusBlock.effectiveStatus == BlockExecutionStatus.IN_PROGRESS,
             activeAmbientSound = decision.activeAmbientSound,
             activeEndPrompt = decision.activeEndPrompt,
-            hasUnclaimedLegacyData = hasUnclaimedLegacyData
+            hasUnclaimedLegacyData = hasUnclaimedLegacyData,
+            manualSyncState = manualSyncState,
+            activityEditorMode = inter.activityEditorMode
         )
     }.stateIn(
         scope = viewModelScope,
@@ -510,6 +530,16 @@ class WellnessViewModel(
         val cleaned = message.trim()
         if (cleaned.isNotEmpty()) {
             showBanner(cleaned.take(120))
+        }
+    }
+
+    fun syncChangesToCloud() {
+        viewModelScope.launch {
+            val result = repository.syncPendingChangesNow()
+            if (result.isSuccess) {
+                delay(1_800L)
+                repository.clearManualSyncSuccess()
+            }
         }
     }
 
@@ -697,7 +727,8 @@ class WellnessViewModel(
             selectedBlockPeriod = null,
             previewBlocks = null,
             impact = ScheduleImpact(),
-            pendingDropConflict = null
+            pendingDropConflict = null,
+            activityEditorMode = null
         )
     }
 
@@ -712,7 +743,8 @@ class WellnessViewModel(
             selectedBlockPeriod = null,
             previewBlocks = null,
             impact = ScheduleImpact(),
-            pendingDropConflict = null
+            pendingDropConflict = null,
+            activityEditorMode = null
         )
     }
 
@@ -725,16 +757,38 @@ class WellnessViewModel(
             selectedBlockPeriod = null,
             previewBlocks = null,
             impact = ScheduleImpact(),
-            pendingDropConflict = null
+            pendingDropConflict = null,
+            activityEditorMode = null
         )
     }
 
     fun openProfile() {
-        interactionFlow.value = interactionFlow.value.copy(isProfileOpen = true)
+        interactionFlow.value = interactionFlow.value.copy(
+            isProfileOpen = true,
+            activityEditorMode = null
+        )
     }
 
     fun closeProfile() {
         interactionFlow.value = interactionFlow.value.copy(isProfileOpen = false)
+    }
+
+    fun openCreateActivityEditor() {
+        interactionFlow.value = interactionFlow.value.copy(
+            activityEditorMode = ActivityEditorMode.Create
+        )
+    }
+
+    fun openEditActivityEditor(activity: UpcomingActivity) {
+        interactionFlow.value = interactionFlow.value.copy(
+            activityEditorMode = ActivityEditorMode.Edit(activity)
+        )
+    }
+
+    fun closeActivityEditor() {
+        interactionFlow.value = interactionFlow.value.copy(
+            activityEditorMode = null
+        )
     }
 
     // ---- Clock & Schedule Interactions (Date-Scoped) ----
@@ -1208,6 +1262,9 @@ class WellnessViewModel(
         icon: BlockIcon
     ) {
         val dk = selectedDateFlow.value
+        if (interactionFlow.value.activityEditorMode != null) {
+            interactionFlow.value = interactionFlow.value.copy(activityEditorMode = null)
+        }
         viewModelScope.launch {
             repository.addCustomActivity(dk, title, startTime, endTime, fillHex, icon)
             showBanner("Added \"$title\" to schedule")
@@ -1227,12 +1284,14 @@ class WellnessViewModel(
             val cur = interactionFlow.value
             val oldLinked = activity.linkedBlockId
             val oldBase = oldLinked?.removeSuffix("-am")?.removeSuffix("-pm")
-            if (cur.selectedBlockId != null && (cur.selectedBlockId == oldLinked || (oldBase != null && cur.selectedBlockId.startsWith("$oldBase-")))) {
+            val shouldClearSelection = cur.selectedBlockId != null && (cur.selectedBlockId == oldLinked || (oldBase != null && cur.selectedBlockId.startsWith("$oldBase-")))
+            if (shouldClearSelection || cur.activityEditorMode != null) {
                 interactionFlow.value = cur.copy(
-                    selectedBlockId = null,
-                    selectedBlockPeriod = null,
-                    previewBlocks = null,
-                    impact = ScheduleImpact()
+                    selectedBlockId = if (shouldClearSelection) null else cur.selectedBlockId,
+                    selectedBlockPeriod = if (shouldClearSelection) null else cur.selectedBlockPeriod,
+                    previewBlocks = if (shouldClearSelection) null else cur.previewBlocks,
+                    impact = if (shouldClearSelection) ScheduleImpact() else cur.impact,
+                    activityEditorMode = null
                 )
             }
             repository.updateUpcomingActivity(dk, activity, newTitle, startTime, endTime, fillHex, icon)
@@ -1246,12 +1305,14 @@ class WellnessViewModel(
             val cur = interactionFlow.value
             val oldLinked = activity.linkedBlockId
             val oldBase = oldLinked?.removeSuffix("-am")?.removeSuffix("-pm")
-            if (cur.selectedBlockId != null && (cur.selectedBlockId == oldLinked || (oldBase != null && cur.selectedBlockId.startsWith("$oldBase-")))) {
+            val shouldClearSelection = cur.selectedBlockId != null && (cur.selectedBlockId == oldLinked || (oldBase != null && cur.selectedBlockId.startsWith("$oldBase-")))
+            if (shouldClearSelection || cur.activityEditorMode != null) {
                 interactionFlow.value = cur.copy(
-                    selectedBlockId = null,
-                    selectedBlockPeriod = null,
-                    previewBlocks = null,
-                    impact = ScheduleImpact()
+                    selectedBlockId = if (shouldClearSelection) null else cur.selectedBlockId,
+                    selectedBlockPeriod = if (shouldClearSelection) null else cur.selectedBlockPeriod,
+                    previewBlocks = if (shouldClearSelection) null else cur.previewBlocks,
+                    impact = if (shouldClearSelection) ScheduleImpact() else cur.impact,
+                    activityEditorMode = null
                 )
             }
             repository.deleteUpcomingActivity(dk, activity)
@@ -1463,6 +1524,9 @@ class WellnessViewModel(
         overrideFillHex: Long? = null,
         overrideIcon: BlockIcon? = null
     ) {
+        if (interactionFlow.value.activityEditorMode != null) {
+            interactionFlow.value = interactionFlow.value.copy(activityEditorMode = null)
+        }
         viewModelScope.launch {
             val scheduled = repository.scheduleGoalActivity(
                 activity = activity,

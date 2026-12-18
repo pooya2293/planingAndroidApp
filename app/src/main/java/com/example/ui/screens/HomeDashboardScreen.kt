@@ -47,6 +47,7 @@ import com.example.data.model.QuickLogKind
 import com.example.data.model.ScheduleBlock
 import com.example.data.model.UpcomingActivity
 import com.example.ui.components.ActiveMetricDialog
+import com.example.ui.components.CloudSyncBannerButton
 import com.example.ui.components.GoalsCard
 import com.example.ui.components.HabitMetricPillsRow
 import com.example.ui.components.HeroCoinClockSection
@@ -89,6 +90,8 @@ fun HomeDashboardScreen(
     onAddCustomActivity: (String, String, String, Long, BlockIcon) -> Unit,
     onUpdateActivity: (UpcomingActivity, String, String, String, Long, BlockIcon) -> Unit,
     onDeleteActivity: (UpcomingActivity) -> Unit,
+    onOpenCreateActivity: () -> Unit = {},
+    onOpenEditActivity: (UpcomingActivity) -> Unit = {},
     onAddClockBlock: (String, String, String, Long, BlockIcon, UpcomingActivity?) -> Unit,
     onUpdateScheduleBlock: (ScheduleBlock, String, String, String, Long, BlockIcon) -> Unit,
     onReorderScheduleBlocks: (String, List<String>) -> Unit,
@@ -97,6 +100,7 @@ fun HomeDashboardScreen(
     userAvatarModel: String? = null,
     onStartManualFocus: (title: String, durationMins: Int, fillHex: Long, icon: BlockIcon) -> Unit = { _, _, _, _ -> },
     onOpenActiveFocus: () -> Unit = {},
+    onSyncChangesToCloud: () -> Unit = {},
     modifier: Modifier = Modifier,
     onCreateGoalActivity: (
         goalId: String,
@@ -154,11 +158,12 @@ fun HomeDashboardScreen(
     ) {
         val canFitSingleScreen = constraints.hasBoundedHeight && maxHeight >= 520.dp
         val availH = maxHeight
+        val isSyncBannerVisible = uiState.manualSyncState.isVisible
         val clockSize = when {
             !canFitSingleScreen -> 208.dp
-            availH < 630.dp -> 184.dp
-            availH < 710.dp -> 204.dp
-            else -> 222.dp
+            availH < 630.dp -> if (isSyncBannerVisible) 168.dp else 184.dp
+            availH < 710.dp -> if (isSyncBannerVisible) 186.dp else 204.dp
+            else -> if (isSyncBannerVisible) 204.dp else 222.dp
         }
         val sectionGap = if (canFitSingleScreen && availH < 660.dp) 6.dp else 8.dp
 
@@ -188,6 +193,12 @@ fun HomeDashboardScreen(
                 earnedUsd = uiState.metrics.earnedUsd,
                 avatarModel = userAvatarModel,
                 onProfileClick = onOpenProfile
+            )
+
+            // Dynamic Manual Firebase Sync Banner (shown only when local & cloud differ)
+            CloudSyncBannerButton(
+                syncState = uiState.manualSyncState,
+                onSyncClick = onSyncChangesToCloud
             )
 
             // Horizontal Habit Metric Pills Above the Clock
@@ -268,6 +279,8 @@ fun HomeDashboardScreen(
                         onAddCustomActivity = onAddCustomActivity,
                         onUpdateActivity = onUpdateActivity,
                         onDeleteActivity = onDeleteActivity,
+                        onOpenCreateActivity = onOpenCreateActivity,
+                        onOpenEditActivity = onOpenEditActivity,
                         onAddClockBlock = onAddClockBlock,
                         onUpdateScheduleBlock = onUpdateScheduleBlock,
                         onReorderScheduleBlocks = onReorderScheduleBlocks,
@@ -365,7 +378,14 @@ fun HomeDashboardScreen(
                 showManualFocusDialog = false
                 onStartManualFocus(title, durationMins, fillHex, icon)
             },
-            onDismiss = { showManualFocusDialog = false }
+            onDismiss = { showManualFocusDialog = false },
+            goalNodes = uiState.goalNodes,
+            goalActivities = uiState.goalActivities,
+            onCreateGoalActivity = onCreateGoalActivity,
+            onUpdateGoalActivity = onUpdateGoalActivity,
+            onScheduleGoalActivity = { act, start, end ->
+                onScheduleGoalActivity(act, start, end, null, null, null)
+            }
         )
     }
 }

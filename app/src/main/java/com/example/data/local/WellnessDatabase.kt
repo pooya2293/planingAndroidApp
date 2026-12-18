@@ -20,14 +20,16 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         GoalSeedStateEntity::class,
         LegacyMigrationStateEntity::class,
         LocalAccountEntity::class,
-        AuthSessionEntity::class
+        AuthSessionEntity::class,
+        PendingSyncChangeEntity::class
     ],
-    version = 9,
+    version = 10,
     exportSchema = false
 )
 abstract class WellnessDatabase : RoomDatabase() {
     abstract fun wellnessDao(): WellnessDao
     abstract fun goalTreeDao(): GoalTreeDao
+    abstract fun syncOutboxDao(): SyncOutboxDao
 
     companion object {
         @Volatile
@@ -568,6 +570,27 @@ abstract class WellnessDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `pending_sync_changes` (
+                        `ownerKey` TEXT NOT NULL,
+                        `entityType` TEXT NOT NULL,
+                        `entityId` TEXT NOT NULL,
+                        `operation` TEXT NOT NULL,
+                        `updatedAtMillis` INTEGER NOT NULL,
+                        `lastError` TEXT,
+                        PRIMARY KEY(`ownerKey`, `entityType`, `entityId`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_pending_sync_changes_ownerKey` ON `pending_sync_changes` (`ownerKey`)"
+                )
+            }
+        }
+
         fun getInstance(context: Context): WellnessDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -583,7 +606,8 @@ abstract class WellnessDatabase : RoomDatabase() {
                         MIGRATION_5_6,
                         MIGRATION_6_7,
                         MIGRATION_7_8,
-                        MIGRATION_8_9
+                        MIGRATION_8_9,
+                        MIGRATION_9_10
                     )
                     .build().also { INSTANCE = it }
             }

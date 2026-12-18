@@ -2,7 +2,10 @@ package com.example
 
 import android.Manifest
 import android.app.Activity
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
@@ -64,6 +67,7 @@ import com.example.ui.components.NotebookPaperBackground
 import com.example.ui.components.ScheduleConflictDialog
 import com.example.ui.components.ScheduleStatusBanner
 import com.example.ui.components.ThreeItemBottomNavBar
+import com.example.ui.screens.ActivityEditorScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.GoalsMindMapScreen
 import com.example.ui.screens.HomeDashboardScreen
@@ -72,10 +76,20 @@ import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.StatsScreen
 import com.example.ui.theme.CardWhite
 import com.example.ui.theme.InkNavy
+import com.example.ui.theme.LocalAutoThemeEnabled
+import com.example.ui.theme.LocalIsDarkTheme
+import com.example.ui.theme.LocalSetAutoThemeEnabled
+import com.example.ui.theme.LocalToggleDarkTheme
 import com.example.ui.theme.SketchbookTheme
+import com.example.ui.theme.ThemePreferences
+import com.example.ui.theme.isDarkThemeState
+import com.example.ui.theme.isScheduledDarkTimeNow
+import com.example.ui.theme.millisUntilNextThemeTransition
+import com.example.ui.viewmodel.ActivityEditorMode
 import com.example.ui.viewmodel.AuthViewModel
 import com.example.ui.viewmodel.WellnessViewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.withContext
 
@@ -87,11 +101,123 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         notificationIntentState = intent
         applyPromptWakeFlags(isWakePromptIntent(intent), keepScreenOn = isEndWarningIntent(intent))
+        val initialUserKey = ThemePreferences.DEFAULT_USER_KEY
+        val initialAutoTheme = ThemePreferences.isAutoThemeEnabled(this, initialUserKey)
+        val initialDarkMode = ThemePreferences.resolveEffectiveDarkTheme(this, initialUserKey)
+        isDarkThemeState = initialDarkMode
         setContent {
-            SketchbookTheme {
+            var activeThemeUserKey by remember { mutableStateOf(initialUserKey) }
+            var isAutoThemeEnabled by remember { mutableStateOf(initialAutoTheme) }
+            var isDarkTheme by remember { mutableStateOf(initialDarkMode) }
+            var themeSyncTick by remember { mutableStateOf(0) }
+            val lifecycleOwner = LocalLifecycleOwner.current
+
+            fun syncScheduledThemeIfEnabled() {
+                if (isAutoThemeEnabled) {
+                    val scheduledDark = isScheduledDarkTimeNow()
+                    if (isDarkTheme != scheduledDark) {
+                        isDarkTheme = scheduledDark
+                    }
+                    if (isDarkThemeState != scheduledDark) {
+                        isDarkThemeState = scheduledDark
+                    }
+                }
+            }
+
+            // Re-sync immediately when returning from background
+            DisposableEffect(lifecycleOwner, isAutoThemeEnabled, activeThemeUserKey) {
+                val observer = LifecycleEventObserver { _, event ->
+                    if (event == Lifecycle.Event.ON_RESUME && isAutoThemeEnabled) {
+                        syncScheduledThemeIfEnabled()
+                        themeSyncTick++
+                    }
+                }
+                lifecycleOwner.lifecycle.addObserver(observer)
+                onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+            }
+
+            // Re-sync immediately when device time, timezone, or minute tick changes
+            DisposableEffect(isAutoThemeEnabled, activeThemeUserKey) {
+                if (!isAutoThemeEnabled) {
+                    onDispose { }
+                } else {
+                    val receiver = object : BroadcastReceiver() {
+                        override fun onReceive(context: Context?, intent: Intent?) {
+                            syncScheduledThemeIfEnabled()
+                            if (intent?.action == Intent.ACTION_TIME_CHANGED ||
+                                intent?.action == Intent.ACTION_TIMEZONE_CHANGED
+                            ) {
+                                themeSyncTick++
+                            }
+                        }
+                    }
+                    val filter = IntentFilter().apply {
+                        addAction(Intent.ACTION_TIME_CHANGED)
+                        addAction(Intent.ACTION_TIMEZONE_CHANGED)
+                        addAction(Intent.ACTION_TIME_TICK)
+                    }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+                    } else {
+                        registerReceiver(receiver, filter)
+                    }
+                    onDispose {
+                        runCatching { unregisterReceiver(receiver) }
+                    }
+                }
+            }
+
+            // Schedule in-app transition at the exact next 06:00 or 18:00 local boundary
+            LaunchedEffect(isAutoThemeEnabled, activeThemeUserKey, themeSyncTick) {
+                while (isAutoThemeEnabled) {
+                    syncScheduledThemeIfEnabled()
+                    val waitMs = millisUntilNextThemeTransition()
+                    delay(waitMs)
+                    syncScheduledThemeIfEnabled()
+                }
+            }
+
+            SketchbookTheme(
+                darkTheme = isDarkTheme,
+                autoThemeEnabled = isAutoThemeEnabled,
+                onSetAutoThemeEnabled = { enabled ->
+                    isAutoThemeEnabled = enabled
+                    ThemePreferences.setAutoThemeEnabled(this@MainActivity, enabled, activeThemeUserKey)
+                    if (enabled) {
+                        val scheduledDark = isScheduledDarkTimeNow()
+                        isDarkTheme = scheduledDark
+                        isDarkThemeState = scheduledDark
+                        themeSyncTick++
+                    } else {
+                        // Preserve the currently displayed theme when disabling automatic switching
+                        ThemePreferences.setDarkMode(this@MainActivity, isDarkTheme, activeThemeUserKey)
+                    }
+                },
+                onToggleDarkTheme = {
+                    val next = !isDarkTheme
+                    if (isAutoThemeEnabled) {
+                        isAutoThemeEnabled = false
+                        ThemePreferences.setAutoThemeEnabled(this@MainActivity, false, activeThemeUserKey)
+                    }
+                    isDarkTheme = next
+                    isDarkThemeState = next
+                    ThemePreferences.setDarkMode(this@MainActivity, next, activeThemeUserKey)
+                }
+            ) {
                 SketchbookApp(
                     pendingNotificationIntent = notificationIntentState,
-                    onNotificationIntentHandled = { notificationIntentState = null }
+                    onNotificationIntentHandled = { notificationIntentState = null },
+                    onActiveUserKeyChanged = { userKey ->
+                        if (activeThemeUserKey != userKey) {
+                            activeThemeUserKey = userKey
+                            val userAuto = ThemePreferences.isAutoThemeEnabled(this@MainActivity, userKey)
+                            val userDark = ThemePreferences.resolveEffectiveDarkTheme(this@MainActivity, userKey)
+                            isAutoThemeEnabled = userAuto
+                            isDarkTheme = userDark
+                            isDarkThemeState = userDark
+                            themeSyncTick++
+                        }
+                    }
                 )
             }
         }
@@ -135,7 +261,8 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun SketchbookApp(
     pendingNotificationIntent: Intent? = null,
-    onNotificationIntentHandled: () -> Unit = {}
+    onNotificationIntentHandled: () -> Unit = {},
+    onActiveUserKeyChanged: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -158,6 +285,18 @@ fun SketchbookApp(
 
     val activeUser by authViewModel.activeUser.collectAsStateWithLifecycle()
     val authFeedback by authViewModel.feedback.collectAsStateWithLifecycle()
+
+    LaunchedEffect(activeUser?.sessionKey, activeUser?.isAuthenticated) {
+        val current = activeUser
+        if (current != null) {
+            val themeUserKey = if (current.isAuthenticated) {
+                current.sessionKey.ifBlank { ThemePreferences.DEFAULT_USER_KEY }
+            } else {
+                ThemePreferences.DEFAULT_USER_KEY
+            }
+            onActiveUserKeyChanged(themeUserKey)
+        }
+    }
 
     LaunchedEffect(activeUser) {
         val current = activeUser
@@ -241,7 +380,8 @@ private fun AuthenticatedSketchbookShell(
                     legacyLocalOwnerKey = activeUser.localAccountId
                         ?.takeIf { activeUser.cloudMigrationPending }
                         ?.let { "local:$it" },
-                    onSyncError = { msg -> syncErrorFlow.value = msg }
+                    onSyncError = { msg -> syncErrorFlow.value = msg },
+                    syncOutboxDao = wellnessDatabase.syncOutboxDao()
                 ),
                 aiRepository = PlaceholderAiCoachRepository(),
                 promptBridge = AndroidSchedulePromptBridge(context.applicationContext)
@@ -345,13 +485,15 @@ private fun AuthenticatedSketchbookShell(
     }
 
     Scaffold(
-        containerColor = if (isPureWhiteCalendar) CardWhite else Color.Transparent,
+        containerColor = if (isPureWhiteCalendar && uiState.activityEditorMode == null) CardWhite else Color.Transparent,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         bottomBar = {
-            ThreeItemBottomNavBar(
-                currentTab = uiState.currentTab,
-                onSelectTab = viewModel::selectTab
-            )
+            if (uiState.activityEditorMode == null) {
+                ThreeItemBottomNavBar(
+                    currentTab = uiState.currentTab,
+                    onSelectTab = viewModel::selectTab
+                )
+            }
         }
     ) { innerPadding ->
         Box(
@@ -360,7 +502,46 @@ private fun AuthenticatedSketchbookShell(
                 .statusBarsPadding()
                 .padding(innerPadding)
         ) {
-            if (uiState.isProfileOpen) {
+            val activeEditorMode = uiState.activityEditorMode
+            if (activeEditorMode != null) {
+                val linkedBlocks = remember(activeEditorMode, uiState.amBlocks, uiState.pmBlocks) {
+                    val target = (activeEditorMode as? ActivityEditorMode.Edit)?.activity
+                    val lid = target?.linkedBlockId
+                    if (lid == null) {
+                        emptyList()
+                    } else {
+                        val allBlocks = uiState.amBlocks + uiState.pmBlocks
+                        val base = lid.removeSuffix("-am").removeSuffix("-pm")
+                        allBlocks.filter {
+                            it.id == lid || ((lid.endsWith("-am") || lid.endsWith("-pm")) && (it.id == "$base-am" || it.id == "$base-pm"))
+                        }.sortedBy { it.startMins }
+                    }
+                }
+                ActivityEditorScreen(
+                    mode = activeEditorMode,
+                    linkedBlocks = linkedBlocks,
+                    goalNodes = uiState.goalNodes,
+                    goalActivities = uiState.goalActivities,
+                    onSaveNewActivity = viewModel::addCustomActivity,
+                    onUpdateActivity = viewModel::updateUpcomingActivity,
+                    onDeleteActivity = viewModel::deleteUpcomingActivity,
+                    onCreateGoalActivity = { goalId, title, desc, status, fillHex, icon, durMins, onCreated ->
+                        viewModel.createGoalActivity(goalId, title, desc, status, fillHex, icon, durMins, onCreated)
+                    },
+                    onUpdateGoalActivity = viewModel::updateGoalActivity,
+                    onScheduleGoalActivity = { act, start, end, overrideTitle, overrideFillHex, overrideIcon ->
+                        viewModel.scheduleGoalActivity(
+                            activity = act,
+                            startTime = start,
+                            endTime = end,
+                            overrideTitle = overrideTitle,
+                            overrideFillHex = overrideFillHex,
+                            overrideIcon = overrideIcon
+                        )
+                    },
+                    onNavigateBack = viewModel::closeActivityEditor
+                )
+            } else if (uiState.isProfileOpen) {
                 ProfileScreen(
                     uiState = uiState,
                     activeUser = activeUser,
@@ -382,7 +563,9 @@ private fun AuthenticatedSketchbookShell(
                     onToggleWeeklyHoliday = viewModel::toggleWeeklyHoliday,
                     onUpdateStreakRequirement = viewModel::updateStreakDailyRequirement,
                     onImportLegacyData = viewModel::importLegacyDefaultData,
-                    onDismissLegacyData = viewModel::dismissLegacyDefaultData
+                    onDismissLegacyData = viewModel::dismissLegacyDefaultData,
+                    autoThemeEnabled = LocalAutoThemeEnabled.current,
+                    onSetAutoThemeEnabled = LocalSetAutoThemeEnabled.current
                 )
             } else {
                 when (uiState.currentTab) {
@@ -412,6 +595,8 @@ private fun AuthenticatedSketchbookShell(
                             onAddCustomActivity = viewModel::addCustomActivity,
                             onUpdateActivity = viewModel::updateUpcomingActivity,
                             onDeleteActivity = viewModel::deleteUpcomingActivity,
+                            onOpenCreateActivity = viewModel::openCreateActivityEditor,
+                            onOpenEditActivity = viewModel::openEditActivityEditor,
                             onAddClockBlock = viewModel::addClockBlock,
                             onUpdateScheduleBlock = viewModel::updateScheduleBlock,
                             onReorderScheduleBlocks = viewModel::reorderClockBlocks,
@@ -420,6 +605,7 @@ private fun AuthenticatedSketchbookShell(
                             userAvatarModel = activeUser.avatarModel,
                             onStartManualFocus = viewModel::startManualFocusSession,
                             onOpenActiveFocus = viewModel::openFocusModeIfActive,
+                            onSyncChangesToCloud = viewModel::syncChangesToCloud,
                             onCreateGoalActivity = { goalId, title, desc, status, fillHex, icon, durMins, onCreated ->
                                 viewModel.createGoalActivity(goalId, title, desc, status, fillHex, icon, durMins, onCreated)
                             },
@@ -459,6 +645,8 @@ private fun AuthenticatedSketchbookShell(
                     DashboardTab.HABITS -> GoalsMindMapScreen(
                         uiState = uiState,
                         userAvatarModel = activeUser.avatarModel,
+                        isDarkTheme = LocalIsDarkTheme.current,
+                        onToggleDarkTheme = LocalToggleDarkTheme.current,
                         onCreateGoalNode = { title, parentGoalId, fillHex, icon ->
                             viewModel.createGoalNode(title, parentGoalId, fillHex, icon)
                         },

@@ -8,7 +8,7 @@
         "userId": { "type": "string", "description": "Firebase Auth UID of the profile owner." },
         "username": { "type": "string", "description": "Display username chosen by the user (3-30 chars)." },
         "photoUrl": { "type": "string", "description": "Optional remote avatar URL." },
-        "authProvider": { "type": "string", "enum": ["google"], "description": "Authentication provider identifier." },
+        "authProvider": { "type": "string", "enum": ["google", "password"], "description": "Authentication provider identifier." },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -170,7 +170,7 @@
         "title": { "type": "string" },
         "goalId": { "type": "string" },
         "description": { "type": "string" },
-        "status": { "type": "string", "enum": ["NOT_STARTED", "IN_PROGRESS", "COMPLETED"] },
+        "status": { "type": "string", "enum": ["ACTIVE", "NOT_STARTED", "IN_PROGRESS", "COMPLETED"] },
         "fillHex": { "type": "integer" },
         "iconKey": { "type": "string" },
         "defaultDurationMins": { "type": "integer" },

@@ -46,6 +46,7 @@ import com.example.data.model.DashboardTab
 import com.example.ui.theme.CardWhite
 import com.example.ui.theme.InkMuted
 import com.example.ui.theme.InkNavy
+import com.example.ui.theme.OnInkNavy
 import com.example.ui.theme.PastelPeriwinkle
 import com.example.ui.theme.SoftBorderBlue
 
@@ -178,7 +179,7 @@ private fun BottomNavItem(
                         Icon(
                             imageVector = icon,
                             contentDescription = tab.label,
-                            tint = Color.White,
+                            tint = OnInkNavy,
                             modifier = Modifier.size(20.dp)
                         )
                     }

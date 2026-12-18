@@ -67,6 +67,9 @@ import com.example.ui.theme.OnlineGreen
 import com.example.ui.theme.SoftBorderBlue
 import com.example.ui.theme.SurfaceContainer
 import com.example.ui.theme.SurfaceLow
+import com.example.ui.theme.OnInkNavy
+import com.example.ui.theme.WarmCreamSurface
+import com.example.ui.theme.WarmCreamBorder
 
 /**
  * Mandatory chooser dialog shown whenever the user clicks a goal's (+) button.
@@ -219,7 +222,7 @@ fun AddGoalOrActivityChooserDialog(
                                 modifier = Modifier
                                     .size(38.dp)
                                     .clip(CircleShape)
-                                    .background(Color(0xFFFDF5D8)),
+                                    .background(WarmCreamSurface),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
@@ -480,7 +483,7 @@ fun GoalEditorDialog(
                                 Text(
                                     text = saveButtonText,
                                     style = MaterialTheme.typography.labelLarge,
-                                    color = Color.White,
+                                    color = OnInkNavy,
                                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
                                 )
                             }
@@ -549,8 +552,8 @@ fun GoalActivityEditorDialog(
                             modifier = Modifier
                                 .size(38.dp)
                                 .clip(CircleShape)
-                                .background(Color(0xFFFDF5D8))
-                                .border(1.dp, Color(0xFFE7CE87), CircleShape),
+                                .background(WarmCreamSurface)
+                                .border(1.dp, WarmCreamBorder, CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
                             SketchBlockIconView(icon = selectedIcon, size = 20.dp, tint = InkNavy)
@@ -673,7 +676,7 @@ fun GoalActivityEditorDialog(
                                     Text(
                                         text = st.label,
                                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                        color = if (selected) Color.White else InkNavy,
+                                        color = if (selected) OnInkNavy else InkNavy,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp)
@@ -709,7 +712,7 @@ fun GoalActivityEditorDialog(
                                     Text(
                                         text = formatDurationShort(mins),
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = if (isSel) Color.White else InkNavy,
+                                        color = if (isSel) OnInkNavy else InkNavy,
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                                     )
                                 }
@@ -812,7 +815,7 @@ fun GoalActivityEditorDialog(
                                 Text(
                                     text = if (initialActivity == null) "Add Activity" else "Save",
                                     style = MaterialTheme.typography.labelLarge,
-                                    color = Color.White,
+                                    color = OnInkNavy,
                                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
                                 )
                             }
@@ -922,7 +925,7 @@ fun GoalDetailSheetDialog(
                                 color = InkNavy
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
-                                    Icon(Icons.Rounded.Add, contentDescription = "Add to goal", tint = Color.White, modifier = Modifier.size(18.dp))
+                                    Icon(Icons.Rounded.Add, contentDescription = "Add to goal", tint = OnInkNavy, modifier = Modifier.size(18.dp))
                                 }
                             }
                         }
@@ -1010,8 +1013,8 @@ fun GoalDetailSheetDialog(
                                         .clip(RoundedCornerShape(14.dp))
                                         .clickable { onEditActivity(act) },
                                     shape = RoundedCornerShape(14.dp),
-                                    color = Color(0xFFFDF5D8),
-                                    border = BorderStroke(1.dp, Color(0xFFE7CE87))
+                                    color = WarmCreamSurface,
+                                    border = BorderStroke(1.dp, WarmCreamBorder)
                                 ) {
                                     Row(
                                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -1093,7 +1096,7 @@ fun GoalDetailSheetDialog(
                             Text(
                                 text = "Done",
                                 style = MaterialTheme.typography.labelLarge,
-                                color = Color.White,
+                                color = OnInkNavy,
                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 7.dp)
                             )
                         }

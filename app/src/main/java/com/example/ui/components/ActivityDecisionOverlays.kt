@@ -64,6 +64,7 @@ import com.example.ui.theme.ProgressLavenderStart
 import com.example.ui.theme.SoftBorderBlue
 import com.example.ui.theme.SurfaceContainer
 import com.example.ui.theme.SurfaceLow
+import com.example.ui.theme.OnInkNavy
 
 data class ActivityStartPromptState(
     val dateKey: String,
@@ -300,7 +301,7 @@ fun ActivityStartDecisionOverlay(
                             shape = CircleShape,
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = InkNavy,
-                                contentColor = Color.White
+                                contentColor = OnInkNavy
                             ),
                             elevation = ButtonDefaults.buttonElevation(defaultElevation = 6.dp),
                             modifier = Modifier
@@ -443,7 +444,7 @@ fun ActivityStartDecisionOverlay(
                             shape = CircleShape,
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = InkNavy,
-                                contentColor = Color.White
+                                contentColor = OnInkNavy
                             ),
                             elevation = ButtonDefaults.buttonElevation(defaultElevation = 8.dp),
                             modifier = Modifier
@@ -714,7 +715,7 @@ fun ActivityEndDecisionOverlay(
                                             shape = CircleShape,
                                             colors = ButtonDefaults.buttonColors(
                                                 containerColor = InkNavy,
-                                                contentColor = Color.White
+                                                contentColor = OnInkNavy
                                             ),
                                             modifier = Modifier
                                                 .weight(1f)

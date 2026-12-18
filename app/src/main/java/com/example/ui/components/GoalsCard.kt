@@ -49,6 +49,7 @@ import com.example.ui.theme.InkNavy
 import com.example.ui.theme.PastelPeriwinkle
 import com.example.ui.theme.SoftBorderBlue
 import com.example.ui.theme.SurfaceContainer
+import com.example.ui.theme.OnInkNavy
 import kotlin.math.roundToInt
 
 @Composable
@@ -292,7 +293,7 @@ private fun EditGoalDialog(
                         Text(
                             text = "Save",
                             style = MaterialTheme.typography.labelLarge,
-                            color = Color.White,
+                            color = OnInkNavy,
                             modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp)
                         )
                     }
@@ -364,7 +365,7 @@ private fun AllGoalsDialog(
                     Text(
                         text = "Done",
                         style = MaterialTheme.typography.labelLarge,
-                        color = Color.White,
+                        color = OnInkNavy,
                         modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp)
                     )
                 }

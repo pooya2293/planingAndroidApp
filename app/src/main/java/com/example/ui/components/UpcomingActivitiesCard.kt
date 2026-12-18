@@ -1,6 +1,5 @@
 package com.example.ui.components
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -19,25 +18,20 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Inventory2
-import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -49,12 +43,14 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.example.data.model.BlockIcon
 import com.example.data.model.GoalActivity
@@ -64,7 +60,6 @@ import com.example.data.model.ScheduleBlock
 import com.example.data.model.UpcomingActivity
 import com.example.data.model.formatDurationShort
 import com.example.data.model.minsToHHMM
-import com.example.icons.IconSearchRepository
 import com.example.ui.theme.CardWhite
 import com.example.ui.theme.InkMuted
 import com.example.ui.theme.InkNavy
@@ -75,14 +70,19 @@ import com.example.ui.theme.ProgressLavenderStart
 import com.example.ui.theme.SoftBorderBlue
 import com.example.ui.theme.SurfaceContainer
 import com.example.ui.theme.SurfaceLow
+import com.example.ui.theme.OnInkNavy
+import com.example.ui.theme.WarmCreamSurface
+import com.example.ui.theme.WarmCreamBorder
 
 @Composable
 fun UpcomingActivitiesCard(
     activities: List<UpcomingActivity>,
     allScheduleBlocks: List<ScheduleBlock>,
     onToggleCompleted: (UpcomingActivity) -> Unit,
-    onAddCustomActivity: (title: String, start: String, end: String, fillHex: Long, icon: BlockIcon) -> Unit,
-    onUpdateActivity: (activity: UpcomingActivity, newTitle: String, start: String, end: String, fillHex: Long, icon: BlockIcon) -> Unit,
+    @Suppress("UNUSED_PARAMETER")
+    onAddCustomActivity: (title: String, start: String, end: String, fillHex: Long, icon: BlockIcon) -> Unit = { _, _, _, _, _ -> },
+    @Suppress("UNUSED_PARAMETER")
+    onUpdateActivity: (activity: UpcomingActivity, newTitle: String, start: String, end: String, fillHex: Long, icon: BlockIcon) -> Unit = { _, _, _, _, _, _ -> },
     onDeleteActivity: (UpcomingActivity) -> Unit,
     onAddClockBlock: (title: String, start: String, end: String, fillHex: Long, icon: BlockIcon, linkToActivity: UpcomingActivity?) -> Unit,
     onUpdateScheduleBlock: (block: ScheduleBlock, newLabel: String, start: String, end: String, fillHex: Long, icon: BlockIcon) -> Unit,
@@ -90,6 +90,8 @@ fun UpcomingActivitiesCard(
     onDeleteScheduleBlock: (ScheduleBlock) -> Unit,
     modifier: Modifier = Modifier,
     fillCardHeight: Boolean = false,
+    onOpenCreateActivity: () -> Unit = {},
+    onOpenEditActivity: (UpcomingActivity) -> Unit = {},
     goalNodes: List<GoalNode> = emptyList(),
     goalActivities: List<GoalActivity> = emptyList(),
     onCreateGoalActivity: (
@@ -120,10 +122,8 @@ fun UpcomingActivitiesCard(
         overrideIcon: BlockIcon?
     ) -> Unit = { _, _, _, _, _, _ -> }
 ) {
-    var showAddForm by remember { mutableStateOf(false) }
     var showAllDialog by remember { mutableStateOf(false) }
     var showGoalBagDialog by remember { mutableStateOf(false) }
-    var editingActivity by remember { mutableStateOf<UpcomingActivity?>(null) }
     var deletingActivity by remember { mutableStateOf<UpcomingActivity?>(null) }
 
     var showNewClockBlockDialog by remember { mutableStateOf(false) }
@@ -179,8 +179,8 @@ fun UpcomingActivitiesCard(
                             .clip(CircleShape)
                             .clickable { showGoalBagDialog = true },
                         shape = CircleShape,
-                        color = Color(0xFFFDF5D8),
-                        border = BorderStroke(1.dp, Color(0xFFE7CE87))
+                        color = WarmCreamSurface,
+                        border = BorderStroke(1.dp, WarmCreamBorder)
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -237,16 +237,18 @@ fun UpcomingActivitiesCard(
                 activities.forEach { activity ->
                     ActivityRowItem(
                         activity = activity,
+                        allScheduleBlocks = allScheduleBlocks,
                         onToggle = { onToggleCompleted(activity) },
-                        onEdit = { editingActivity = activity },
+                        onEdit = { onOpenEditActivity(activity) },
                         onDelete = { deletingActivity = activity }
                     )
                 }
 
-                // Add New dashed capsule row
+                // Add New capsule row opening the dedicated full-screen Activity Editor page
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .heightIn(min = 48.dp)
                         .testTag("add_new_activity_row")
                         .clip(CircleShape)
                         .background(SurfaceLow)
@@ -260,8 +262,8 @@ fun UpcomingActivitiesCard(
                                 )
                             )
                         }
-                        .clickable { showAddForm = !showAddForm }
-                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                        .clickable { onOpenCreateActivity() }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -274,7 +276,7 @@ fun UpcomingActivitiesCard(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Add,
-                            contentDescription = "Add activity",
+                            contentDescription = "Add new activity",
                             tint = InkNavyLight,
                             modifier = Modifier.size(14.dp)
                         )
@@ -286,37 +288,9 @@ fun UpcomingActivitiesCard(
                     )
                     Spacer(modifier = Modifier.weight(1f))
                     Text(
-                        text = "+ Schedule",
+                        text = "+ Activity",
                         style = MaterialTheme.typography.labelMedium,
                         color = InkMuted
-                    )
-                }
-                if (fillCardHeight) {
-                    AnimatedVisibility(visible = showAddForm) {
-                        InlineAddActivityForm(
-                            testTagPrefix = "new",
-                            onCancel = { showAddForm = false },
-                            onOpenGoalBag = { showGoalBagDialog = true },
-                            onSubmit = { title, start, end, colorHex, icon ->
-                                onAddCustomActivity(title, start, end, colorHex, icon)
-                                showAddForm = false
-                            }
-                        )
-                    }
-                }
-            }
-
-            // Inline Add Activity Form (for non-bounded standalone usage)
-            if (!fillCardHeight) {
-                AnimatedVisibility(visible = showAddForm) {
-                    InlineAddActivityForm(
-                        testTagPrefix = "new",
-                        onCancel = { showAddForm = false },
-                        onOpenGoalBag = { showGoalBagDialog = true },
-                        onSubmit = { title, start, end, colorHex, icon ->
-                            onAddCustomActivity(title, start, end, colorHex, icon)
-                            showAddForm = false
-                        }
                     )
                 }
             }
@@ -329,7 +303,14 @@ fun UpcomingActivitiesCard(
             blocks = allScheduleBlocks,
             onToggle = onToggleCompleted,
             onAddCustomActivity = onAddCustomActivity,
-            onEditActivity = { act -> editingActivity = act },
+            onOpenCreateActivity = {
+                showAllDialog = false
+                onOpenCreateActivity()
+            },
+            onEditActivity = { act ->
+                showAllDialog = false
+                onOpenEditActivity(act)
+            },
             onDeleteActivity = { act -> deletingActivity = act },
             onAddActivityToClock = { act -> prefillClockActivity = act },
             onOpenNewClockBlock = { showNewClockBlockDialog = true },
@@ -338,32 +319,6 @@ fun UpcomingActivitiesCard(
             onDeleteBlock = onDeleteScheduleBlock,
             onDismiss = { showAllDialog = false },
             onOpenGoalBag = { showGoalBagDialog = true }
-        )
-    }
-
-    editingActivity?.let { target ->
-        val linkedBlocks = remember(target, allScheduleBlocks) {
-            val lid = target.linkedBlockId
-            if (lid == null) emptyList()
-            else {
-                val base = lid.removeSuffix("-am").removeSuffix("-pm")
-                allScheduleBlocks.filter {
-                    it.id == lid || ((lid.endsWith("-am") || lid.endsWith("-pm")) && (it.id == "$base-am" || it.id == "$base-pm"))
-                }.sortedBy { it.startMins }
-            }
-        }
-        EditActivityDialog(
-            activity = target,
-            linkedBlocks = linkedBlocks,
-            onSave = { title, start, end, colorHex, icon ->
-                onUpdateActivity(target, title, start, end, colorHex, icon)
-                editingActivity = null
-            },
-            onDelete = {
-                onDeleteActivity(target)
-                editingActivity = null
-            },
-            onDismiss = { editingActivity = null }
         )
     }
 
@@ -422,237 +377,75 @@ fun UpcomingActivitiesCard(
             onUpdateGoalActivity = onUpdateGoalActivity,
             onScheduleGoalActivity = { act, start, end ->
                 onScheduleGoalActivity(act, start, end, null, null, null)
-                showAddForm = false
             },
             onDismiss = { showGoalBagDialog = false }
         )
     }
 }
 
-@Composable
-internal fun InlineAddActivityForm(
-    testTagPrefix: String,
-    onCancel: () -> Unit,
-    onSubmit: (title: String, start: String, end: String, fillHex: Long, icon: BlockIcon) -> Unit,
-    iconRepository: IconSearchRepository = SharedIconSearchProvider.repository,
-    onOpenGoalBag: (() -> Unit)? = null
-) {
-    var newTitle by remember { mutableStateOf("") }
-    var newStartMins by remember { mutableIntStateOf(15 * 60) }
-    var newEndMins by remember { mutableIntStateOf(15 * 60 + 45) }
-    var selectedColor by remember { mutableLongStateOf(0xFFE5BC63L) }
-    var selectedIcon by remember { mutableStateOf(BlockIcon.BOOK) }
+internal fun resolveLinkedScheduleBlocks(
+    activity: UpcomingActivity,
+    allScheduleBlocks: List<ScheduleBlock>
+): List<ScheduleBlock> {
+    if (allScheduleBlocks.isEmpty()) return emptyList()
+    val lid = activity.linkedBlockId
+    val base = lid?.removeSuffix("-am")?.removeSuffix("-pm")
+    val saId = activity.scheduledActivityId?.takeIf { it.isNotBlank() }
 
-    val submitTag = if (testTagPrefix == "new") "submit_new_activity" else "submit_${testTagPrefix}_activity"
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        HorizontalDivider(color = SoftBorderBlue, thickness = 1.dp)
-
-        if (onOpenGoalBag != null) {
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("${testTagPrefix}_goal_bag_button")
-                    .clip(RoundedCornerShape(12.dp))
-                    .clickable(onClick = onOpenGoalBag),
-                shape = RoundedCornerShape(12.dp),
-                color = Color(0xFFFDF5D8),
-                border = BorderStroke(1.dp, Color(0xFFE7CE87))
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(7.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Inventory2,
-                        contentDescription = "Goal Bag",
-                        tint = InkNavy,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = "Pick from Goal Bag",
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = InkNavy
-                    )
-                }
-            }
+    return allScheduleBlocks
+        .filter { block ->
+            (lid != null && (block.id == lid || block.id == "$base-am" || block.id == "$base-pm")) ||
+                (saId != null && block.scheduledActivityId == saId)
         }
+        .sortedBy { it.startMins }
+}
 
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .background(SurfaceLow)
-                .border(1.dp, SoftBorderBlue, RoundedCornerShape(12.dp))
-                .padding(horizontal = 12.dp, vertical = 10.dp)
-        ) {
-            if (newTitle.isEmpty()) {
-                Text(
-                    text = "Activity name...",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = InkMuted
-                )
-            }
-            BasicTextField(
-                value = newTitle,
-                onValueChange = { newTitle = it },
-                singleLine = true,
-                textStyle = MaterialTheme.typography.bodyMedium.copy(color = InkNavy),
-                cursorBrush = SolidColor(InkNavy),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("${testTagPrefix}_activity_title_input")
-            )
-        }
+internal fun formatActivityScheduleRange(linkedBlocks: List<ScheduleBlock>): String? {
+    if (linkedBlocks.isEmpty()) return null
+    val startMins = linkedBlocks.minOf { it.startMins }
+    val endMins = linkedBlocks.maxOf { it.endMins }
+    return "${minsToHHMM(startMins)}–${minsToHHMM(endMins)}"
+}
 
-        SemanticIconPickerSection(
-            queryText = newTitle,
-            selectedIcon = selectedIcon,
-            onSelectIcon = { selectedIcon = it },
-            accentColor = Color(selectedColor),
-            testTagPrefix = "${testTagPrefix}_inline",
-            repository = iconRepository
-        )
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "Time",
-                style = MaterialTheme.typography.labelMedium,
-                color = InkNavy.copy(alpha = 0.78f)
-            )
-            Surface(
-                shape = CircleShape,
-                color = Color(selectedColor).copy(alpha = 0.35f),
-                border = BorderStroke(1.dp, InkNavy.copy(alpha = 0.55f))
-            ) {
-                Text(
-                    text = "Duration: ${formatDurationShort(newEndMins - newStartMins)}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = InkNavy,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                )
-            }
-        }
-
-        TimeWheelPickerCard(
-            label = "Start",
-            totalMins24 = newStartMins,
-            accentColor = Color(selectedColor),
-            testTagPrefix = "${testTagPrefix}_start",
-            isEndTime = false,
-            minValidMins24 = 0,
-            maxValidMins24 = 1439,
-            compact = true,
-            onTimeChanged = { nextStart ->
-                newStartMins = nextStart
-                if (newEndMins <= nextStart) {
-                    newEndMins = (nextStart + 30).coerceAtMost(1440)
-                }
-            }
-        )
-
-        TimeWheelPickerCard(
-            label = "End",
-            totalMins24 = newEndMins,
-            accentColor = Color(selectedColor),
-            testTagPrefix = "${testTagPrefix}_end",
-            isEndTime = true,
-            minValidMins24 = newStartMins + 1,
-            maxValidMins24 = 1440,
-            compact = true,
-            onTimeChanged = { nextEnd ->
-                newEndMins = nextEnd.coerceIn(newStartMins + 1, 1440)
-            }
-        )
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                ActivityColorPalette.forEach { hex ->
-                    val isSel = selectedColor == hex
-                    Box(
-                        modifier = Modifier
-                            .size(22.dp)
-                            .clip(CircleShape)
-                            .background(Color(hex))
-                            .border(
-                                width = if (isSel) 2.dp else 1.dp,
-                                color = if (isSel) InkNavy else InkNavy.copy(alpha = 0.5f),
-                                shape = CircleShape
-                            )
-                            .clickable { selectedColor = hex }
-                    )
-                }
-            }
-
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Surface(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable(onClick = onCancel),
-                    shape = RoundedCornerShape(10.dp),
-                    color = SurfaceLow,
-                    border = BorderStroke(1.dp, SoftBorderBlue)
-                ) {
-                    Text(
-                        text = "Cancel",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = InkNavy,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                    )
-                }
-                Surface(
-                    modifier = Modifier
-                        .testTag(submitTag)
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable {
-                            if (newTitle.isNotBlank() && newEndMins > newStartMins) {
-                                onSubmit(
-                                    newTitle.trim(),
-                                    minsToHHMM(newStartMins),
-                                    minsToHHMM(newEndMins),
-                                    selectedColor,
-                                    selectedIcon
-                                )
-                                newTitle = ""
-                            }
-                        },
-                    shape = RoundedCornerShape(8.dp),
-                    color = InkNavy
-                ) {
-                    Text(
-                        text = "Add",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
-                    )
-                }
-            }
-        }
-    }
+internal fun formatActivityDurationLabel(
+    activity: UpcomingActivity,
+    linkedBlocks: List<ScheduleBlock>
+): String {
+    if (linkedBlocks.isEmpty()) return activity.durationLabel
+    val startMins = linkedBlocks.minOf { it.startMins }
+    val endMins = linkedBlocks.maxOf { it.endMins }
+    return formatDurationShort((endMins - startMins).coerceAtLeast(1))
 }
 
 @Composable
 internal fun ActivityRowItem(
     activity: UpcomingActivity,
+    allScheduleBlocks: List<ScheduleBlock> = emptyList(),
     onToggle: () -> Unit,
     onEdit: () -> Unit,
-    onDelete: () -> Unit,
-    onAddToClock: (() -> Unit)? = null
+    onDelete: () -> Unit
 ) {
+    val linkedBlocks = remember(activity.linkedBlockId, activity.scheduledActivityId, allScheduleBlocks) {
+        resolveLinkedScheduleBlocks(activity, allScheduleBlocks)
+    }
+    val timeRangeLabel = remember(linkedBlocks) {
+        formatActivityScheduleRange(linkedBlocks)
+    }
+    val displayTitle = remember(activity.title, timeRangeLabel) {
+        if (timeRangeLabel != null) {
+            cleanActivityTitleForEdit(activity.title).ifBlank { activity.title }
+        } else {
+            activity.title
+        }
+    }
+    val displayDuration = remember(activity.durationLabel, linkedBlocks) {
+        formatActivityDurationLabel(activity, linkedBlocks)
+    }
+    val accessibleName = if (timeRangeLabel != null) "$displayTitle ($timeRangeLabel)" else displayTitle
+    val titleDecoration = if (activity.isCompleted) TextDecoration.LineThrough else TextDecoration.None
+    val titleColor = if (activity.isCompleted) InkMuted else InkNavy
+    val timeLabelSize = MaterialTheme.typography.labelMedium.fontSize
+
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -661,6 +454,7 @@ internal fun ActivityRowItem(
         // Soft circular toggle check
         Box(
             modifier = Modifier
+                .minimumInteractiveComponentSize()
                 .size(24.dp)
                 .testTag("activity_check_${activity.id}")
                 .clip(CircleShape)
@@ -672,8 +466,8 @@ internal fun ActivityRowItem(
             if (activity.isCompleted) {
                 Icon(
                     imageVector = Icons.Rounded.Check,
-                    contentDescription = "Completed ${activity.title}",
-                    tint = Color.White,
+                    contentDescription = "Completed $accessibleName",
+                    tint = OnInkNavy,
                     modifier = Modifier.size(14.dp)
                 )
             }
@@ -688,10 +482,12 @@ internal fun ActivityRowItem(
         Column(
             modifier = Modifier
                 .weight(1f)
+                .heightIn(min = 48.dp)
+                .testTag("edit_activity_${activity.id}")
                 .clip(RoundedCornerShape(8.dp))
-                .clickable(onClick = onEdit)
-                .padding(horizontal = 2.dp, vertical = 2.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp)
+                .clickable(onClickLabel = "Edit $displayTitle", onClick = onEdit)
+                .padding(horizontal = 2.dp, vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterVertically)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -699,21 +495,39 @@ internal fun ActivityRowItem(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = activity.title,
-                    style = MaterialTheme.typography.bodyMedium.copy(
-                        fontWeight = FontWeight.Medium,
-                        textDecoration = if (activity.isCompleted) TextDecoration.LineThrough else TextDecoration.None
-                    ),
-                    color = if (activity.isCompleted) InkMuted else InkNavy,
-                    maxLines = 1,
+                    text = buildAnnotatedString {
+                        withStyle(
+                            SpanStyle(
+                                color = titleColor,
+                                fontWeight = FontWeight.SemiBold,
+                                textDecoration = titleDecoration
+                            )
+                        ) {
+                            append(displayTitle)
+                        }
+                        if (timeRangeLabel != null) {
+                            withStyle(
+                                SpanStyle(
+                                    color = InkMuted,
+                                    fontWeight = FontWeight.Normal,
+                                    fontSize = timeLabelSize,
+                                    textDecoration = titleDecoration
+                                )
+                            ) {
+                                append(" ($timeRangeLabel)")
+                            }
+                        }
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false)
                 )
                 Text(
-                    text = activity.durationLabel,
+                    text = displayDuration,
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                     color = InkNavy,
-                    modifier = Modifier.padding(start = 6.dp)
+                    modifier = Modifier.padding(start = 8.dp)
                 )
             }
 
@@ -739,43 +553,9 @@ internal fun ActivityRowItem(
             }
         }
 
-        if (onAddToClock != null) {
-            Box(
-                modifier = Modifier
-                    .size(28.dp)
-                    .testTag("add_activity_to_clock_${activity.id}")
-                    .clip(CircleShape)
-                    .background(SurfaceContainer)
-                    .clickable(onClick = onAddToClock),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Schedule,
-                    contentDescription = "Add ${activity.title} to clock blocks",
-                    tint = InkNavy,
-                    modifier = Modifier.size(16.dp)
-                )
-            }
-        }
-
         Box(
             modifier = Modifier
-                .size(28.dp)
-                .testTag("edit_activity_${activity.id}")
-                .clip(CircleShape)
-                .clickable(onClick = onEdit),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Edit,
-                contentDescription = "Edit ${activity.title}",
-                tint = InkMuted,
-                modifier = Modifier.size(15.dp)
-            )
-        }
-
-        Box(
-            modifier = Modifier
+                .minimumInteractiveComponentSize()
                 .size(28.dp)
                 .testTag("delete_activity_${activity.id}")
                 .clip(CircleShape)
@@ -784,7 +564,7 @@ internal fun ActivityRowItem(
         ) {
             Icon(
                 imageVector = Icons.Rounded.DeleteOutline,
-                contentDescription = "Delete ${activity.title}",
+                contentDescription = "Delete $accessibleName",
                 tint = MatteTerracotta,
                 modifier = Modifier.size(16.dp)
             )

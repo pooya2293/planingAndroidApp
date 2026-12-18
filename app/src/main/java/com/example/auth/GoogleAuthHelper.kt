@@ -9,6 +9,7 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.NoCredentialException
 import com.example.R
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
@@ -108,11 +109,16 @@ fun attemptAutoSignIn(
                 Log.e(TAG, "Google auto sign-in returned an unexpected credential type: ${cred.type}")
                 onUnauthenticated()
             }
+        } catch (e: NoCredentialException) {
+            Log.i(TAG, "No authorized Google credentials available for auto sign-in; awaiting manual sign-in")
+            onUnauthenticated()
+        } catch (e: GetCredentialCancellationException) {
+            Log.w(TAG, "Google auto sign-in dismissed: ${e.message}")
+            onUnauthenticated()
         } catch (e: CancellationException) {
-            Log.w(TAG, "Google auto sign-in was cancelled", e)
             throw e
         } catch (e: Exception) {
-            Log.e(TAG, "Google auto sign-in failed", e)
+            Log.w(TAG, "Google auto sign-in unavailable (${e.javaClass.simpleName}): ${e.message}")
             onUnauthenticated()
         }
     }
@@ -179,6 +185,11 @@ fun onGoogleSignInClicked(
         } catch (e: GetCredentialCancellationException) {
             Log.w(TAG, "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
             onAuthCancelled()
+        } catch (e: NoCredentialException) {
+            Log.w(TAG, "No Google credentials available during interactive sign-in: ${e.message}")
+            onAuthError(
+                "No Google account is signed in on this device. Add a Google account in Settings or sign in with Username & Password."
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

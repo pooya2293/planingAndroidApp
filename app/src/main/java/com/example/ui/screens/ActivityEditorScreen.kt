@@ -1,0 +1,895 @@
+package com.example.ui.screens
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Inventory2
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.data.model.BlockIcon
+import com.example.data.model.GoalActivity
+import com.example.data.model.GoalActivityStatus
+import com.example.data.model.GoalNode
+import com.example.data.model.ScheduleBlock
+import com.example.data.model.UpcomingActivity
+import com.example.data.model.formatDurationShort
+import com.example.data.model.minsToHHMM
+import com.example.icons.IconSearchRepository
+import com.example.ui.components.ActivityColorPalette
+import com.example.ui.components.DeleteActivityConfirmDialog
+import com.example.ui.components.GoalBagDialog
+import com.example.ui.components.SemanticIconPickerSection
+import com.example.ui.components.SharedIconSearchProvider
+import com.example.ui.components.SketchBlockIconView
+import com.example.ui.components.TimeWheelPickerCard
+import com.example.ui.components.cleanActivityTitleForEdit
+import com.example.ui.components.currentLocalTimeMins24
+import com.example.ui.components.formatTime12Label
+import com.example.ui.components.parseDurationMinutesFallback
+import com.example.ui.theme.CardWhite
+import com.example.ui.theme.InkMuted
+import com.example.ui.theme.InkNavy
+import com.example.ui.theme.MatteTerracotta
+import com.example.ui.theme.SoftBorderBlue
+import com.example.ui.theme.SurfaceContainer
+import com.example.ui.theme.SurfaceLow
+import com.example.ui.theme.OnInkNavy
+import com.example.ui.theme.WarmCreamSurface
+import com.example.ui.theme.WarmCreamBorder
+import com.example.ui.viewmodel.ActivityEditorMode
+
+@Composable
+fun ActivityEditorScreen(
+    mode: ActivityEditorMode,
+    linkedBlocks: List<ScheduleBlock> = emptyList(),
+    goalNodes: List<GoalNode> = emptyList(),
+    goalActivities: List<GoalActivity> = emptyList(),
+    iconRepository: IconSearchRepository = SharedIconSearchProvider.repository,
+    onSaveNewActivity: (title: String, startTime: String, endTime: String, fillHex: Long, icon: BlockIcon) -> Unit,
+    onUpdateActivity: (activity: UpcomingActivity, newTitle: String, startTime: String, endTime: String, fillHex: Long, icon: BlockIcon) -> Unit,
+    onDeleteActivity: (UpcomingActivity) -> Unit = {},
+    onCreateGoalActivity: (
+        goalId: String,
+        title: String,
+        description: String,
+        status: GoalActivityStatus,
+        fillHex: Long,
+        icon: BlockIcon,
+        defaultDurationMins: Int,
+        onCreated: ((GoalActivity) -> Unit)?
+    ) -> Unit = { _, _, _, _, _, _, _, _ -> },
+    onUpdateGoalActivity: (
+        activityId: String,
+        title: String,
+        description: String,
+        status: GoalActivityStatus,
+        fillHex: Long,
+        icon: BlockIcon,
+        defaultDurationMins: Int
+    ) -> Unit = { _, _, _, _, _, _, _ -> },
+    onScheduleGoalActivity: ((
+        activity: GoalActivity,
+        startTime: String,
+        endTime: String,
+        overrideTitle: String?,
+        overrideFillHex: Long?,
+        overrideIcon: BlockIcon?
+    ) -> Unit)? = null,
+    onNavigateBack: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val editingActivity = (mode as? ActivityEditorMode.Edit)?.activity
+    val isEditMode = editingActivity != null
+    val sessionKey = editingActivity?.id ?: "create_new"
+
+    val initialTitle = remember(sessionKey) {
+        if (editingActivity != null) cleanActivityTitleForEdit(editingActivity.title) else ""
+    }
+    val initialStartMins = remember(sessionKey, linkedBlocks) {
+        if (editingActivity != null) {
+            (linkedBlocks.firstOrNull()?.startMins ?: (9 * 60)).coerceIn(0, 1439)
+        } else {
+            currentLocalTimeMins24()
+        }
+    }
+    val initialEndMins = remember(sessionKey, linkedBlocks, initialStartMins) {
+        val rawEnd = if (editingActivity != null) {
+            linkedBlocks.lastOrNull()?.endMins
+                ?: (initialStartMins + parseDurationMinutesFallback(editingActivity.durationLabel))
+        } else {
+            initialStartMins + 45
+        }
+        rawEnd.coerceIn(initialStartMins + 1, 1440)
+    }
+    val initialColor = remember(sessionKey) {
+        editingActivity?.fillHex ?: 0xFFE5BC63L
+    }
+    val initialIconKey = remember(sessionKey) {
+        (editingActivity?.icon ?: BlockIcon.BOOK).key
+    }
+
+    var title by rememberSaveable(sessionKey) { mutableStateOf(initialTitle) }
+    var startMins by rememberSaveable(sessionKey) { mutableIntStateOf(initialStartMins) }
+    var endMins by rememberSaveable(sessionKey) { mutableIntStateOf(initialEndMins) }
+    var autoSyncTime by rememberSaveable(sessionKey) { mutableStateOf(!isEditMode) }
+    var autoSyncDurationMins by rememberSaveable(sessionKey) { mutableIntStateOf(45) }
+    var selectedColor by rememberSaveable(sessionKey) { mutableLongStateOf(initialColor) }
+    var selectedIconKey by rememberSaveable(sessionKey) { mutableStateOf(initialIconKey) }
+    val selectedIcon = remember(selectedIconKey) { BlockIcon.fromKey(selectedIconKey) }
+
+    var pickedGoalActivity by remember(sessionKey) { mutableStateOf<GoalActivity?>(null) }
+    var showGoalBagDialog by remember { mutableStateOf(false) }
+    var showTitleError by remember(sessionKey) { mutableStateOf(false) }
+    var showDiscardDialog by remember { mutableStateOf(false) }
+    var showDeleteConfirmDialog by remember { mutableStateOf(false) }
+
+    val focusManager = LocalFocusManager.current
+    val scrollState = rememberScrollState()
+
+    val hasUnsavedChanges = remember(
+        title,
+        startMins,
+        endMins,
+        autoSyncTime,
+        isEditMode,
+        selectedColor,
+        selectedIconKey,
+        pickedGoalActivity,
+        initialTitle,
+        initialStartMins,
+        initialEndMins,
+        initialColor,
+        initialIconKey
+    ) {
+        val timeChangedByUser = if (!isEditMode && autoSyncTime) {
+            false
+        } else {
+            startMins != initialStartMins || endMins != initialEndMins
+        }
+        title.trim() != initialTitle.trim() ||
+            timeChangedByUser ||
+            selectedColor != initialColor ||
+            selectedIconKey != initialIconKey ||
+            pickedGoalActivity != null
+    }
+
+    fun handleAttemptBack() {
+        focusManager.clearFocus()
+        if (hasUnsavedChanges) {
+            showDiscardDialog = true
+        } else {
+            onNavigateBack()
+        }
+    }
+
+    fun handleSave() {
+        focusManager.clearFocus()
+        val trimmedTitle = title.trim()
+        if (trimmedTitle.isEmpty()) {
+            showTitleError = true
+            return
+        }
+        if (endMins <= startMins) {
+            return
+        }
+        val startStr = minsToHHMM(startMins)
+        val endStr = minsToHHMM(endMins)
+        if (editingActivity != null) {
+            onUpdateActivity(editingActivity, trimmedTitle, startStr, endStr, selectedColor, selectedIcon)
+        } else {
+            val goalAct = pickedGoalActivity
+            if (goalAct != null && onScheduleGoalActivity != null) {
+                onScheduleGoalActivity(goalAct, startStr, endStr, trimmedTitle, selectedColor, selectedIcon)
+            } else {
+                onSaveNewActivity(trimmedTitle, startStr, endStr, selectedColor, selectedIcon)
+            }
+        }
+    }
+
+    BackHandler(enabled = !showDiscardDialog && !showDeleteConfirmDialog && !showGoalBagDialog) {
+        handleAttemptBack()
+    }
+
+    val colorChoices = remember(selectedColor) {
+        if (ActivityColorPalette.contains(selectedColor)) ActivityColorPalette
+        else listOf(selectedColor) + ActivityColorPalette
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .testTag("activity_editor_screen")
+    ) {
+        // Dedicated Page Header
+        Surface(
+            color = CardWhite.copy(alpha = 0.92f),
+            shadowElevation = 2.dp
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    IconButton(
+                        onClick = ::handleAttemptBack,
+                        modifier = Modifier.testTag("activity_editor_back_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = stringResource(R.string.activity_editor_cd_back),
+                            tint = InkNavy
+                        )
+                    }
+
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(
+                                if (isEditMode) R.string.activity_editor_edit_title
+                                else R.string.activity_editor_create_title
+                            ),
+                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                            color = InkNavy,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = stringResource(
+                                if (isEditMode) R.string.activity_editor_edit_subtitle
+                                else R.string.activity_editor_create_subtitle
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = InkMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    if (editingActivity != null) {
+                        IconButton(
+                            onClick = { showDeleteConfirmDialog = true },
+                            modifier = Modifier.testTag("activity_editor_delete_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteOutline,
+                                contentDescription = stringResource(R.string.activity_editor_cd_delete),
+                                tint = MatteTerracotta
+                            )
+                        }
+                    }
+                }
+                HorizontalDivider(color = SoftBorderBlue)
+            }
+        }
+
+        // Spacious Scrollable Configuration Body
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            contentAlignment = Alignment.TopCenter
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 600.dp)
+                    .verticalScroll(scrollState)
+                    .testTag("activity_editor_scroll_body")
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                // Live Activity Preview Header Card
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = CardWhite,
+                    border = BorderStroke(1.2.dp, Color(selectedColor).copy(alpha = 0.72f)),
+                    shadowElevation = 4.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("activity_editor_preview_card")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Color(selectedColor).copy(alpha = 0.12f))
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(50.dp)
+                                .clip(CircleShape)
+                                .background(Color(selectedColor).copy(alpha = 0.30f))
+                                .border(1.5.dp, InkNavy.copy(alpha = 0.55f), CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            SketchBlockIconView(
+                                icon = selectedIcon,
+                                size = 26.dp,
+                                tint = InkNavy
+                            )
+                        }
+
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = title.trim().ifEmpty {
+                                    stringResource(R.string.activity_editor_preview_placeholder)
+                                },
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = if (title.trim().isEmpty()) InkMuted else InkNavy,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Schedule,
+                                    contentDescription = null,
+                                    tint = InkMuted,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = "${formatTime12Label(startMins)} – ${formatTime12Label(endMins)}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = InkMuted
+                                )
+                            }
+                        }
+
+                        Surface(
+                            shape = CircleShape,
+                            color = CardWhite,
+                            border = BorderStroke(1.dp, SoftBorderBlue)
+                        ) {
+                            Text(
+                                text = formatDurationShort(endMins - startMins),
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = InkNavy,
+                                modifier = Modifier
+                                    .testTag("activity_editor_duration_badge")
+                                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                }
+
+                // Goal Bag Quick-Pick Option (Create Mode)
+                if (!isEditMode && onScheduleGoalActivity != null) {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 52.dp)
+                            .testTag("activity_editor_goal_bag_button")
+                            .clip(RoundedCornerShape(18.dp))
+                            .clickable { showGoalBagDialog = true },
+                        shape = RoundedCornerShape(18.dp),
+                        color = WarmCreamSurface,
+                        border = BorderStroke(1.dp, WarmCreamBorder)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(CardWhite.copy(alpha = 0.78f))
+                                    .border(1.dp, WarmCreamBorder, CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Inventory2,
+                                    contentDescription = null,
+                                    tint = InkNavy,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (pickedGoalActivity != null) {
+                                        "Goal Bag • ${pickedGoalActivity?.title}"
+                                    } else {
+                                        stringResource(R.string.activity_editor_goal_bag_title)
+                                    },
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = InkNavy,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = stringResource(R.string.activity_editor_goal_bag_subtitle),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = InkMuted,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (pickedGoalActivity != null) {
+                                IconButton(
+                                    onClick = { pickedGoalActivity = null },
+                                    modifier = Modifier.testTag("activity_editor_clear_goal_bag_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Clear selected goal activity",
+                                        tint = InkNavy
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Activity Name Input Card
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = CardWhite,
+                    border = BorderStroke(1.dp, SoftBorderBlue),
+                    shadowElevation = 2.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.activity_editor_name_label),
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = InkNavy
+                        )
+
+                        OutlinedTextField(
+                            value = title,
+                            onValueChange = { next ->
+                                title = next
+                                if (showTitleError && next.isNotBlank()) {
+                                    showTitleError = false
+                                }
+                            },
+                            singleLine = true,
+                            isError = showTitleError,
+                            placeholder = {
+                                Text(
+                                    text = stringResource(R.string.activity_editor_name_placeholder),
+                                    color = InkMuted
+                                )
+                            },
+                            trailingIcon = if (title.isNotEmpty()) {
+                                {
+                                    IconButton(
+                                        onClick = { title = "" },
+                                        modifier = Modifier.testTag("activity_editor_clear_title_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = stringResource(R.string.activity_editor_cd_clear_title),
+                                            tint = InkMuted
+                                        )
+                                    }
+                                }
+                            } else null,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
+                            shape = RoundedCornerShape(16.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = InkNavy,
+                                unfocusedBorderColor = SoftBorderBlue,
+                                focusedContainerColor = SurfaceLow,
+                                unfocusedContainerColor = SurfaceLow,
+                                cursorColor = InkNavy,
+                                focusedTextColor = InkNavy,
+                                unfocusedTextColor = InkNavy
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("activity_editor_title_input")
+                        )
+
+                        if (showTitleError) {
+                            Text(
+                                text = stringResource(R.string.activity_editor_name_error),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MatteTerracotta,
+                                modifier = Modifier
+                                    .padding(start = 4.dp)
+                                    .testTag("activity_editor_title_error")
+                            )
+                        }
+
+                        HorizontalDivider(color = SoftBorderBlue.copy(alpha = 0.7f))
+
+                        // Complete Icon Selection Section including "More" online browser
+                        SemanticIconPickerSection(
+                            queryText = title,
+                            selectedIcon = selectedIcon,
+                            onSelectIcon = { selectedIconKey = it.key },
+                            accentColor = Color(selectedColor),
+                            testTagPrefix = "activity_editor_icon",
+                            repository = iconRepository,
+                            isEditMode = isEditMode
+                        )
+                    }
+                }
+
+                // Schedule Time Selection Card
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = CardWhite,
+                    border = BorderStroke(1.dp, SoftBorderBlue),
+                    shadowElevation = 2.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = stringResource(R.string.activity_editor_schedule_section),
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = InkNavy
+                            )
+                            Surface(
+                                shape = CircleShape,
+                                color = Color(selectedColor).copy(alpha = 0.28f),
+                                border = BorderStroke(1.dp, SoftBorderBlue)
+                            ) {
+                                Text(
+                                    text = "Duration: ${formatDurationShort(endMins - startMins)}",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = InkNavy,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+
+                        TimeWheelPickerCard(
+                            label = "Start",
+                            totalMins24 = startMins,
+                            accentColor = Color(selectedColor),
+                            testTagPrefix = "activity_editor_start",
+                            isEndTime = false,
+                            minValidMins24 = 0,
+                            maxValidMins24 = 1439,
+                            compact = false,
+                            syncWithCurrentTime = autoSyncTime,
+                            onAutoSyncTimeChanged = { nextStart ->
+                                startMins = nextStart
+                                endMins = (nextStart + autoSyncDurationMins).coerceIn(nextStart + 1, 1440)
+                            },
+                            onManualInteraction = { autoSyncTime = false },
+                            onTimeChanged = { nextStart ->
+                                autoSyncTime = false
+                                startMins = nextStart
+                                if (endMins <= nextStart) {
+                                    endMins = (nextStart + 30).coerceAtMost(1440)
+                                }
+                            }
+                        )
+
+                        TimeWheelPickerCard(
+                            label = "End",
+                            totalMins24 = endMins,
+                            accentColor = Color(selectedColor),
+                            testTagPrefix = "activity_editor_end",
+                            isEndTime = true,
+                            minValidMins24 = startMins + 1,
+                            maxValidMins24 = 1440,
+                            compact = false,
+                            onManualInteraction = { autoSyncTime = false },
+                            onTimeChanged = { nextEnd ->
+                                autoSyncTime = false
+                                endMins = nextEnd.coerceIn(startMins + 1, 1440)
+                            }
+                        )
+                    }
+                }
+
+                // Accent Color Selection Card
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = CardWhite,
+                    border = BorderStroke(1.dp, SoftBorderBlue),
+                    shadowElevation = 2.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("activity_editor_color_section")
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.activity_editor_color_section),
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = InkNavy
+                        )
+
+                        @OptIn(ExperimentalLayoutApi::class)
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            colorChoices.forEachIndexed { idx, hex ->
+                                val isSel = selectedColor == hex
+                                Box(
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("activity_editor_color_$idx")
+                                        .clip(CircleShape)
+                                        .semantics {
+                                            selected = isSel
+                                            contentDescription = "Select activity color ${idx + 1}"
+                                        }
+                                        .clickable { selectedColor = hex },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(if (isSel) 38.dp else 34.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(hex))
+                                            .border(
+                                                width = if (isSel) 2.5.dp else 1.2.dp,
+                                                color = if (isSel) InkNavy else InkNavy.copy(alpha = 0.42f),
+                                                shape = CircleShape
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (isSel) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Check,
+                                                contentDescription = null,
+                                                tint = InkNavy,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
+            }
+        }
+
+        // Bottom Sticky Action Bar
+        Surface(
+            color = CardWhite,
+            shadowElevation = 8.dp
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .imePadding()
+            ) {
+                HorizontalDivider(color = SoftBorderBlue)
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .widthIn(max = 600.dp)
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedButton(
+                            onClick = ::handleAttemptBack,
+                            shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(1.dp, SoftBorderBlue),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = SurfaceLow,
+                                contentColor = InkNavy
+                            ),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("activity_editor_cancel_button")
+                        ) {
+                            Text(
+                                text = stringResource(R.string.activity_editor_cancel_cta),
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
+                            )
+                        }
+
+                        Button(
+                            onClick = ::handleSave,
+                            shape = RoundedCornerShape(16.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = InkNavy,
+                                contentColor = OnInkNavy
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("activity_editor_save_button")
+                        ) {
+                            Text(
+                                text = stringResource(
+                                    if (isEditMode) R.string.activity_editor_save_cta
+                                    else R.string.activity_editor_create_cta
+                                ),
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showGoalBagDialog && onScheduleGoalActivity != null) {
+        GoalBagDialog(
+            goalNodes = goalNodes,
+            goalActivities = goalActivities,
+            onCreateGoalActivity = onCreateGoalActivity,
+            onUpdateGoalActivity = onUpdateGoalActivity,
+            onScheduleGoalActivity = { act, s, e ->
+                onScheduleGoalActivity(act, s, e, null, null, null)
+            },
+            onPickForEditor = { chosen ->
+                pickedGoalActivity = chosen
+                title = chosen.title
+                selectedColor = chosen.fillHex
+                selectedIconKey = chosen.icon.key
+                autoSyncDurationMins = chosen.defaultDurationMins.coerceIn(1, 360)
+                endMins = (startMins + autoSyncDurationMins).coerceIn(startMins + 1, 1440)
+                showTitleError = false
+                showGoalBagDialog = false
+            },
+            onDismiss = { showGoalBagDialog = false }
+        )
+    }
+
+    if (showDiscardDialog) {
+        AlertDialog(
+            onDismissRequest = { showDiscardDialog = false },
+            containerColor = CardWhite,
+            title = {
+                Text(
+                    text = stringResource(R.string.activity_editor_discard_title),
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = InkNavy
+                )
+            },
+            text = {
+                Text(
+                    text = stringResource(R.string.activity_editor_discard_message),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = InkMuted
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDiscardDialog = false
+                        onNavigateBack()
+                    },
+                    modifier = Modifier.testTag("activity_editor_confirm_discard_button")
+                ) {
+                    Text(
+                        text = stringResource(R.string.activity_editor_discard_confirm),
+                        color = MatteTerracotta,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showDiscardDialog = false },
+                    modifier = Modifier.testTag("activity_editor_keep_editing_button")
+                ) {
+                    Text(
+                        text = stringResource(R.string.activity_editor_discard_keep),
+                        color = InkNavy,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            },
+            modifier = Modifier.testTag("activity_editor_discard_dialog")
+        )
+    }
+
+    if (showDeleteConfirmDialog && editingActivity != null) {
+        DeleteActivityConfirmDialog(
+            activity = editingActivity,
+            onConfirm = {
+                showDeleteConfirmDialog = false
+                onDeleteActivity(editingActivity)
+            },
+            onDismiss = { showDeleteConfirmDialog = false }
+        )
+    }
+}

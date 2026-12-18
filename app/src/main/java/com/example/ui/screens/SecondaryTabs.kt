@@ -32,6 +32,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.BrightnessAuto
 import androidx.compose.material.icons.rounded.CalendarToday
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.LocationOn
@@ -50,6 +51,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -63,6 +66,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -99,6 +105,10 @@ import com.example.ui.theme.SkyAccent
 import com.example.ui.theme.SoftBorderBlue
 import com.example.ui.theme.SurfaceContainer
 import com.example.ui.theme.SurfaceLow
+import com.example.R
+import com.example.ui.theme.LocalAutoThemeEnabled
+import com.example.ui.theme.LocalSetAutoThemeEnabled
+import com.example.ui.theme.OnInkNavy
 import com.example.ui.viewmodel.AuthUiFeedback
 import com.example.ui.viewmodel.WellnessUiState
 import java.time.DayOfWeek
@@ -340,8 +350,8 @@ fun HabitsScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
-                                Icon(Icons.Rounded.Add, contentDescription = "Log ${kind.label}", tint = Color.White, modifier = Modifier.size(14.dp))
-                                Text("Log", style = MaterialTheme.typography.labelSmall, color = Color.White)
+                                Icon(Icons.Rounded.Add, contentDescription = "Log ${kind.label}", tint = OnInkNavy, modifier = Modifier.size(14.dp))
+                                Text("Log", style = MaterialTheme.typography.labelSmall, color = OnInkNavy)
                             }
                         }
                     }
@@ -404,7 +414,9 @@ fun ProfileScreen(
     onToggleWeeklyHoliday: (DayOfWeek) -> Unit = {},
     onUpdateStreakRequirement: (Int) -> Unit = {},
     onImportLegacyData: () -> Unit = {},
-    onDismissLegacyData: () -> Unit = {}
+    onDismissLegacyData: () -> Unit = {},
+    autoThemeEnabled: Boolean = LocalAutoThemeEnabled.current,
+    onSetAutoThemeEnabled: (Boolean) -> Unit = LocalSetAutoThemeEnabled.current
 ) {
     BackHandler(onBack = onBackHome)
 
@@ -521,7 +533,7 @@ fun ProfileScreen(
                         Icon(
                             imageVector = Icons.Rounded.CameraAlt,
                             contentDescription = "Change profile photo",
-                            tint = Color.White,
+                            tint = OnInkNavy,
                             modifier = Modifier.size(14.dp)
                         )
                     }
@@ -661,7 +673,7 @@ fun ProfileScreen(
                         Button(
                             onClick = onImportLegacyData,
                             shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = InkNavy, contentColor = Color.White),
+                            colors = ButtonDefaults.buttonColors(containerColor = InkNavy, contentColor = OnInkNavy),
                             modifier = Modifier
                                 .weight(1f)
                                 .height(48.dp)
@@ -749,7 +761,7 @@ fun ProfileScreen(
                     onClick = { onUpdateUsername(editableUsername) },
                     enabled = !authFeedback.isBusy && editableUsername.trim().length in 3..30,
                     shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = InkNavy, contentColor = Color.White),
+                    colors = ButtonDefaults.buttonColors(containerColor = InkNavy, contentColor = OnInkNavy),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(48.dp)
@@ -869,7 +881,7 @@ fun ProfileScreen(
                     },
                     enabled = !authFeedback.isBusy && newPassword.isNotBlank() && confirmPassword.isNotBlank(),
                     shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = InkNavy, contentColor = Color.White),
+                    colors = ButtonDefaults.buttonColors(containerColor = InkNavy, contentColor = OnInkNavy),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(48.dp)
@@ -880,6 +892,78 @@ fun ProfileScreen(
                         style = MaterialTheme.typography.labelLarge
                     )
                 }
+            }
+        }
+
+        // Automatic Theme Switching Card
+        val autoThemeCd = stringResource(R.string.settings_auto_theme_cd)
+        Surface(
+            shape = RoundedCornerShape(26.dp),
+            color = CardWhite,
+            border = BorderStroke(1.dp, SoftBorderBlue),
+            shadowElevation = 6.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("auto_theme_switching_card")
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onSetAutoThemeEnabled(!autoThemeEnabled) }
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(SurfaceContainer)
+                        .border(1.dp, SoftBorderBlue, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.BrightnessAuto,
+                        contentDescription = autoThemeCd,
+                        tint = InkNavy,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.settings_auto_theme_title),
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = InkNavy
+                    )
+                    Text(
+                        text = stringResource(
+                            if (autoThemeEnabled) {
+                                R.string.settings_auto_theme_subtitle_on
+                            } else {
+                                R.string.settings_auto_theme_subtitle_off
+                            }
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = InkMuted
+                    )
+                }
+                Switch(
+                    checked = autoThemeEnabled,
+                    onCheckedChange = onSetAutoThemeEnabled,
+                    modifier = Modifier
+                        .testTag("auto_theme_switch")
+                        .semantics { contentDescription = autoThemeCd },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = OnInkNavy,
+                        checkedTrackColor = InkNavy,
+                        uncheckedThumbColor = InkMuted,
+                        uncheckedTrackColor = SurfaceLow,
+                        uncheckedBorderColor = SoftBorderBlue
+                    )
+                )
             }
         }
 
@@ -1135,7 +1219,7 @@ fun ProfileScreen(
                                 Icon(
                                     imageVector = Icons.Rounded.Add,
                                     contentDescription = "Increase daily streak goal",
-                                    tint = if (streakReq < 12) Color.White else InkMuted,
+                                    tint = if (streakReq < 12) OnInkNavy else InkMuted,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }

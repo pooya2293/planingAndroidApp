@@ -9,8 +9,10 @@ import com.example.data.local.GoalNodeEntity
 import com.example.data.local.GoalSeedStateEntity
 import com.example.data.local.GoalTreeDao
 import com.example.data.local.InMemoryGoalTreeDao
+import com.example.data.local.InMemorySyncOutboxDao
 import com.example.data.local.ScheduleBlockEntity
 import com.example.data.local.ScheduledActivityEntity
+import com.example.data.local.SyncOutboxDao
 import com.example.data.local.UpcomingActivityEntity
 import com.example.data.local.WellnessDao
 import com.example.data.model.BlockExecutionStatus
@@ -58,7 +60,8 @@ class WellnessRepository(
     },
     private val remoteDataSource: FirestoreWellnessDataSource = NoOpFirestoreWellnessDataSource,
     private val legacyLocalOwnerKey: String? = null,
-    private val onSyncError: (String) -> Unit = {}
+    private val onSyncError: (String) -> Unit = {},
+    private val syncOutboxDao: SyncOutboxDao = InMemorySyncOutboxDao()
 ) {
     val currentOwnerKey: String get() = ownerKey
 
@@ -67,6 +70,7 @@ class WellnessRepository(
     private val syncManager = WellnessCloudSyncManager(
         dao = dao,
         goalDao = goalDao,
+        syncOutboxDao = syncOutboxDao,
         ownerKey = ownerKey,
         firebaseUid = firebaseUid,
         remote = remoteDataSource,
@@ -83,6 +87,16 @@ class WellnessRepository(
 
     fun stopRealtimeSync() {
         syncManager.stop()
+    }
+
+    val manualSyncUiStateFlow: Flow<ManualSyncUiState> =
+        syncManager.observeManualSyncUiState()
+
+    suspend fun syncPendingChangesNow(): Result<Unit> =
+        syncManager.syncPendingChangesNow()
+
+    fun clearManualSyncSuccess() {
+        syncManager.clearManualSyncSuccess()
     }
 
     val hasUnclaimedLegacyDataFlow: Flow<Boolean> =
@@ -452,9 +466,6 @@ class WellnessRepository(
         val newBlocks = splitBlocksForRange(uid, startTime, endTime, title, fillHex, icon)
         val existingCount = dao.countScheduleBlocksForDate(ownerKey, dateKey)
         val blockEntities = newBlocks.mapIndexed { idx, b -> b.toEntity(dateKey, existingCount + idx) }
-        dao.insertScheduleBlocks(blockEntities)
-        syncManager.pushScheduleBlocks(blockEntities)
-
         val actCount = dao.countUpcomingActivitiesForDate(ownerKey, dateKey)
         val activity = UpcomingActivity(
             id = "act-$uid",
@@ -467,7 +478,9 @@ class WellnessRepository(
             linkedBlockId = newBlocks.first().id
         )
         val actEntity = activity.toEntity(dateKey, actCount)
+        dao.insertScheduleBlocks(blockEntities)
         dao.upsertUpcomingActivity(actEntity)
+        syncManager.pushScheduleBlocks(blockEntities)
         syncManager.pushUpcomingActivities(listOf(actEntity))
     }
 
@@ -548,27 +561,37 @@ class WellnessRepository(
         val existing = dao.getUpcomingActivityById(ownerKey, activity.id)
         val saId = existing?.scheduledActivityId ?: activity.scheduledActivityId
         dao.deleteUpcomingActivity(ownerKey, activity.id)
-        syncManager.deleteUpcomingActivities(listOf(activity.id))
         if (saId != null) {
             goalDao.deleteScheduledActivityById(saId, ownerKey)
+        }
+        val linkedId = activity.linkedBlockId
+        val idsToDelete = if (linkedId != null) {
+            val baseId = linkedId.removeSuffix("-am").removeSuffix("-pm")
+            val found = if (baseId.contains("custom-") || baseId.contains("act-block-") || baseId.contains("goal-sched-")) {
+                dao.getBlocksForDateOnce(ownerKey, dateKey)
+                    .filter { it.id == linkedId || it.id.startsWith("$baseId-") }
+                    .map { it.id }
+                    .ifEmpty { listOf(linkedId) }
+            } else {
+                listOf(linkedId)
+            }
+            if (baseId.contains("custom-") || baseId.contains("act-block-") || baseId.contains("goal-sched-")) {
+                dao.deleteBlocksByDateAndIdOrPrefix(ownerKey, dateKey, linkedId, "$baseId-%")
+            } else {
+                dao.deleteBlocksByDateAndIdOrPrefix(ownerKey, dateKey, linkedId, linkedId)
+            }
+            found
+        } else {
+            emptyList()
+        }
+
+        syncManager.deleteUpcomingActivities(listOf(activity.id))
+        if (saId != null) {
             syncManager.deleteScheduledActivities(listOf(saId))
         }
-        val linkedId = activity.linkedBlockId ?: return
-        val baseId = linkedId.removeSuffix("-am").removeSuffix("-pm")
-        val idsToDelete = if (baseId.contains("custom-") || baseId.contains("act-block-") || baseId.contains("goal-sched-")) {
-            dao.getBlocksForDateOnce(ownerKey, dateKey)
-                .filter { it.id == linkedId || it.id.startsWith("$baseId-") }
-                .map { it.id }
-                .ifEmpty { listOf(linkedId) }
-        } else {
-            listOf(linkedId)
+        if (idsToDelete.isNotEmpty()) {
+            syncManager.deleteScheduleBlocks(idsToDelete)
         }
-        if (baseId.contains("custom-") || baseId.contains("act-block-") || baseId.contains("goal-sched-")) {
-            dao.deleteBlocksByDateAndIdOrPrefix(ownerKey, dateKey, linkedId, "$baseId-%")
-        } else {
-            dao.deleteBlocksByDateAndIdOrPrefix(ownerKey, dateKey, linkedId, linkedId)
-        }
-        syncManager.deleteScheduleBlocks(idsToDelete)
     }
 
     suspend fun deleteScheduleBlock(dateKey: String, block: ScheduleBlock) {
@@ -1565,8 +1588,6 @@ class WellnessRepository(
             linkedBlockBaseId = baseId,
             ownerKey = ownerKey
         )
-        goalDao.upsertScheduledActivity(saEntity)
-        syncManager.pushScheduledActivities(listOf(saEntity))
 
         val newBlocks = splitBlocksForRange(
             baseId = baseId,
@@ -1581,8 +1602,6 @@ class WellnessRepository(
         )
         val existingBlockCount = dao.countScheduleBlocksForDate(ownerKey, dateKey)
         val blockEntities = newBlocks.mapIndexed { idx, b -> b.toEntity(dateKey, existingBlockCount + idx) }
-        dao.insertScheduleBlocks(blockEntities)
-        syncManager.pushScheduleBlocks(blockEntities)
 
         val actCount = dao.countUpcomingActivitiesForDate(ownerKey, dateKey)
         val upcoming = UpcomingActivity(
@@ -1599,7 +1618,13 @@ class WellnessRepository(
             scheduledActivityId = saId
         )
         val actEntity = upcoming.toEntity(dateKey, actCount)
+
+        goalDao.upsertScheduledActivity(saEntity)
+        dao.insertScheduleBlocks(blockEntities)
         dao.upsertUpcomingActivity(actEntity)
+
+        syncManager.pushScheduledActivities(listOf(saEntity))
+        syncManager.pushScheduleBlocks(blockEntities)
         syncManager.pushUpcomingActivities(listOf(actEntity))
         return saEntity.toDomain()
     }

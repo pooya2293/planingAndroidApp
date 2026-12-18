@@ -202,3 +202,34 @@ data class AuthSessionEntity(
     val googleAvatarOverrideUri: String?,
     val googleUsernameOverride: String?
 )
+
+object PendingSyncEntityType {
+    const val SETTINGS = "SETTINGS"
+    const val DAY_METRICS = "DAY_METRICS"
+    const val SCHEDULE_BLOCK = "SCHEDULE_BLOCK"
+    const val UPCOMING_ACTIVITY = "UPCOMING_ACTIVITY"
+    const val GOAL = "GOAL"
+    const val GOAL_NODE = "GOAL_NODE"
+    const val GOAL_ACTIVITY = "GOAL_ACTIVITY"
+    const val SCHEDULED_ACTIVITY = "SCHEDULED_ACTIVITY"
+}
+
+object PendingSyncOperation {
+    const val UPSERT = "UPSERT"
+    const val DELETE = "DELETE"
+}
+
+@Entity(
+    tableName = "pending_sync_changes",
+    primaryKeys = ["ownerKey", "entityType", "entityId"],
+    indices = [Index(value = ["ownerKey"])]
+)
+data class PendingSyncChangeEntity(
+    val ownerKey: String,
+    val entityType: String,
+    val entityId: String,
+    val operation: String,
+    val updatedAtMillis: Long,
+    val lastError: String? = null
+)
+

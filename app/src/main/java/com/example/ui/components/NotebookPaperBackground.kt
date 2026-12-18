@@ -16,6 +16,7 @@ import com.example.ui.theme.GlowPeriwinkle
 import com.example.ui.theme.LavenderBgBottom
 import com.example.ui.theme.LavenderBgMid
 import com.example.ui.theme.LavenderBgTop
+import com.example.ui.theme.LocalIsDarkTheme
 import com.example.ui.theme.PastelPeriwinkle
 
 @Composable
@@ -23,6 +24,7 @@ fun NotebookPaperBackground(
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit
 ) {
+    val isDark = LocalIsDarkTheme.current
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -44,8 +46,8 @@ fun NotebookPaperBackground(
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        GlowPeriwinkle.copy(alpha = 0.42f),
-                        GlowPeriwinkle.copy(alpha = 0.14f),
+                        GlowPeriwinkle.copy(alpha = if (isDark) 0.34f else 0.42f),
+                        GlowPeriwinkle.copy(alpha = if (isDark) 0.12f else 0.14f),
                         Color.Transparent
                     ),
                     center = Offset(w * 0.50f, h * 0.30f),
@@ -58,7 +60,7 @@ fun NotebookPaperBackground(
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        Color.White.copy(alpha = 0.58f),
+                        if (isDark) GlowPeriwinkle.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.58f),
                         Color.Transparent
                     ),
                     center = Offset(w * 0.22f, h * 0.62f),
@@ -69,9 +71,21 @@ fun NotebookPaperBackground(
             )
 
             // Delicate 4-point sparkle stars around hero areas
-            drawSparkleStar(Offset(w * 0.86f, h * 0.17f), 6.5.dp.toPx(), PastelPeriwinkle.copy(alpha = 0.75f))
-            drawSparkleStar(Offset(w * 0.14f, h * 0.41f), 5.5.dp.toPx(), PastelPeriwinkle.copy(alpha = 0.65f))
-            drawSparkleStar(Offset(w * 0.88f, h * 0.64f), 4.5.dp.toPx(), Color.White.copy(alpha = 0.85f))
+            drawSparkleStar(
+                Offset(w * 0.86f, h * 0.17f),
+                6.5.dp.toPx(),
+                PastelPeriwinkle.copy(alpha = if (isDark) 0.48f else 0.75f)
+            )
+            drawSparkleStar(
+                Offset(w * 0.14f, h * 0.41f),
+                5.5.dp.toPx(),
+                PastelPeriwinkle.copy(alpha = if (isDark) 0.40f else 0.65f)
+            )
+            drawSparkleStar(
+                Offset(w * 0.88f, h * 0.64f),
+                4.5.dp.toPx(),
+                if (isDark) PastelPeriwinkle.copy(alpha = 0.34f) else Color.White.copy(alpha = 0.85f)
+            )
         }
         content()
     }

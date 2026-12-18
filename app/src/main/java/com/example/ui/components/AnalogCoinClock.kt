@@ -86,6 +86,7 @@ import com.example.ui.theme.PastelPeriwinkle
 import com.example.ui.theme.SkyAccent
 import com.example.ui.theme.SoftBorderBlue
 import com.example.ui.theme.SurfaceContainer
+import com.example.ui.theme.OnInkNavy
 import androidx.compose.ui.graphics.drawscope.clipPath
 import java.time.LocalTime
 import kotlin.math.PI
@@ -679,7 +680,7 @@ fun HeroCoinClockSection(
                             Icon(
                                 imageVector = Icons.Rounded.CenterFocusStrong,
                                 contentDescription = if (hasActiveFocus) "Open Focus Mode" else "Start Focus Mode",
-                                tint = if (hasActiveFocus) Color.White else InkNavy,
+                                tint = if (hasActiveFocus) OnInkNavy else InkNavy,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
@@ -810,7 +811,7 @@ fun SelectedActivityBar(
                             Text(
                                 text = "Done",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = Color.White,
+                                color = OnInkNavy,
                                 modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
                             )
                         }

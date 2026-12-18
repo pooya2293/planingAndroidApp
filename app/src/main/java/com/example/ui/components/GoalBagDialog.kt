@@ -1,5 +1,12 @@
 package com.example.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -9,6 +16,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -22,6 +30,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Schedule
@@ -41,6 +50,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -58,7 +68,10 @@ import com.example.ui.theme.InkMuted
 import com.example.ui.theme.InkNavy
 import com.example.ui.theme.SoftBorderBlue
 import com.example.ui.theme.SurfaceContainer
+import com.example.ui.theme.OnInkNavy
 import com.example.ui.theme.SurfaceLow
+import com.example.ui.theme.WarmCreamBorder
+import com.example.ui.theme.WarmCreamSurface
 
 /**
  * Goal Bag browser & scheduler dialog.
@@ -93,14 +106,23 @@ fun GoalBagDialog(
     onDismiss: () -> Unit
 ) {
     val orderedGoals = remember(goalNodes) { flattenGoalHierarchyInTreeOrder(goalNodes) }
-    var selectedGoalId by remember(orderedGoals) {
+    val childrenByParent = remember(orderedGoals) { orderedGoals.groupBy { it.parentGoalId } }
+    val l1Goals = remember(orderedGoals, childrenByParent) {
+        childrenByParent[null].orEmpty()
+            .ifEmpty { orderedGoals.filter { it.level == 1 } }
+            .ifEmpty { orderedGoals }
+    }
+    var expandedL1Ids by remember(orderedGoals) { mutableStateOf<Set<String>>(emptySet()) }
+    var expandedL2Ids by remember(orderedGoals) { mutableStateOf<Set<String>>(emptySet()) }
+    var selectedGoalId by remember(l1Goals, orderedGoals) {
         mutableStateOf(
-            orderedGoals.firstOrNull { g -> goalActivities.any { it.goalId == g.id } }?.id
+            l1Goals.firstOrNull { g -> goalActivities.any { it.goalId == g.id } }?.id
+                ?: l1Goals.firstOrNull()?.id
                 ?: orderedGoals.firstOrNull()?.id
         )
     }
     val selectedGoal = remember(selectedGoalId, orderedGoals) {
-        orderedGoals.firstOrNull { it.id == selectedGoalId } ?: orderedGoals.firstOrNull()
+        orderedGoals.firstOrNull { it.id == selectedGoalId } ?: l1Goals.firstOrNull() ?: orderedGoals.firstOrNull()
     }
 
     // Strict isolation: only activities directly attached to selectedGoal.id
@@ -116,10 +138,15 @@ fun GoalBagDialog(
         activitiesForSelectedGoal.firstOrNull { it.id == selectedActivityId }
     }
 
-    var startMins by remember(selectedActivity?.id) { mutableIntStateOf(15 * 60) }
+    val defaultDurationMins = (selectedActivity?.defaultDurationMins ?: 30).coerceIn(1, 360)
+    var autoSyncTime by remember(selectedActivity?.id, onPickForEditor) {
+        mutableStateOf(onPickForEditor == null)
+    }
+    var startMins by remember(selectedActivity?.id) {
+        mutableIntStateOf(currentLocalTimeMins24())
+    }
     var endMins by remember(selectedActivity?.id) {
-        val dur = selectedActivity?.defaultDurationMins ?: 30
-        mutableIntStateOf((15 * 60 + dur).coerceIn(15 * 60 + 1, 1440))
+        mutableIntStateOf((startMins + defaultDurationMins).coerceIn(startMins + 1, 1440))
     }
 
     var showCreateActivityDialog by remember { mutableStateOf(false) }
@@ -131,8 +158,8 @@ fun GoalBagDialog(
     ) {
         Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp),
+                .fillMaxSize()
+                .padding(start = 12.dp, end = 12.dp, top = 28.dp, bottom = 20.dp),
             contentAlignment = Alignment.Center
         ) {
             Surface(
@@ -141,13 +168,14 @@ fun GoalBagDialog(
                 border = BorderStroke(1.dp, SoftBorderBlue),
                 shadowElevation = 10.dp,
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .widthIn(max = 440.dp)
-                    .heightIn(max = 640.dp)
+                    .fillMaxSize()
+                    .widthIn(max = 560.dp)
                     .testTag("goal_bag_dialog")
             ) {
                 Column(
-                    modifier = Modifier.padding(18.dp),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(18.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     // Header
@@ -159,8 +187,8 @@ fun GoalBagDialog(
                             modifier = Modifier
                                 .size(38.dp)
                                 .clip(CircleShape)
-                                .background(Color(0xFFFDF5D8))
-                                .border(1.dp, Color(0xFFE7CE87), CircleShape),
+                                .background(WarmCreamSurface)
+                                .border(1.dp, WarmCreamBorder, CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
@@ -189,7 +217,7 @@ fun GoalBagDialog(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .weight(1f, fill = false)
+                            .weight(1f)
                             .verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
@@ -221,74 +249,117 @@ fun GoalBagDialog(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(max = 170.dp)
+                                .heightIn(max = 280.dp)
                                 .verticalScroll(rememberScrollState()),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            orderedGoals.forEach { goal ->
-                                val isSelected = goal.id == selectedGoal?.id
-                                val indentDp = ((goal.level - 1).coerceAtLeast(0) * 16).dp
-                                val activityCount = goalActivities.count { it.goalId == goal.id }
+                            l1Goals.forEach { l1Goal ->
+                                val l2Children = childrenByParent[l1Goal.id].orEmpty()
+                                val isL1Expanded = l1Goal.id in expandedL1Ids
+                                val isL1Selected = l1Goal.id == selectedGoal?.id
+                                val l1ActivityCount = goalActivities.count { it.goalId == l1Goal.id }
 
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(start = indentDp)
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
-                                    Surface(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .testTag("goal_bag_goal_${goal.id}")
-                                            .clip(RoundedCornerShape(14.dp))
-                                            .clickable {
-                                                selectedGoalId = goal.id
-                                            },
-                                        shape = RoundedCornerShape(14.dp),
-                                        color = if (isSelected) Color(goal.fillHex).copy(alpha = 0.22f) else SurfaceLow,
-                                        border = BorderStroke(
-                                            width = if (isSelected) 1.6.dp else 1.dp,
-                                            color = if (isSelected) InkNavy else SoftBorderBlue
-                                        )
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            if (goal.level > 1) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.SubdirectoryArrowRight,
-                                                    contentDescription = null,
-                                                    tint = InkMuted,
-                                                    modifier = Modifier.size(14.dp)
-                                                )
+                                    GoalBagGoalRow(
+                                        goal = l1Goal,
+                                        isSelected = isL1Selected,
+                                        activityCount = l1ActivityCount,
+                                        hasChildren = l2Children.isNotEmpty(),
+                                        isExpanded = isL1Expanded,
+                                        onClick = {
+                                            selectedGoalId = l1Goal.id
+                                            if (l2Children.isNotEmpty()) {
+                                                expandedL1Ids = if (isL1Expanded) {
+                                                    expandedL1Ids - l1Goal.id
+                                                } else {
+                                                    expandedL1Ids + l1Goal.id
+                                                }
                                             }
-                                            SketchBlockIconView(
-                                                icon = goal.icon,
-                                                size = 16.dp,
-                                                tint = Color(goal.fillHex)
-                                            )
-                                            Text(
-                                                text = goal.title,
-                                                style = MaterialTheme.typography.bodyMedium.copy(
-                                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
-                                                ),
-                                                color = InkNavy,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                            Surface(
-                                                shape = CircleShape,
-                                                color = CardWhite,
-                                                border = BorderStroke(0.8.dp, SoftBorderBlue)
-                                            ) {
-                                                Text(
-                                                    text = "L${goal.level} • $activityCount",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = InkMuted,
-                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                        }
+                                    )
+
+                                    AnimatedVisibility(
+                                        visible = isL1Expanded && l2Children.isNotEmpty(),
+                                        enter = expandVertically(animationSpec = tween(220)) +
+                                            fadeIn(animationSpec = tween(180)),
+                                        exit = shrinkVertically(animationSpec = tween(200)) +
+                                            fadeOut(animationSpec = tween(150))
+                                    ) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(start = 14.dp)
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .background(SurfaceLow.copy(alpha = 0.55f))
+                                                .border(
+                                                    width = 1.dp,
+                                                    color = SoftBorderBlue.copy(alpha = 0.7f),
+                                                    shape = RoundedCornerShape(14.dp)
                                                 )
+                                                .padding(horizontal = 8.dp, vertical = 7.dp),
+                                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            l2Children.forEach { l2Goal ->
+                                                val l3Children = childrenByParent[l2Goal.id].orEmpty()
+                                                val isL2Expanded = l2Goal.id in expandedL2Ids
+                                                val isL2Selected = l2Goal.id == selectedGoal?.id
+                                                val l2ActivityCount = goalActivities.count { it.goalId == l2Goal.id }
+
+                                                Column(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                                                ) {
+                                                    GoalBagGoalRow(
+                                                        goal = l2Goal,
+                                                        isSelected = isL2Selected,
+                                                        activityCount = l2ActivityCount,
+                                                        hasChildren = l3Children.isNotEmpty(),
+                                                        isExpanded = isL2Expanded,
+                                                        onClick = {
+                                                            selectedGoalId = l2Goal.id
+                                                            if (l3Children.isNotEmpty()) {
+                                                                expandedL2Ids = if (isL2Expanded) {
+                                                                    expandedL2Ids - l2Goal.id
+                                                                } else {
+                                                                    expandedL2Ids + l2Goal.id
+                                                                }
+                                                            }
+                                                        }
+                                                    )
+
+                                                    AnimatedVisibility(
+                                                        visible = isL2Expanded && l3Children.isNotEmpty(),
+                                                        enter = expandVertically(animationSpec = tween(220)) +
+                                                            fadeIn(animationSpec = tween(180)),
+                                                        exit = shrinkVertically(animationSpec = tween(200)) +
+                                                            fadeOut(animationSpec = tween(150))
+                                                    ) {
+                                                        Column(
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .padding(start = 14.dp),
+                                                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                                                        ) {
+                                                            l3Children.forEach { l3Goal ->
+                                                                val isL3Selected = l3Goal.id == selectedGoal?.id
+                                                                val l3ActivityCount = goalActivities.count { it.goalId == l3Goal.id }
+                                                                GoalBagGoalRow(
+                                                                    goal = l3Goal,
+                                                                    isSelected = isL3Selected,
+                                                                    activityCount = l3ActivityCount,
+                                                                    hasChildren = false,
+                                                                    isExpanded = false,
+                                                                    onClick = {
+                                                                        selectedGoalId = l3Goal.id
+                                                                    }
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -360,7 +431,7 @@ fun GoalBagDialog(
                                                 .clip(RoundedCornerShape(14.dp))
                                                 .clickable { selectedActivityId = act.id },
                                             shape = RoundedCornerShape(14.dp),
-                                            color = if (isPicked) Color(0xFFFDF5D8) else SurfaceLow,
+                                            color = if (isPicked) WarmCreamSurface else SurfaceLow,
                                             border = BorderStroke(
                                                 width = if (isPicked) 1.6.dp else 1.dp,
                                                 color = if (isPicked) InkNavy else SoftBorderBlue
@@ -382,7 +453,7 @@ fun GoalBagDialog(
                                                     Icon(
                                                         imageVector = if (isPicked) Icons.Rounded.Check else Icons.Rounded.PlayArrow,
                                                         contentDescription = null,
-                                                        tint = if (isPicked) Color.White else InkNavy,
+                                                        tint = if (isPicked) OnInkNavy else InkNavy,
                                                         modifier = Modifier.size(13.dp)
                                                     )
                                                 }
@@ -461,10 +532,17 @@ fun GoalBagDialog(
                                     minValidMins24 = 0,
                                     maxValidMins24 = 1439,
                                     compact = true,
+                                    syncWithCurrentTime = autoSyncTime,
+                                    onAutoSyncTimeChanged = { nextStart ->
+                                        startMins = nextStart
+                                        endMins = (nextStart + defaultDurationMins).coerceIn(nextStart + 1, 1440)
+                                    },
+                                    onManualInteraction = { autoSyncTime = false },
                                     onTimeChanged = { nextStart ->
+                                        autoSyncTime = false
                                         startMins = nextStart
                                         if (endMins <= nextStart) {
-                                            endMins = (nextStart + selectedActivity.defaultDurationMins).coerceAtMost(1440)
+                                            endMins = (nextStart + defaultDurationMins).coerceAtMost(1440)
                                         }
                                     }
                                 )
@@ -478,7 +556,9 @@ fun GoalBagDialog(
                                     minValidMins24 = startMins + 1,
                                     maxValidMins24 = 1440,
                                     compact = true,
+                                    onManualInteraction = { autoSyncTime = false },
                                     onTimeChanged = { nextEnd ->
+                                        autoSyncTime = false
                                         endMins = nextEnd.coerceIn(startMins + 1, 1440)
                                     }
                                 )
@@ -539,13 +619,13 @@ fun GoalBagDialog(
                                     Icon(
                                         imageVector = Icons.Rounded.Schedule,
                                         contentDescription = null,
-                                        tint = Color.White,
+                                        tint = OnInkNavy,
                                         modifier = Modifier.size(15.dp)
                                     )
                                     Text(
                                         text = if (onPickForEditor != null) "Use Activity" else "Add to Schedule",
                                         style = MaterialTheme.typography.labelLarge,
-                                        color = Color.White
+                                        color = OnInkNavy
                                     )
                                 }
                             }
@@ -589,6 +669,89 @@ fun GoalBagDialog(
             },
             onDismiss = { editingActivity = null }
         )
+    }
+}
+
+@Composable
+private fun GoalBagGoalRow(
+    goal: GoalNode,
+    isSelected: Boolean,
+    activityCount: Int,
+    hasChildren: Boolean,
+    isExpanded: Boolean,
+    onClick: () -> Unit
+) {
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (isExpanded) 180f else 0f,
+        animationSpec = tween(durationMillis = 200),
+        label = "goal_chevron_${goal.id}"
+    )
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .testTag("goal_bag_goal_${goal.id}")
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(14.dp),
+        color = if (isSelected) Color(goal.fillHex).copy(alpha = 0.22f) else CardWhite,
+        border = BorderStroke(
+            width = if (isSelected) 1.6.dp else 1.dp,
+            color = if (isSelected) InkNavy else SoftBorderBlue
+        )
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            if (goal.level > 1) {
+                Icon(
+                    imageVector = Icons.Rounded.SubdirectoryArrowRight,
+                    contentDescription = null,
+                    tint = InkMuted,
+                    modifier = Modifier.size(14.dp)
+                )
+            }
+            SketchBlockIconView(
+                icon = goal.icon,
+                size = 16.dp,
+                tint = Color(goal.fillHex)
+            )
+            Text(
+                text = goal.title,
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                ),
+                color = InkNavy,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Surface(
+                shape = CircleShape,
+                color = SurfaceLow,
+                border = BorderStroke(0.8.dp, SoftBorderBlue)
+            ) {
+                Text(
+                    text = "L${goal.level} • $activityCount",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = InkMuted,
+                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                )
+            }
+            if (hasChildren) {
+                Icon(
+                    imageVector = Icons.Rounded.ExpandMore,
+                    contentDescription = if (isExpanded) "Collapse ${goal.title}" else "Expand ${goal.title}",
+                    tint = InkNavy,
+                    modifier = Modifier
+                        .size(18.dp)
+                        .graphicsLayer { rotationZ = chevronRotation }
+                )
+            }
+        }
     }
 }
 

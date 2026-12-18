@@ -62,6 +62,7 @@ import com.example.ui.theme.PastelAmber
 import com.example.ui.theme.SoftBorderBlue
 import com.example.ui.theme.SurfaceContainer
 import com.example.ui.theme.SurfaceLow
+import com.example.ui.theme.OnInkNavy
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -126,7 +127,7 @@ fun AiCoachDrawer(
                                     Icon(
                                         imageVector = Icons.Rounded.AutoAwesome,
                                         contentDescription = null,
-                                        tint = Color.White,
+                                        tint = OnInkNavy,
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }
@@ -232,7 +233,7 @@ fun AiCoachDrawer(
                                     Text(
                                         text = msg.text,
                                         style = MaterialTheme.typography.bodyMedium,
-                                        color = if (msg.isUser) Color.White else InkNavy,
+                                        color = if (msg.isUser) OnInkNavy else InkNavy,
                                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                                     )
                                 }
@@ -308,7 +309,7 @@ fun AiCoachDrawer(
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
                                         contentDescription = "Send",
-                                        tint = Color.White,
+                                        tint = OnInkNavy,
                                         modifier = Modifier.size(16.dp)
                                     )
                                 }

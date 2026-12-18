@@ -33,6 +33,7 @@ import com.example.ui.theme.CardWhite
 import com.example.ui.theme.InkNavy
 import com.example.ui.theme.SoftBorderBlue
 import com.example.ui.theme.SurfaceLow
+import com.example.ui.theme.OnInkNavy
 
 sealed interface ActiveMetricDialog {
     data object Calories : ActiveMetricDialog
@@ -131,7 +132,7 @@ fun NumericMetricEditDialog(
                         Text(
                             text = "Save",
                             style = MaterialTheme.typography.labelLarge,
-                            color = Color.White,
+                            color = OnInkNavy,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 7.dp)
                         )
                     }
@@ -203,7 +204,7 @@ fun QuickMealPresetDialog(
                     Text(
                         text = "Close",
                         style = MaterialTheme.typography.labelLarge,
-                        color = Color.White,
+                        color = OnInkNavy,
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
                     )
                 }

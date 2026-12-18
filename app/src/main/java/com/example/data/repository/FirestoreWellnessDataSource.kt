@@ -216,6 +216,7 @@ data class RemoteWellnessInitialBundle(
 
 interface FirestoreWellnessDataSource {
     val isEnabled: Boolean
+    fun verifyAuthenticatedUid(expectedUid: String): Result<String>
     suspend fun fetchInitialBundle(uid: String): Result<RemoteWellnessInitialBundle>
 
     fun observeSettings(uid: String): Flow<RemoteSnapshotBatch<UserWellnessSettingsDoc>>
@@ -249,6 +250,7 @@ interface FirestoreWellnessDataSource {
 
 object NoOpFirestoreWellnessDataSource : FirestoreWellnessDataSource {
     override val isEnabled: Boolean = false
+    override fun verifyAuthenticatedUid(expectedUid: String): Result<String> = Result.success(expectedUid)
     override suspend fun fetchInitialBundle(uid: String): Result<RemoteWellnessInitialBundle> =
         Result.success(
             RemoteWellnessInitialBundle(
@@ -311,6 +313,10 @@ class FirestoreWellnessRepository(
 
     private fun knownSet(uid: String, collection: String): MutableSet<String> =
         knownExistingIds.computeIfAbsent("$uid/$collection") { ConcurrentHashMap.newKeySet() }
+
+    override fun verifyAuthenticatedUid(expectedUid: String): Result<String> = runCatching {
+        requireActiveUid(expectedUid)
+    }
 
     private fun requireActiveUid(expectedUid: String): String {
         val current = auth.currentUser?.uid
@@ -467,13 +473,13 @@ class FirestoreWellnessRepository(
         defaultScheduleSeeded: Boolean
     ): Result<Unit> {
         val mutableFields = mutableMapOf<String, Any?>(
-            "streakDays" to metrics.streakDays,
-            "earnedUsd" to metrics.earnedUsd,
+            "streakDays" to metrics.streakDays.coerceIn(0, 100_000),
+            "earnedUsd" to (metrics.earnedUsd.takeIf { it.isFinite() }?.coerceIn(0.0, 10_000_000.0) ?: 0.0),
             "bedtimeMins" to metrics.bedtimeMins.coerceIn(0, 1440),
             "locationName" to metrics.locationName.ifBlank { "Tehran, IR" }.take(120),
             "weeklyHolidaysCsv" to metrics.weeklyHolidaysCsv.take(120),
             "streakDailyRequirement" to metrics.streakDailyRequirement.coerceIn(1, 12),
-            "waterMaxLiters" to metrics.waterMaxLiters.toDouble().coerceIn(0.5, 25.0),
+            "waterMaxLiters" to (metrics.waterMaxLiters.toDouble().takeIf { it.isFinite() }?.coerceIn(0.5, 25.0) ?: 2.5),
             "caffeineMax" to metrics.caffeineMax.coerceIn(1, 50),
             "cigMax" to metrics.cigMax.coerceIn(1, 100),
             "defaultGoalTreeSeeded" to defaultGoalTreeSeeded,
@@ -485,13 +491,13 @@ class FirestoreWellnessRepository(
     override suspend fun upsertDayMetrics(uid: String, list: List<DayMetricsEntity>): Result<Unit> {
         if (list.isEmpty()) return Result.success(Unit)
         val entries = list.map { entity ->
-            val docId = sanitizeFirestoreDocId(entity.dateKey)
+            val docId = sanitizeFirestoreDocId(normalizeDateKey(entity.dateKey))
             val fields = mutableMapOf<String, Any?>(
                 "dateKey" to docId,
-                "calories" to entity.calories.coerceIn(0, 100000),
-                "proteinGrams" to entity.proteinGrams.coerceIn(0, 10000),
-                "waterLiters" to entity.waterLiters.toDouble().coerceIn(0.0, 25.0),
-                "waterMaxLiters" to entity.waterMaxLiters.toDouble().coerceIn(0.5, 25.0),
+                "calories" to entity.calories.coerceIn(0, 100_000),
+                "proteinGrams" to entity.proteinGrams.coerceIn(0, 10_000),
+                "waterLiters" to (entity.waterLiters.toDouble().takeIf { it.isFinite() }?.coerceIn(0.0, 25.0) ?: 0.0),
+                "waterMaxLiters" to (entity.waterMaxLiters.toDouble().takeIf { it.isFinite() }?.coerceIn(0.5, 25.0) ?: 2.5),
                 "caffeineCount" to entity.caffeineCount.coerceIn(0, 50),
                 "caffeineMax" to entity.caffeineMax.coerceIn(1, 50),
                 "cigCount" to entity.cigCount.coerceIn(0, 100),
@@ -509,25 +515,25 @@ class FirestoreWellnessRepository(
         val entries = blocks.map { b ->
             val docId = sanitizeFirestoreDocId(b.id)
             val fields = mutableMapOf<String, Any?>(
-                "dateKey" to b.dateKey,
-                "periodName" to b.periodName,
-                "startTime" to b.startTime,
-                "endTime" to b.endTime,
+                "dateKey" to normalizeDateKey(b.dateKey),
+                "periodName" to normalizePeriodName(b.periodName),
+                "startTime" to normalizeTimeString(b.startTime, "08:00"),
+                "endTime" to normalizeTimeString(b.endTime, "09:00"),
                 "label" to b.label.ifBlank { "Activity" }.take(140),
-                "fillHex" to b.fillHex,
+                "fillHex" to normalizeFillHex(b.fillHex),
                 "iconKey" to b.iconKey.ifBlank { "book" }.take(120),
                 "completed" to b.isCompleted,
-                "sortOrder" to b.sortOrder.coerceIn(0, 10000),
-                "executionStatus" to b.executionStatus,
+                "sortOrder" to b.sortOrder.coerceIn(0, 10_000),
+                "executionStatus" to normalizeExecutionStatus(b.executionStatus, b.isCompleted),
                 "focusStartedAtMillis" to b.focusStartedAtMillis?.coerceAtLeast(0L),
                 "focusElapsedMs" to b.focusElapsedMs.coerceAtLeast(0L),
                 "focusPaused" to b.isFocusPaused,
                 "startPromptSent" to b.startPromptSent,
                 "endPromptSent" to b.endPromptSent,
                 "manualFocus" to b.isManualFocus,
-                "activityId" to b.activityId?.let(::sanitizeFirestoreDocId),
-                "goalId" to b.goalId?.let(::sanitizeFirestoreDocId),
-                "scheduledActivityId" to b.scheduledActivityId?.let(::sanitizeFirestoreDocId)
+                "activityId" to sanitizeOptionalFirestoreDocId(b.activityId),
+                "goalId" to sanitizeOptionalFirestoreDocId(b.goalId),
+                "scheduledActivityId" to sanitizeOptionalFirestoreDocId(b.scheduledActivityId)
             )
             docId to fields
         }
@@ -542,18 +548,18 @@ class FirestoreWellnessRepository(
         val entries = activities.map { a ->
             val docId = sanitizeFirestoreDocId(a.id)
             val fields = mutableMapOf<String, Any?>(
-                "dateKey" to a.dateKey,
+                "dateKey" to normalizeDateKey(a.dateKey),
                 "title" to a.title.ifBlank { "Activity" }.take(160),
                 "durationLabel" to a.durationLabel.ifBlank { "30m" }.take(40),
-                "progressFraction" to a.progressFraction.toDouble().coerceIn(0.0, 1.0),
-                "fillHex" to a.fillHex,
+                "progressFraction" to (a.progressFraction.toDouble().takeIf { it.isFinite() }?.coerceIn(0.0, 1.0) ?: 0.0),
+                "fillHex" to normalizeFillHex(a.fillHex),
                 "iconKey" to a.iconKey.ifBlank { "book" }.take(120),
                 "completed" to a.isCompleted,
-                "linkedBlockId" to a.linkedBlockId?.let(::sanitizeFirestoreDocId),
-                "sortOrder" to a.sortOrder.coerceIn(0, 10000),
-                "activityId" to a.activityId?.let(::sanitizeFirestoreDocId),
-                "goalId" to a.goalId?.let(::sanitizeFirestoreDocId),
-                "scheduledActivityId" to a.scheduledActivityId?.let(::sanitizeFirestoreDocId)
+                "linkedBlockId" to sanitizeOptionalFirestoreDocId(a.linkedBlockId),
+                "sortOrder" to a.sortOrder.coerceIn(0, 10_000),
+                "activityId" to sanitizeOptionalFirestoreDocId(a.activityId),
+                "goalId" to sanitizeOptionalFirestoreDocId(a.goalId),
+                "scheduledActivityId" to sanitizeOptionalFirestoreDocId(a.scheduledActivityId)
             )
             docId to fields
         }
@@ -570,7 +576,7 @@ class FirestoreWellnessRepository(
             val fields = mutableMapOf<String, Any?>(
                 "title" to g.title.ifBlank { "Goal" }.take(80),
                 "percent" to g.percent.coerceIn(0, 100),
-                "fillHex" to g.fillHex,
+                "fillHex" to normalizeFillHex(g.fillHex),
                 "iconKey" to g.iconKey.ifBlank { "music" }.take(120),
                 "sortOrder" to g.sortOrder.coerceIn(0, 1000)
             )
@@ -585,9 +591,9 @@ class FirestoreWellnessRepository(
             val docId = sanitizeFirestoreDocId(n.id)
             val fields = mutableMapOf<String, Any?>(
                 "title" to n.title.ifBlank { "Goal" }.take(80),
-                "parentGoalId" to n.parentGoalId?.let(::sanitizeFirestoreDocId),
+                "parentGoalId" to sanitizeOptionalFirestoreDocId(n.parentGoalId),
                 "level" to n.level.coerceIn(1, 5),
-                "fillHex" to n.fillHex,
+                "fillHex" to normalizeFillHex(n.fillHex),
                 "iconKey" to n.iconKey.ifBlank { "book" }.take(120),
                 "sortOrder" to n.sortOrder.coerceIn(0, 1000)
             )
@@ -607,12 +613,12 @@ class FirestoreWellnessRepository(
                 "title" to a.title.ifBlank { "Activity" }.take(120),
                 "goalId" to sanitizeFirestoreDocId(a.goalId),
                 "description" to a.description.take(500),
-                "status" to a.status,
-                "fillHex" to a.fillHex,
+                "status" to normalizeGoalActivityStatus(a.status),
+                "fillHex" to normalizeFillHex(a.fillHex),
                 "iconKey" to a.iconKey.ifBlank { "book" }.take(120),
                 "defaultDurationMins" to a.defaultDurationMins.coerceIn(1, 360),
                 "archived" to a.isArchived,
-                "sortOrder" to a.sortOrder.coerceIn(0, 10000)
+                "sortOrder" to a.sortOrder.coerceIn(0, 10_000)
             )
             docId to fields
         }
@@ -625,10 +631,10 @@ class FirestoreWellnessRepository(
             val docId = sanitizeFirestoreDocId(s.id)
             val fields = mutableMapOf<String, Any?>(
                 "activityId" to sanitizeFirestoreDocId(s.activityId),
-                "date" to s.date,
-                "startTime" to s.startTime,
-                "endTime" to s.endTime,
-                "linkedBlockBaseId" to s.linkedBlockBaseId?.let(::sanitizeFirestoreDocId)
+                "date" to normalizeDateKey(s.date),
+                "startTime" to normalizeTimeString(s.startTime, "09:00"),
+                "endTime" to normalizeTimeString(s.endTime, "10:00"),
+                "linkedBlockBaseId" to sanitizeOptionalFirestoreDocId(s.linkedBlockBaseId)
             )
             docId to fields
         }
@@ -645,6 +651,7 @@ class FirestoreWellnessRepository(
         mutableFields: Map<String, Any?>
     ): Result<Unit> {
         val path = "users/$uid/$collection/$docId"
+        var currentOp = OperationType.WRITE
         return try {
             requireActiveUid(uid)
             val docRef = subCol(uid, collection).document(docId)
@@ -652,6 +659,7 @@ class FirestoreWellnessRepository(
             val nonNullMutable = mutableFields.filterValues { it != null } + ("updatedAt" to FieldValue.serverTimestamp())
             if (docId in known) {
                 try {
+                    currentOp = OperationType.UPDATE
                     docRef.update(nonNullMutable).await()
                     return Result.success(Unit)
                 } catch (e: FirebaseFirestoreException) {
@@ -659,9 +667,11 @@ class FirestoreWellnessRepository(
                     known.remove(docId)
                 }
             }
+            currentOp = OperationType.GET
             val existsOnServer = docRef.get().await().exists()
             if (existsOnServer) {
                 known.add(docId)
+                currentOp = OperationType.UPDATE
                 docRef.update(nonNullMutable).await()
             } else {
                 val createPayload = mutableFields.filterValues { it != null } + mapOf(
@@ -669,6 +679,7 @@ class FirestoreWellnessRepository(
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
+                currentOp = OperationType.CREATE
                 docRef.set(createPayload).await()
                 known.add(docId)
             }
@@ -676,7 +687,7 @@ class FirestoreWellnessRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.WRITE, path)
+            handleFirestoreError(e, currentOp, path)
             Result.failure(e)
         }
     }
@@ -696,8 +707,6 @@ class FirestoreWellnessRepository(
                     chunk.forEach { (docId, mutableFields) ->
                         val docRef = subCol(uid, collection).document(docId)
                         if (docId in known) {
-                            // Clear optional fields explicitly using FieldValue.delete() only if not in update?
-                            // Keep clean non-null update map; optional nulls omitted on create and deleted if cleared
                             val updatePayload = buildUpdatePayload(mutableFields)
                             batch.update(docRef, updatePayload)
                         } else {
@@ -717,7 +726,7 @@ class FirestoreWellnessRepository(
                     ) {
                         throw e
                     }
-                    // Fallback per-doc existence check (e.g. if doc was created/deleted concurrently)
+                    // Fallback per-doc check so exact failing docId & OperationType are logged cleanly
                     chunk.forEach { (docId, mutableFields) ->
                         known.remove(docId)
                         val single = upsertSingleDocSafe(uid, collection, docId, mutableFields)
@@ -740,22 +749,34 @@ class FirestoreWellnessRepository(
         docId: String,
         mutableFields: Map<String, Any?>
     ): Result<Unit> {
-        val docRef = subCol(uid, collection).document(docId)
-        val known = knownSet(uid, collection)
-        val snap = docRef.get().await()
-        if (snap.exists()) {
-            known.add(docId)
-            docRef.update(buildUpdatePayload(mutableFields)).await()
-        } else {
-            val createPayload = mutableFields.filterValues { it != null } + mapOf(
-                "userId" to uid,
-                "createdAt" to FieldValue.serverTimestamp(),
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-            docRef.set(createPayload).await()
-            known.add(docId)
+        val path = "users/$uid/$collection/$docId"
+        var currentOp = OperationType.GET
+        return try {
+            requireActiveUid(uid)
+            val docRef = subCol(uid, collection).document(docId)
+            val known = knownSet(uid, collection)
+            val snap = docRef.get().await()
+            if (snap.exists()) {
+                known.add(docId)
+                currentOp = OperationType.UPDATE
+                docRef.update(buildUpdatePayload(mutableFields)).await()
+            } else {
+                val createPayload = mutableFields.filterValues { it != null } + mapOf(
+                    "userId" to uid,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                currentOp = OperationType.CREATE
+                docRef.set(createPayload).await()
+                known.add(docId)
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, currentOp, path)
+            Result.failure(e)
         }
-        return Result.success(Unit)
     }
 
     private fun buildUpdatePayload(mutableFields: Map<String, Any?>): Map<String, Any> {
@@ -940,6 +961,8 @@ class FirestoreWellnessRepository(
         const val COL_SCHEDULED_ACTIVITIES = "scheduledActivities"
 
         private val VALID_ID_REGEX = Regex("[^a-zA-Z0-9_\\-]")
+        private val VALID_EXECUTION_STATUSES = setOf("SCHEDULED", "IN_PROGRESS", "COMPLETED", "MISSED")
+        private val VALID_GOAL_ACTIVITY_STATUSES = setOf("ACTIVE", "NOT_STARTED", "IN_PROGRESS", "COMPLETED")
 
         /**
          * Ensures every Firestore document ID matches security rules `^[a-zA-Z0-9_\-]+$` (1..128 chars).
@@ -948,6 +971,40 @@ class FirestoreWellnessRepository(
             val withoutOwnerPrefix = raw.substringAfter("::", raw)
             val cleaned = withoutOwnerPrefix.replace(VALID_ID_REGEX, "_")
             return cleaned.take(128).ifEmpty { "doc_${System.nanoTime()}" }
+        }
+
+        fun sanitizeOptionalFirestoreDocId(raw: String?): String? {
+            if (raw.isNullOrBlank()) return null
+            val withoutOwnerPrefix = raw.substringAfter("::", raw).trim()
+            if (withoutOwnerPrefix.isEmpty()) return null
+            return sanitizeFirestoreDocId(withoutOwnerPrefix)
+        }
+
+        fun normalizeDateKey(raw: String, fallback: String = "2026-01-01"): String {
+            val trimmed = raw.trim().take(20)
+            return if (trimmed.length >= 8) trimmed else fallback
+        }
+
+        fun normalizeTimeString(raw: String, fallback: String): String {
+            val trimmed = raw.trim().take(8)
+            return if (trimmed.length >= 4) trimmed else fallback
+        }
+
+        fun normalizePeriodName(raw: String): String =
+            if (raw.trim().equals("PM", ignoreCase = true)) "PM" else "AM"
+
+        fun normalizeFillHex(raw: Long): Long =
+            if (raw >= 0L) raw else (raw and 0xFFFFFFFFL)
+
+        fun normalizeExecutionStatus(raw: String, isCompleted: Boolean): String {
+            val upper = raw.trim().uppercase()
+            if (upper in VALID_EXECUTION_STATUSES) return upper
+            return if (isCompleted) "COMPLETED" else "SCHEDULED"
+        }
+
+        fun normalizeGoalActivityStatus(raw: String): String {
+            val upper = raw.trim().uppercase()
+            return if (upper in VALID_GOAL_ACTIVITY_STATUSES) upper else "ACTIVE"
         }
     }
 }

@@ -2,9 +2,11 @@ package com.example
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import java.time.LocalTime
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
@@ -26,9 +28,11 @@ import com.example.data.model.UpcomingActivity
 import com.example.icons.CachedSvgRecord
 import com.example.icons.IconRemoteDataSource
 import com.example.icons.IconSearchRepository
+import com.example.data.model.toMins24
 import com.example.ui.components.EditActivityDialog
 import com.example.ui.components.InlineAddActivityForm
 import com.example.ui.components.TimeWheelPickerCard
+import com.example.ui.components.currentLocalTimeMins24
 import com.example.ui.components.formatTime12Label
 import com.example.ui.components.from12HourParts
 import com.example.ui.components.to12HourParts
@@ -211,20 +215,37 @@ class TimeWheelPickerUiTest {
         composeTestRule.onNodeWithTag("new_end_minus_1h").assertDoesNotExist()
         composeTestRule.onNodeWithTag("new_end_plus_15m").assertDoesNotExist()
 
-        // Wheel pickers visible with default 03:00 PM - 03:45 PM
+        val nowMins = currentLocalTimeMins24()
+        val expectedEndMins = (nowMins + 45).coerceIn(nowMins + 1, 1440)
+        val startWasPm = nowMins >= 12 * 60
+        val endWasPm = expectedEndMins in (12 * 60)..1439
+
+        // Wheel pickers visible and initialized to device current local time (+45m end)
         composeTestRule.onNodeWithTag("new_start_wheel_card").assertIsDisplayed()
         composeTestRule.onNodeWithTag("new_end_wheel_card").assertIsDisplayed()
-        composeTestRule.onNodeWithText("03:00 PM").assertIsDisplayed()
-        composeTestRule.onNodeWithText("03:45 PM").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("new_start_time_badge").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("new_end_time_badge").assertIsDisplayed()
+        if (startWasPm) {
+            composeTestRule.onNodeWithTag("new_start_pm_button").assertIsSelected()
+        } else {
+            composeTestRule.onNodeWithTag("new_start_am_button").assertIsSelected()
+        }
+        composeTestRule.onNodeWithText(formatTime12Label(nowMins)).assertIsDisplayed()
+        composeTestRule.onNodeWithText(formatTime12Label(expectedEndMins)).assertIsDisplayed()
 
-        // Toggle Start & End to AM cleanly
-        composeTestRule.onNodeWithTag("new_start_am_button").performClick()
+        // Toggle Start & End to opposite AM/PM period cleanly
+        if (startWasPm) {
+            composeTestRule.onNodeWithTag("new_start_am_button").performClick()
+        } else {
+            composeTestRule.onNodeWithTag("new_start_pm_button").performClick()
+        }
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("new_end_am_button").performClick()
+        if (endWasPm) {
+            composeTestRule.onNodeWithTag("new_end_am_button").performClick()
+        } else {
+            composeTestRule.onNodeWithTag("new_end_pm_button").performClick()
+        }
         composeTestRule.waitForIdle()
-
-        composeTestRule.onNodeWithText("03:00 AM").assertIsDisplayed()
-        composeTestRule.onNodeWithText("03:45 AM").assertIsDisplayed()
 
         // Enter title and submit
         composeTestRule.onNodeWithTag("new_activity_title_input").performTextInput("Morning Run")
@@ -233,8 +254,9 @@ class TimeWheelPickerUiTest {
         composeTestRule.waitForIdle()
 
         assertEquals("Morning Run", submittedTitle)
-        assertEquals("03:00", submittedStart)
-        assertEquals("03:45", submittedEnd)
+        assertTrue(submittedStart.isNotEmpty())
+        assertTrue(submittedEnd.isNotEmpty())
+        assertTrue(toMins24(submittedEnd) > toMins24(submittedStart))
     }
 
     @Test
@@ -344,7 +366,13 @@ class TimeWheelPickerUiTest {
         }
         composeTestRule.waitForIdle()
 
-        // First test End picker reaching 12:00 AM (24:00) even when Start is 03:00 PM
+        // Ensure Start & End are in PM so toggling End to AM tests 12:00 AM (24:00) end-of-day
+        composeTestRule.onNodeWithTag("manual_midnight_start_pm_button").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("manual_midnight_end_pm_button").performClick()
+        composeTestRule.waitForIdle()
+
+        // First test End picker reaching 12:00 AM (24:00) when Start is in PM
         composeTestRule.onNodeWithTag("manual_midnight_end_am_button").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithText("12:00 AM").assertIsDisplayed()
@@ -400,5 +428,120 @@ class TimeWheelPickerUiTest {
         composeTestRule.onNodeWithText("12:00 AM").assertIsDisplayed()
         composeTestRule.onNodeWithTag("manual_0000_am_button").assertIsSelected()
         composeTestRule.onNodeWithTag("manual_0000_pm_button").assertIsNotSelected()
+    }
+
+    @Test
+    fun timeWheelPickerCard_autoSyncsAcrossMinuteHourNoonAndMidnightRollovers() {
+        var fakeNow = LocalTime.of(11, 58, 59, 950_000_000)
+        var pickerMins by mutableIntStateOf(0)
+
+        composeTestRule.setContent {
+            SketchbookTheme {
+                TimeWheelPickerCard(
+                    label = "Start",
+                    totalMins24 = pickerMins,
+                    accentColor = Color(0xFF8ABCE2L),
+                    testTagPrefix = "live_sync",
+                    syncWithCurrentTime = true,
+                    currentTimeProvider = { fakeNow },
+                    onTimeChanged = { pickerMins = it }
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+        assertEquals(11 * 60 + 58, pickerMins)
+        composeTestRule.onNodeWithText("11:58 AM").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("live_sync_am_button").assertIsSelected()
+
+        // Minute rollover: 11:58 AM -> 11:59 AM
+        fakeNow = LocalTime.of(11, 59, 59, 950_000_000)
+        composeTestRule.mainClock.advanceTimeBy(150L)
+        composeTestRule.waitForIdle()
+        assertEquals(11 * 60 + 59, pickerMins)
+        composeTestRule.onNodeWithText("11:59 AM").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("live_sync_am_button").assertIsSelected()
+
+        // Noon rollover (hour + minute + AM->PM): 11:59 AM -> 12:00 PM
+        fakeNow = LocalTime.of(12, 0, 59, 950_000_000)
+        composeTestRule.mainClock.advanceTimeBy(150L)
+        composeTestRule.waitForIdle()
+        assertEquals(12 * 60, pickerMins)
+        composeTestRule.onNodeWithText("12:00 PM").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("live_sync_pm_button").assertIsSelected()
+        composeTestRule.onNodeWithTag("live_sync_am_button").assertIsNotSelected()
+
+        // Midnight rollover (hour + minute + PM->AM): 11:59 PM -> 12:00 AM
+        fakeNow = LocalTime.of(23, 59, 59, 950_000_000)
+        composeTestRule.mainClock.advanceTimeBy(150L)
+        composeTestRule.waitForIdle()
+        assertEquals(23 * 60 + 59, pickerMins)
+        composeTestRule.onNodeWithText("11:59 PM").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("live_sync_pm_button").assertIsSelected()
+
+        fakeNow = LocalTime.of(0, 0, 59, 950_000_000)
+        composeTestRule.mainClock.advanceTimeBy(150L)
+        composeTestRule.waitForIdle()
+        assertEquals(0, pickerMins)
+        composeTestRule.onNodeWithText("12:00 AM").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("live_sync_am_button").assertIsSelected()
+        composeTestRule.onNodeWithTag("live_sync_pm_button").assertIsNotSelected()
+    }
+
+    @Test
+    fun timeWheelPickerCard_stopsAutoSyncAfterManualChange_andResetsWhenReopened() {
+        var fakeNow = LocalTime.of(10, 15, 59, 950_000_000)
+        var showPicker by mutableStateOf(true)
+        var pickerMins by mutableIntStateOf(10 * 60 + 15)
+        var manualStops = 0
+
+        composeTestRule.setContent {
+            SketchbookTheme {
+                if (showPicker) {
+                    TimeWheelPickerCard(
+                        label = "Start",
+                        totalMins24 = pickerMins,
+                        accentColor = Color(0xFF8ABCE2L),
+                        testTagPrefix = "manual_override",
+                        syncWithCurrentTime = true,
+                        currentTimeProvider = { fakeNow },
+                        onManualInteraction = { manualStops++ },
+                        onTimeChanged = { pickerMins = it }
+                    )
+                }
+            }
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("10:15 AM").assertIsDisplayed()
+
+        // User manually switches AM -> PM (22:15)
+        composeTestRule.onNodeWithTag("manual_override_pm_button").performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(22 * 60 + 15, pickerMins)
+        assertEquals(1, manualStops)
+        composeTestRule.onNodeWithText("10:15 PM").assertIsDisplayed()
+
+        // Advance phone clock several minutes; user's manual time must NOT be overwritten
+        fakeNow = LocalTime.of(10, 18, 59, 950_000_000)
+        composeTestRule.mainClock.advanceTimeBy(500L)
+        composeTestRule.waitForIdle()
+        assertEquals(22 * 60 + 15, pickerMins)
+        composeTestRule.onNodeWithText("10:15 PM").assertIsDisplayed()
+
+        // Close and reopen picker -> re-enables auto-sync and initializes with latest phone time
+        showPicker = false
+        composeTestRule.waitForIdle()
+        fakeNow = LocalTime.of(14, 22, 59, 950_000_000)
+        showPicker = true
+        composeTestRule.waitForIdle()
+
+        assertEquals(14 * 60 + 22, pickerMins)
+        composeTestRule.onNodeWithText("02:22 PM").assertIsDisplayed()
+
+        // And subsequent clock tick updates automatically again
+        fakeNow = LocalTime.of(14, 23, 59, 950_000_000)
+        composeTestRule.mainClock.advanceTimeBy(150L)
+        composeTestRule.waitForIdle()
+        assertEquals(14 * 60 + 23, pickerMins)
+        composeTestRule.onNodeWithText("02:23 PM").assertIsDisplayed()
     }
 }

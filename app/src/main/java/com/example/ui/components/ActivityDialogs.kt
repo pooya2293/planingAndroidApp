@@ -89,6 +89,9 @@ import com.example.ui.theme.PastelPeriwinkle
 import com.example.ui.theme.SoftBorderBlue
 import com.example.ui.theme.SurfaceContainer
 import com.example.ui.theme.SurfaceLow
+import com.example.ui.theme.OnInkNavy
+import com.example.ui.theme.WarmCreamSurface
+import com.example.ui.theme.WarmCreamBorder
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -105,8 +108,8 @@ internal val ActivityColorPalette = listOf(
 
 internal fun cleanActivityTitleForEdit(rawTitle: String): String =
     rawTitle
-        .replace(Regex("""\s*\(\d{2}:\d{2}\)$"""), "")
-        .replace(Regex("""\s*\(([^)]*?)\s+\d{2}:\d{2}\)$"""), " ($1)")
+        .replace(Regex("""\s*\(\d{2}:\d{2}(?:\s*[–-]\s*\d{2}:\d{2})?\)$"""), "")
+        .replace(Regex("""\s*\(([^)]*?)\s+\d{2}:\d{2}(?:\s*[–-]\s*\d{2}:\d{2})?\)$"""), " ($1)")
         .trim()
 
 internal fun parseDurationMinutesFallback(label: String): Int {
@@ -193,16 +196,21 @@ internal fun ClockBlockEditorDialog(
         prefillFromActivity != null -> cleanActivityTitleForEdit(prefillFromActivity.title)
         else -> ""
     }
-    val initialStart = when {
-        editingBlock != null -> editingBlock.startMins
-        prefillLinked != null -> prefillLinked.startMins
-        else -> 15 * 60
+    val shouldSyncStartWithNow = editingBlock == null && prefillFromActivity == null
+    val initialStart = remember(editingBlock?.id, prefillFromActivity?.id, prefillLinked?.id) {
+        when {
+            editingBlock != null -> editingBlock.startMins
+            prefillLinked != null -> prefillLinked.startMins
+            else -> currentLocalTimeMins24()
+        }
     }
-    val initialEnd = when {
-        editingBlock != null -> editingBlock.endMins
-        prefillLinked != null -> prefillLinked.endMins
-        prefillFromActivity != null -> (initialStart + parseDurationMinutesFallback(prefillFromActivity.durationLabel)).coerceAtMost(1440)
-        else -> 15 * 60 + 45
+    val initialEnd = remember(editingBlock?.id, prefillFromActivity?.id, prefillLinked?.id, initialStart) {
+        when {
+            editingBlock != null -> editingBlock.endMins
+            prefillLinked != null -> prefillLinked.endMins
+            prefillFromActivity != null -> (initialStart + parseDurationMinutesFallback(prefillFromActivity.durationLabel)).coerceAtMost(1440)
+            else -> (initialStart + 45).coerceIn(initialStart + 1, 1440)
+        }
     }
     val initialColor = when {
         editingBlock != null -> editingBlock.fillHex
@@ -236,6 +244,7 @@ internal fun ClockBlockEditorDialog(
         deleteTag = "clock_block_delete_button",
         activitiesForQuickFill = if (editingBlock == null) allActivities else emptyList(),
         isEditMode = editingBlock != null,
+        syncStartWithCurrentTime = shouldSyncStartWithNow,
         iconRepository = iconRepository,
         onOpenGoalBag = if (editingBlock == null && onScheduleGoalActivity != null) {
             { showGoalBagPicker = true }
@@ -291,6 +300,7 @@ private fun ScheduleEditorModal(
     deleteTag: String,
     activitiesForQuickFill: List<UpcomingActivity>,
     isEditMode: Boolean = false,
+    syncStartWithCurrentTime: Boolean = false,
     iconRepository: IconSearchRepository = SharedIconSearchProvider.repository,
     onOpenGoalBag: (() -> Unit)? = null,
     pickedGoalActivity: GoalActivity? = null,
@@ -304,6 +314,12 @@ private fun ScheduleEditorModal(
     var endMins by remember(headerTitle, initialEndMins) {
         mutableIntStateOf(initialEndMins.coerceIn(initialStartMins.coerceIn(0, 1439) + 1, 1440))
     }
+    var autoSyncTime by remember(headerTitle, syncStartWithCurrentTime) {
+        mutableStateOf(syncStartWithCurrentTime)
+    }
+    var autoSyncDurationMins by remember(headerTitle, initialStartMins, initialEndMins) {
+        mutableIntStateOf((initialEndMins - initialStartMins).coerceIn(1, 360))
+    }
     var selectedColor by remember(headerTitle, initialColor) { mutableLongStateOf(initialColor) }
     var selectedIcon by remember(headerTitle, initialIcon) { mutableStateOf(initialIcon) }
 
@@ -312,7 +328,8 @@ private fun ScheduleEditorModal(
         title = gAct.title
         selectedColor = gAct.fillHex
         selectedIcon = gAct.icon
-        endMins = (startMins + gAct.defaultDurationMins).coerceIn(startMins + 1, 1440)
+        autoSyncDurationMins = gAct.defaultDurationMins.coerceIn(1, 360)
+        endMins = (startMins + autoSyncDurationMins).coerceIn(startMins + 1, 1440)
     }
 
     val colorChoices = remember(selectedColor) {
@@ -375,8 +392,8 @@ private fun ScheduleEditorModal(
                             .clip(RoundedCornerShape(14.dp))
                             .clickable(onClick = onOpenGoalBag),
                         shape = RoundedCornerShape(14.dp),
-                        color = Color(0xFFFDF5D8),
-                        border = BorderStroke(1.dp, Color(0xFFE7CE87))
+                        color = WarmCreamSurface,
+                        border = BorderStroke(1.dp, WarmCreamBorder)
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
@@ -536,7 +553,14 @@ private fun ScheduleEditorModal(
                         isEndTime = false,
                         minValidMins24 = 0,
                         maxValidMins24 = 1439,
+                        syncWithCurrentTime = autoSyncTime,
+                        onAutoSyncTimeChanged = { nextStart ->
+                            startMins = nextStart
+                            endMins = (nextStart + autoSyncDurationMins).coerceIn(nextStart + 1, 1440)
+                        },
+                        onManualInteraction = { autoSyncTime = false },
                         onTimeChanged = { nextStart ->
+                            autoSyncTime = false
                             startMins = nextStart
                             if (endMins <= nextStart) {
                                 endMins = (nextStart + 30).coerceAtMost(1440)
@@ -552,7 +576,9 @@ private fun ScheduleEditorModal(
                         isEndTime = true,
                         minValidMins24 = startMins + 1,
                         maxValidMins24 = 1440,
+                        onManualInteraction = { autoSyncTime = false },
                         onTimeChanged = { nextEnd ->
+                            autoSyncTime = false
                             endMins = nextEnd.coerceIn(startMins + 1, 1440)
                         }
                     )
@@ -663,7 +689,7 @@ private fun ScheduleEditorModal(
                             Text(
                                 text = saveButtonText,
                                 style = MaterialTheme.typography.labelLarge,
-                                color = Color.White,
+                                color = OnInkNavy,
                                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
                             )
                         }
@@ -874,13 +900,15 @@ internal fun AllActivitiesDialog(
     onAddCustomActivity: (title: String, start: String, end: String, fillHex: Long, icon: BlockIcon) -> Unit,
     onEditActivity: (UpcomingActivity) -> Unit,
     onDeleteActivity: (UpcomingActivity) -> Unit,
+    @Suppress("UNUSED_PARAMETER")
     onAddActivityToClock: (UpcomingActivity) -> Unit,
     onOpenNewClockBlock: () -> Unit,
     onEditBlock: (ScheduleBlock) -> Unit,
     onReorderBlocks: (draggedId: String, orderedIds: List<String>) -> Unit,
     onDeleteBlock: (ScheduleBlock) -> Unit,
     onDismiss: () -> Unit,
-    onOpenGoalBag: (() -> Unit)? = null
+    onOpenGoalBag: (() -> Unit)? = null,
+    onOpenCreateActivity: (() -> Unit)? = null
 ) {
     var showInlineAdd by remember { mutableStateOf(false) }
     val sortedBlocks = remember(blocks) { blocks.sortedBy { it.startMins } }
@@ -976,15 +1004,15 @@ internal fun AllActivitiesDialog(
                     activities.forEach { act ->
                         ActivityRowItem(
                             activity = act,
+                            allScheduleBlocks = blocks,
                             onToggle = { onToggle(act) },
                             onEdit = { onEditActivity(act) },
-                            onDelete = { onDeleteActivity(act) },
-                            onAddToClock = { onAddActivityToClock(act) }
+                            onDelete = { onDeleteActivity(act) }
                         )
                     }
                 }
 
-                // Add New dashed row inside See More dialog
+                // Add New dashed row inside See More dialog -> opens dedicated full-screen page when wired
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1001,7 +1029,13 @@ internal fun AllActivitiesDialog(
                                 )
                             )
                         }
-                        .clickable { showInlineAdd = !showInlineAdd }
+                        .clickable {
+                            if (onOpenCreateActivity != null) {
+                                onOpenCreateActivity()
+                            } else {
+                                showInlineAdd = !showInlineAdd
+                            }
+                        }
                         .padding(horizontal = 12.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1033,16 +1067,18 @@ internal fun AllActivitiesDialog(
                     )
                 }
 
-                AnimatedVisibility(visible = showInlineAdd) {
-                    InlineAddActivityForm(
-                        testTagPrefix = "dialog_new",
-                        onCancel = { showInlineAdd = false },
-                        onOpenGoalBag = onOpenGoalBag,
-                        onSubmit = { title, start, end, colorHex, icon ->
-                            onAddCustomActivity(title, start, end, colorHex, icon)
-                            showInlineAdd = false
-                        }
-                    )
+                if (onOpenCreateActivity == null) {
+                    AnimatedVisibility(visible = showInlineAdd) {
+                        InlineAddActivityForm(
+                            testTagPrefix = "dialog_new",
+                            onCancel = { showInlineAdd = false },
+                            onOpenGoalBag = onOpenGoalBag,
+                            onSubmit = { title, start, end, colorHex, icon ->
+                                onAddCustomActivity(title, start, end, colorHex, icon)
+                                showInlineAdd = false
+                            }
+                        )
+                    }
                 }
 
                 HorizontalDivider(color = SoftBorderBlue)
@@ -1066,8 +1102,8 @@ internal fun AllActivitiesDialog(
                                     .clip(CircleShape)
                                     .clickable(onClick = onOpenGoalBag),
                                 shape = CircleShape,
-                                color = Color(0xFFFDF5D8),
-                                border = BorderStroke(1.dp, Color(0xFFE7CE87))
+                                color = WarmCreamSurface,
+                                border = BorderStroke(1.dp, WarmCreamBorder)
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
@@ -1413,7 +1449,7 @@ internal fun AllActivitiesDialog(
                     Text(
                         text = "Close",
                         style = MaterialTheme.typography.labelLarge,
-                        color = Color.White,
+                        color = OnInkNavy,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
                     )
                 }
@@ -1437,7 +1473,29 @@ internal fun ManualFocusDialog(
     scheduleBlocks: List<ScheduleBlock>,
     onStartFocus: (title: String, durationMins: Int, fillHex: Long, icon: BlockIcon) -> Unit,
     onDismiss: () -> Unit,
-    iconRepository: com.example.icons.IconSearchRepository = SharedIconSearchProvider.repository
+    iconRepository: com.example.icons.IconSearchRepository = SharedIconSearchProvider.repository,
+    goalNodes: List<GoalNode> = emptyList(),
+    goalActivities: List<GoalActivity> = emptyList(),
+    onCreateGoalActivity: (
+        goalId: String,
+        title: String,
+        description: String,
+        status: GoalActivityStatus,
+        fillHex: Long,
+        icon: BlockIcon,
+        defaultDurationMins: Int,
+        onCreated: ((GoalActivity) -> Unit)?
+    ) -> Unit = { _, _, _, _, _, _, _, _ -> },
+    onUpdateGoalActivity: (
+        activityId: String,
+        title: String,
+        description: String,
+        status: GoalActivityStatus,
+        fillHex: Long,
+        icon: BlockIcon,
+        defaultDurationMins: Int
+    ) -> Unit = { _, _, _, _, _, _, _ -> },
+    onScheduleGoalActivity: (activity: GoalActivity, startTime: String, endTime: String) -> Unit = { _, _, _ -> }
 ) {
     val quickOptions = remember(activities, scheduleBlocks) {
         val seen = linkedSetOf<String>()
@@ -1478,6 +1536,8 @@ internal fun ManualFocusDialog(
     var selectedColor by remember { mutableLongStateOf(0xFF8ABCE2L) }
     var selectedIcon by remember { mutableStateOf(BlockIcon.CODE) }
     var pickedOptionKey by remember { mutableStateOf<String?>(null) }
+    var pickedGoalActivityTitle by remember { mutableStateOf<String?>(null) }
+    var showGoalBagDialog by remember { mutableStateOf(false) }
 
     val colorChoices = remember(selectedColor) {
         if (ActivityColorPalette.contains(selectedColor)) ActivityColorPalette
@@ -1568,6 +1628,7 @@ internal fun ManualFocusDialog(
                                         .clip(CircleShape)
                                         .clickable {
                                             pickedOptionKey = option.key
+                                            pickedGoalActivityTitle = null
                                             title = option.label
                                             selectedColor = option.fillHex
                                             selectedIcon = option.icon
@@ -1602,6 +1663,49 @@ internal fun ManualFocusDialog(
                     }
                 }
 
+                // Goal Bag button directly below "Choose an activity"
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("manual_focus_goal_bag_button")
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable { showGoalBagDialog = true },
+                    shape = RoundedCornerShape(14.dp),
+                    color = WarmCreamSurface,
+                    border = BorderStroke(1.dp, WarmCreamBorder)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Inventory2,
+                            contentDescription = "Open Goal Bag",
+                            tint = InkNavy,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = if (pickedGoalActivityTitle != null) {
+                                "Goal Bag • $pickedGoalActivityTitle"
+                            } else {
+                                "Goal Bag"
+                            },
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = InkNavy,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = "Browse",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = InkMuted
+                        )
+                    }
+                }
+
                 // Or type a new activity name
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
@@ -1629,6 +1733,7 @@ internal fun ManualFocusDialog(
                             onValueChange = {
                                 title = it
                                 pickedOptionKey = null
+                                pickedGoalActivityTitle = null
                             },
                             singleLine = true,
                             textStyle = MaterialTheme.typography.bodyLarge.copy(color = InkNavy),
@@ -1712,7 +1817,7 @@ internal fun ManualFocusDialog(
                                 Text(
                                     text = formatDurationShort(preset),
                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-                                    color = if (isSel) Color.White else InkNavy,
+                                    color = if (isSel) OnInkNavy else InkNavy,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                                 )
                             }
@@ -1784,7 +1889,7 @@ internal fun ManualFocusDialog(
                         Text(
                             text = "Start Focus",
                             style = MaterialTheme.typography.labelLarge,
-                            color = Color.White,
+                            color = OnInkNavy,
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
                         )
                     }
@@ -1793,5 +1898,250 @@ internal fun ManualFocusDialog(
         }
         }
     }
+
+    if (showGoalBagDialog) {
+        GoalBagDialog(
+            goalNodes = goalNodes,
+            goalActivities = goalActivities,
+            onCreateGoalActivity = onCreateGoalActivity,
+            onUpdateGoalActivity = onUpdateGoalActivity,
+            onScheduleGoalActivity = onScheduleGoalActivity,
+            onPickForEditor = { chosen ->
+                pickedOptionKey = null
+                pickedGoalActivityTitle = chosen.title
+                title = chosen.title
+                selectedColor = chosen.fillHex
+                selectedIcon = chosen.icon
+                durationMins = chosen.defaultDurationMins.coerceIn(1, maxPossibleDuration)
+                showGoalBagDialog = false
+            },
+            onDismiss = { showGoalBagDialog = false }
+        )
+    }
 }
 
+@Composable
+internal fun InlineAddActivityForm(
+    testTagPrefix: String,
+    onCancel: () -> Unit,
+    onSubmit: (title: String, start: String, end: String, fillHex: Long, icon: BlockIcon) -> Unit,
+    iconRepository: IconSearchRepository = SharedIconSearchProvider.repository,
+    onOpenGoalBag: (() -> Unit)? = null
+) {
+    var newTitle by remember { mutableStateOf("") }
+    var autoSyncTime by remember { mutableStateOf(true) }
+    var newStartMins by remember { mutableIntStateOf(currentLocalTimeMins24()) }
+    var newEndMins by remember { mutableIntStateOf((newStartMins + 45).coerceIn(newStartMins + 1, 1440)) }
+    var selectedColor by remember { mutableLongStateOf(0xFFE5BC63L) }
+    var selectedIcon by remember { mutableStateOf(BlockIcon.BOOK) }
+
+    val submitTag = if (testTagPrefix == "new") "submit_new_activity" else "submit_${testTagPrefix}_activity"
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        HorizontalDivider(color = SoftBorderBlue, thickness = 1.dp)
+
+        if (onOpenGoalBag != null) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("${testTagPrefix}_goal_bag_button")
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(onClick = onOpenGoalBag),
+                shape = RoundedCornerShape(12.dp),
+                color = WarmCreamSurface,
+                border = BorderStroke(1.dp, WarmCreamBorder)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Inventory2,
+                        contentDescription = "Goal Bag",
+                        tint = InkNavy,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "Pick from Goal Bag",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = InkNavy
+                    )
+                }
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(SurfaceLow)
+                .border(1.dp, SoftBorderBlue, RoundedCornerShape(12.dp))
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+        ) {
+            if (newTitle.isEmpty()) {
+                Text(
+                    text = "Activity name...",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = InkMuted
+                )
+            }
+            BasicTextField(
+                value = newTitle,
+                onValueChange = { newTitle = it },
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodyMedium.copy(color = InkNavy),
+                cursorBrush = SolidColor(InkNavy),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("${testTagPrefix}_activity_title_input")
+            )
+        }
+
+        SemanticIconPickerSection(
+            queryText = newTitle,
+            selectedIcon = selectedIcon,
+            onSelectIcon = { selectedIcon = it },
+            accentColor = Color(selectedColor),
+            testTagPrefix = "${testTagPrefix}_inline",
+            repository = iconRepository
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Time",
+                style = MaterialTheme.typography.labelMedium,
+                color = InkNavy.copy(alpha = 0.78f)
+            )
+            Surface(
+                shape = CircleShape,
+                color = Color(selectedColor).copy(alpha = 0.35f),
+                border = BorderStroke(1.dp, InkNavy.copy(alpha = 0.55f))
+            ) {
+                Text(
+                    text = "Duration: ${formatDurationShort(newEndMins - newStartMins)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = InkNavy,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                )
+            }
+        }
+
+        TimeWheelPickerCard(
+            label = "Start",
+            totalMins24 = newStartMins,
+            accentColor = Color(selectedColor),
+            testTagPrefix = "${testTagPrefix}_start",
+            isEndTime = false,
+            minValidMins24 = 0,
+            maxValidMins24 = 1439,
+            compact = true,
+            syncWithCurrentTime = autoSyncTime,
+            onAutoSyncTimeChanged = { nextStart ->
+                newStartMins = nextStart
+                newEndMins = (nextStart + 45).coerceIn(nextStart + 1, 1440)
+            },
+            onManualInteraction = { autoSyncTime = false },
+            onTimeChanged = { nextStart ->
+                autoSyncTime = false
+                newStartMins = nextStart
+                if (newEndMins <= nextStart) {
+                    newEndMins = (nextStart + 30).coerceAtMost(1440)
+                }
+            }
+        )
+
+        TimeWheelPickerCard(
+            label = "End",
+            totalMins24 = newEndMins,
+            accentColor = Color(selectedColor),
+            testTagPrefix = "${testTagPrefix}_end",
+            isEndTime = true,
+            minValidMins24 = newStartMins + 1,
+            maxValidMins24 = 1440,
+            compact = true,
+            onManualInteraction = { autoSyncTime = false },
+            onTimeChanged = { nextEnd ->
+                autoSyncTime = false
+                newEndMins = nextEnd.coerceIn(newStartMins + 1, 1440)
+            }
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                ActivityColorPalette.forEach { hex ->
+                    val isSel = selectedColor == hex
+                    Box(
+                        modifier = Modifier
+                            .size(22.dp)
+                            .clip(CircleShape)
+                            .background(Color(hex))
+                            .border(
+                                width = if (isSel) 2.dp else 1.dp,
+                                color = if (isSel) InkNavy else InkNavy.copy(alpha = 0.5f),
+                                shape = CircleShape
+                            )
+                            .clickable { selectedColor = hex }
+                    )
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Surface(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(onClick = onCancel),
+                    shape = RoundedCornerShape(10.dp),
+                    color = SurfaceLow,
+                    border = BorderStroke(1.dp, SoftBorderBlue)
+                ) {
+                    Text(
+                        text = "Cancel",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = InkNavy,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                }
+                Surface(
+                    modifier = Modifier
+                        .testTag(submitTag)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable {
+                            if (newTitle.isNotBlank() && newEndMins > newStartMins) {
+                                onSubmit(
+                                    newTitle.trim(),
+                                    minsToHHMM(newStartMins),
+                                    minsToHHMM(newEndMins),
+                                    selectedColor,
+                                    selectedIcon
+                                )
+                                newTitle = ""
+                            }
+                        },
+                    shape = RoundedCornerShape(8.dp),
+                    color = InkNavy
+                ) {
+                    Text(
+                        text = "Add",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = OnInkNavy,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                    )
+                }
+            }
+        }
+    }
+}

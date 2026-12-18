@@ -42,6 +42,7 @@ import com.example.ui.theme.InkNavy
 import com.example.ui.theme.SoftBorderBlue
 import com.example.ui.theme.SurfaceContainer
 import com.example.ui.theme.WaterBlueAccent
+import com.example.ui.theme.OnInkNavy
 
 @Composable
 fun QuickLogStrip(
@@ -230,7 +231,7 @@ fun QuickLogCustomizeDialog(
                         Text(
                             text = "Save",
                             style = MaterialTheme.typography.labelLarge,
-                            color = Color.White,
+                            color = OnInkNavy,
                             modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp)
                         )
                     }

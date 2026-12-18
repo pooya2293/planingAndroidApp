@@ -72,6 +72,7 @@ import com.example.ui.theme.InkNavy
 import com.example.ui.theme.SoftBorderBlue
 import com.example.ui.theme.SurfaceContainer
 import com.example.ui.theme.SurfaceLow
+import com.example.ui.theme.OnInkNavy
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -406,7 +407,7 @@ fun OnlineIconBrowserDialog(
                                         onClick = { retryNonce++ },
                                         colors = ButtonDefaults.buttonColors(
                                             containerColor = InkNavy,
-                                            contentColor = Color.White
+                                            contentColor = OnInkNavy
                                         ),
                                         modifier = Modifier.testTag("icon_browser_retry_button")
                                     ) {

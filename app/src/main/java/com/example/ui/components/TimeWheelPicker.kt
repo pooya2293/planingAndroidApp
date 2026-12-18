@@ -1,10 +1,13 @@
 package com.example.ui.components
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -59,10 +62,15 @@ import com.example.ui.theme.InkMuted
 import com.example.ui.theme.InkNavy
 import com.example.ui.theme.SoftBorderBlue
 import com.example.ui.theme.SurfaceContainer
+import com.example.ui.theme.OnInkNavy
 import com.example.ui.theme.SurfaceLow
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.isActive
+import java.time.LocalTime
+import java.time.ZoneId
 import java.util.Locale
 import kotlin.math.abs
 
@@ -111,6 +119,18 @@ private const val WHEEL_LOOP_CYCLES = 200
 private val HOUR_VALUES: List<Int> = (1..12).toList()
 private val MINUTE_VALUES: List<Int> = (0..59).toList()
 
+internal fun currentLocalTimeMins24(zoneId: ZoneId = ZoneId.systemDefault()): Int {
+    val now = LocalTime.now(zoneId)
+    return (now.hour * 60 + now.minute).coerceIn(0, 1439)
+}
+
+internal fun millisUntilNextMinute(now: LocalTime = LocalTime.now(ZoneId.systemDefault())): Long {
+    val secsIntoMin = now.second.toLong()
+    val nanosIntoSec = now.nano.toLong()
+    val remainingMs = (60L - secsIntoMin) * 1_000L - (nanosIntoSec / 1_000_000L)
+    return remainingMs.coerceIn(50L, 60_000L) + 25L
+}
+
 /**
  * Tactile vertical combination-lock Wheel Picker for selecting activity Start or End time.
  * Features independent circular Hour (1..12) and Minute (00..59) wheels plus a stacked AM/PM selector.
@@ -125,11 +145,46 @@ internal fun TimeWheelPickerCard(
     minValidMins24: Int = 0,
     maxValidMins24: Int = 1440,
     compact: Boolean = false,
+    syncWithCurrentTime: Boolean = false,
+    currentTimeProvider: () -> LocalTime = { LocalTime.now(ZoneId.systemDefault()) },
+    onAutoSyncTimeChanged: ((Int) -> Unit)? = null,
+    onManualInteraction: (() -> Unit)? = null,
     onTimeChanged: (Int) -> Unit
 ) {
     val parts = to12HourParts(totalMins24)
     val latestPartsRef = remember { arrayOf(parts) }
     latestPartsRef[0] = parts
+
+    var isAutoSyncActive by remember(syncWithCurrentTime) { mutableStateOf(syncWithCurrentTime) }
+    val latestTotalMins24 by rememberUpdatedState(totalMins24)
+    val latestMinValidMins24 by rememberUpdatedState(minValidMins24)
+    val latestMaxValidMins24 by rememberUpdatedState(maxValidMins24)
+    val latestCurrentTimeProvider by rememberUpdatedState(currentTimeProvider)
+    val latestOnAutoSyncTimeChanged by rememberUpdatedState(onAutoSyncTimeChanged)
+    val latestOnManualInteraction by rememberUpdatedState(onManualInteraction)
+    val latestOnTimeChanged by rememberUpdatedState(onTimeChanged)
+
+    fun stopAutoSync() {
+        if (isAutoSyncActive) {
+            isAutoSyncActive = false
+            latestOnManualInteraction?.invoke()
+        }
+    }
+
+    // Keep the picker aligned with the device's local wall-clock time on every minute boundary
+    // until the user manually interacts with any wheel or AM/PM selector.
+    LaunchedEffect(syncWithCurrentTime, isAutoSyncActive) {
+        if (!syncWithCurrentTime || !isAutoSyncActive) return@LaunchedEffect
+        while (isActive) {
+            val now = latestCurrentTimeProvider()
+            val nowMins = (now.hour * 60 + now.minute).coerceIn(latestMinValidMins24, latestMaxValidMins24)
+            if (nowMins != latestTotalMins24) {
+                val callback = latestOnAutoSyncTimeChanged ?: latestOnTimeChanged
+                callback(nowMins)
+            }
+            delay(millisUntilNextMinute(now))
+        }
+    }
 
     val itemHeight = if (compact) 32.dp else 36.dp
     val wheelHeight = itemHeight * 3
@@ -140,27 +195,28 @@ internal fun TimeWheelPickerCard(
         isPm: Boolean,
         preferMidnightEndOnAmToggle: Boolean = false
     ) {
+        stopAutoSync()
         val raw = from12HourParts(
             hour12 = hour12,
             minute = minute,
             isPm = isPm,
             isEndTime = isEndTime,
-            startMins24 = minValidMins24
+            startMins24 = latestMinValidMins24
         )
         val clamped = if (
             preferMidnightEndOnAmToggle &&
             isEndTime &&
             !isPm &&
-            raw < minValidMins24 &&
-            minValidMins24 >= 720 &&
-            maxValidMins24 >= 1440
+            raw < latestMinValidMins24 &&
+            latestMinValidMins24 >= 720 &&
+            latestMaxValidMins24 >= 1440
         ) {
             1440
         } else {
-            raw.coerceIn(minValidMins24, maxValidMins24)
+            raw.coerceIn(latestMinValidMins24, latestMaxValidMins24)
         }
         latestPartsRef[0] = to12HourParts(clamped)
-        onTimeChanged(clamped)
+        latestOnTimeChanged(clamped)
     }
 
     Surface(
@@ -246,6 +302,7 @@ internal fun TimeWheelPickerCard(
                             itemHeight = itemHeight,
                             testTag = "${testTagPrefix}_hour_wheel",
                             accessibilityLabel = "$label hour",
+                            onUserInteraction = { stopAutoSync() },
                             onValueSelected = { newHour ->
                                 val latest = latestPartsRef[0]
                                 emitUpdated(
@@ -277,6 +334,7 @@ internal fun TimeWheelPickerCard(
                             itemHeight = itemHeight,
                             testTag = "${testTagPrefix}_minute_wheel",
                             accessibilityLabel = "$label minute",
+                            onUserInteraction = { stopAutoSync() },
                             onValueSelected = { newMin ->
                                 val latest = latestPartsRef[0]
                                 emitUpdated(
@@ -331,6 +389,7 @@ internal fun TimeWheelPickerCard(
                         selected = !parts.isPm,
                         testTag = "${testTagPrefix}_am_button",
                         onClick = {
+                            stopAutoSync()
                             val latest = latestPartsRef[0]
                             if (latest.isPm) {
                                 emitUpdated(
@@ -350,6 +409,7 @@ internal fun TimeWheelPickerCard(
                         selected = parts.isPm,
                         testTag = "${testTagPrefix}_pm_button",
                         onClick = {
+                            stopAutoSync()
                             val latest = latestPartsRef[0]
                             if (!latest.isPm) {
                                 emitUpdated(
@@ -377,12 +437,23 @@ private fun AmPmWheelToggleCell(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val backgroundColor by animateColorAsState(
+        targetValue = if (selected) InkNavy else Color.Transparent,
+        animationSpec = tween(durationMillis = 220),
+        label = "am_pm_background"
+    )
+    val contentColor by animateColorAsState(
+        targetValue = if (selected) OnInkNavy else InkMuted,
+        animationSpec = tween(durationMillis = 220),
+        label = "am_pm_content"
+    )
+
     Box(
         modifier = modifier
             .testTag(testTag)
             .semantics { semanticsSelected = selected }
             .clip(RoundedCornerShape(10.dp))
-            .background(if (selected) InkNavy else Color.Transparent)
+            .background(backgroundColor)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
@@ -391,7 +462,7 @@ private fun AmPmWheelToggleCell(
             style = MaterialTheme.typography.labelLarge.copy(
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
             ),
-            color = if (selected) Color.White else InkMuted
+            color = contentColor
         )
     }
 }
@@ -404,6 +475,7 @@ private fun CombinationWheelColumn(
     itemHeight: Dp,
     testTag: String,
     accessibilityLabel: String,
+    onUserInteraction: () -> Unit,
     onValueSelected: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -417,9 +489,19 @@ private fun CombinationWheelColumn(
     val density = LocalDensity.current
     val itemHeightPx = with(density) { itemHeight.toPx() }.coerceAtLeast(1f)
     val cameraDistancePx = 12f * density.density
+    val latestOnUserInteraction by rememberUpdatedState(onUserInteraction)
     val latestOnValueSelected by rememberUpdatedState(onValueSelected)
     val latestSelectedValue by rememberUpdatedState(selectedValue)
     var isProgrammaticScroll by remember { mutableStateOf(false) }
+
+    // Immediately pause any automatic clock sync the instant the user starts dragging a wheel.
+    LaunchedEffect(listState.interactionSource) {
+        listState.interactionSource.interactions.collect { interaction ->
+            if (interaction is DragInteraction.Start) {
+                latestOnUserInteraction()
+            }
+        }
+    }
 
     // Consume leftover vertical scroll so dragging a wheel inside a scrollable dialog never steals focus.
     val wheelNestedScroll = remember {
@@ -446,6 +528,7 @@ private fun CombinationWheelColumn(
                 if (virtualIdx in 0 until totalVirtualItems) {
                     val value = values[virtualIdx % count]
                     if (value != latestSelectedValue) {
+                        latestOnUserInteraction()
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         latestOnValueSelected(value)
                     }
@@ -522,6 +605,7 @@ private fun CombinationWheelColumn(
                     .fillMaxWidth()
                     .height(itemHeight)
                     .clickable(enabled = !isCentered) {
+                        latestOnUserInteraction()
                         val tappedValue = values[virtualIdx % count]
                         if (tappedValue != latestSelectedValue) {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)

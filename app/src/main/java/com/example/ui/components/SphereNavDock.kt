@@ -65,6 +65,7 @@ import com.example.ui.theme.InkNavy
 import com.example.ui.theme.PaperCream
 import com.example.ui.theme.SphereDomeBottom
 import com.example.ui.theme.SphereDomeTop
+import com.example.ui.theme.OnInkNavy
 import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.abs
@@ -121,7 +122,7 @@ fun BottomAiAndSphereDock(
                         Icon(
                             imageVector = Icons.Rounded.AutoAwesome,
                             contentDescription = "Open AI assistant",
-                            tint = Color.White,
+                            tint = OnInkNavy,
                             modifier = Modifier.size(16.dp)
                         )
                     }

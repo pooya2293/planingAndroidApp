@@ -64,6 +64,7 @@ import com.example.ui.theme.ProgressLavenderStart
 import com.example.ui.theme.SoftBorderBlue
 import com.example.ui.theme.SurfaceContainer
 import com.example.ui.theme.SurfaceLow
+import com.example.ui.theme.OnInkNavy
 import java.util.Locale
 
 internal data class FocusTimingMetrics(
@@ -429,7 +430,7 @@ fun FocusModeScreen(
                                         Icon(
                                             imageVector = if (block.isFocusPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
                                             contentDescription = if (block.isFocusPaused) "Resume Focus" else "Pause Focus",
-                                            tint = Color.White,
+                                            tint = OnInkNavy,
                                             modifier = Modifier.size(26.dp)
                                         )
                                     }
@@ -514,7 +515,7 @@ fun FocusModeScreen(
                                     Icon(
                                         imageVector = ambientIcon(sound),
                                         contentDescription = sound.label,
-                                        tint = if (isActive) Color.White else InkNavy,
+                                        tint = if (isActive) OnInkNavy else InkNavy,
                                         modifier = Modifier.size(22.dp)
                                     )
                                 }
