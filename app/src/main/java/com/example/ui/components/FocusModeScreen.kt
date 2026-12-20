@@ -65,6 +65,11 @@ import com.example.ui.theme.SoftBorderBlue
 import com.example.ui.theme.SurfaceContainer
 import com.example.ui.theme.SurfaceLow
 import com.example.ui.theme.OnInkNavy
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneId
+import java.time.ZonedDateTime
 import java.util.Locale
 
 internal data class FocusTimingMetrics(
@@ -75,32 +80,108 @@ internal data class FocusTimingMetrics(
     val percentInt: Int
 )
 
+internal fun resolveScheduledBoundsEpochMillis(
+    block: ScheduleBlock,
+    baseDate: LocalDate,
+    zoneId: ZoneId = ZoneId.systemDefault()
+): Pair<Long, Long> {
+    val startMinsRaw = block.startMins.coerceIn(0, 1440)
+    val endMinsRaw = block.endMins.coerceIn(0, 1440)
+    val startDate = if (startMinsRaw >= 1440) baseDate.plusDays(1) else baseDate
+    val startLocalTime = if (startMinsRaw >= 1440) {
+        LocalTime.MIDNIGHT
+    } else {
+        LocalTime.of(startMinsRaw / 60, startMinsRaw % 60)
+    }
+
+    val crossesMidnight = endMinsRaw < startMinsRaw
+    val endDate = when {
+        endMinsRaw >= 1440 -> baseDate.plusDays(1)
+        crossesMidnight -> startDate.plusDays(1)
+        else -> startDate
+    }
+    val endLocalTime = if (endMinsRaw >= 1440) {
+        LocalTime.MIDNIGHT
+    } else {
+        LocalTime.of(endMinsRaw / 60, endMinsRaw % 60)
+    }
+
+    val startEpochMs = ZonedDateTime.of(startDate, startLocalTime, zoneId).toInstant().toEpochMilli()
+    val endEpochMs = ZonedDateTime.of(endDate, endLocalTime, zoneId).toInstant().toEpochMilli()
+    return startEpochMs to endEpochMs
+}
+
 internal fun computeFocusTimingMetrics(
     block: ScheduleBlock,
-    nowHours24: Int,
-    nowMinutes: Int,
-    nowSeconds: Int,
-    nowEpochMillis: Long
+    @Suppress("UNUSED_PARAMETER") nowHours24: Int,
+    @Suppress("UNUSED_PARAMETER") nowMinutes: Int,
+    @Suppress("UNUSED_PARAMETER") nowSeconds: Int,
+    nowEpochMillis: Long,
+    scheduledDateKey: String? = null,
+    zoneId: ZoneId = ZoneId.systemDefault()
 ): FocusTimingMetrics {
-    val totalSec = (block.durationMins * 60).coerceAtLeast(60)
-    val elapsedSec = if (block.focusStartedAtEpochMillis != null || block.focusElapsedMs > 0L) {
+    val explicitDateKey = block.dateKey?.takeIf { it.isNotBlank() }
+        ?: scheduledDateKey?.takeIf { it.isNotBlank() }
+    val explicitDate = explicitDateKey?.let { key ->
+        runCatching { LocalDate.parse(key) }.getOrNull()
+    }
+    val nowZoned = Instant.ofEpochMilli(nowEpochMillis).atZone(zoneId)
+    val startMinsRaw = block.startMins.coerceIn(0, 1440)
+    val endMinsRaw = block.endMins.coerceIn(0, 1440)
+    val crossesMidnight = endMinsRaw < startMinsRaw
+
+    // When no explicit scheduled date is supplied, anchor midnight-crossing blocks whose current
+    // instant falls in the post-midnight segment to the previous local calendar day.
+    val baseDate = explicitDate ?: run {
+        val todayLocal = nowZoned.toLocalDate()
+        val endLocalTime = if (endMinsRaw >= 1440) {
+            LocalTime.MIDNIGHT
+        } else {
+            LocalTime.of(endMinsRaw / 60, endMinsRaw % 60)
+        }
+        if (crossesMidnight && nowZoned.toLocalTime().isBefore(endLocalTime)) {
+            todayLocal.minusDays(1)
+        } else {
+            todayLocal
+        }
+    }
+
+    val (scheduledStartMs, scheduledEndMs) = resolveScheduledBoundsEpochMillis(block, baseDate, zoneId)
+    val durationMs = (scheduledEndMs - scheduledStartMs).coerceAtLeast(0L)
+    if (durationMs <= 0L) {
+        val done = nowEpochMillis >= scheduledStartMs
+        return FocusTimingMetrics(
+            totalSeconds = 0,
+            elapsedSeconds = 0,
+            remainingSeconds = 0,
+            progressFraction = if (done) 1f else 0f,
+            percentInt = if (done) 100 else 0
+        )
+    }
+
+    val totalSec = (durationMs / 1000L).toInt().coerceAtLeast(1)
+    val elapsedMs: Long
+    val rawFraction: Double
+    if (block.isManualFocus && (block.focusStartedAtEpochMillis != null || block.focusElapsedMs > 0L)) {
         val runningDelta = if (!block.isFocusPaused && block.focusStartedAtEpochMillis != null) {
             (nowEpochMillis - block.focusStartedAtEpochMillis).coerceAtLeast(0L)
         } else 0L
-        ((block.focusElapsedMs + runningDelta) / 1000L).toInt().coerceIn(0, totalSec)
+        elapsedMs = (block.focusElapsedMs + runningDelta).coerceIn(0L, durationMs)
+        rawFraction = (elapsedMs.toDouble() / durationMs.toDouble()).coerceIn(0.0, 1.0)
     } else {
-        val nowSecOfDay = nowHours24 * 3600 + nowMinutes * 60 + nowSeconds
-        val startSecOfDay = block.startMins * 60
-        (nowSecOfDay - startSecOfDay).coerceIn(0, totalSec)
+        rawFraction = ((nowEpochMillis - scheduledStartMs).toDouble() / durationMs.toDouble()).coerceIn(0.0, 1.0)
+        elapsedMs = (nowEpochMillis - scheduledStartMs).coerceIn(0L, durationMs)
     }
+
+    val elapsedSec = (elapsedMs / 1000L).toInt().coerceIn(0, totalSec)
     val remainingSec = (totalSec - elapsedSec).coerceAtLeast(0)
-    val fraction = (elapsedSec.toFloat() / totalSec.toFloat()).coerceIn(0f, 1f)
+    val fraction = rawFraction.toFloat().coerceIn(0f, 1f)
     return FocusTimingMetrics(
         totalSeconds = totalSec,
         elapsedSeconds = elapsedSec,
         remainingSeconds = remainingSec,
         progressFraction = fraction,
-        percentInt = (fraction * 100f).toInt().coerceIn(0, 100)
+        percentInt = (rawFraction * 100.0).toInt().coerceIn(0, 100)
     )
 }
 
@@ -142,14 +223,18 @@ fun FocusModeScreen(
     onStopFinish: () -> Unit,
     onSelectAmbientSound: (AmbientSoundKind) -> Unit,
     onMinimize: () -> Unit,
-    nowSecondsOverride: Float? = null
+    nowSecondsOverride: Float? = null,
+    scheduledDateKey: String? = null,
+    zoneId: ZoneId = ZoneId.systemDefault()
 ) {
     val metrics = computeFocusTimingMetrics(
         block = block,
         nowHours24 = nowHours24,
         nowMinutes = nowMinutes,
         nowSeconds = nowSeconds,
-        nowEpochMillis = nowEpochMillis
+        nowEpochMillis = nowEpochMillis,
+        scheduledDateKey = scheduledDateKey,
+        zoneId = zoneId
     )
     val facePeriod = resolveClockFacePeriodForBlock(
         block = block,
@@ -280,19 +365,21 @@ fun FocusModeScreen(
                                 size = arcSize,
                                 style = Stroke(width = strokeW, cap = StrokeCap.Round)
                             )
-                            drawArc(
-                                brush = Brush.sweepGradient(
-                                    0.0f to ProgressLavenderStart,
-                                    0.5f to ProgressBlueEnd,
-                                    1.0f to ProgressLavenderStart
-                                ),
-                                startAngle = -90f,
-                                sweepAngle = 360f * metrics.progressFraction.coerceAtLeast(0.03f),
-                                useCenter = false,
-                                topLeft = Offset(pad, pad),
-                                size = arcSize,
-                                style = Stroke(width = strokeW, cap = StrokeCap.Round)
-                            )
+                            if (metrics.progressFraction > 0f) {
+                                drawArc(
+                                    brush = Brush.sweepGradient(
+                                        0.0f to ProgressLavenderStart,
+                                        0.5f to ProgressBlueEnd,
+                                        1.0f to ProgressLavenderStart
+                                    ),
+                                    startAngle = -90f,
+                                    sweepAngle = 360f * metrics.progressFraction,
+                                    useCenter = false,
+                                    topLeft = Offset(pad, pad),
+                                    size = arcSize,
+                                    style = Stroke(width = strokeW, cap = StrokeCap.Round)
+                                )
+                            }
                         }
 
                         AnalogScheduleClockFace(
@@ -380,17 +467,19 @@ fun FocusModeScreen(
                                         .clip(CircleShape)
                                         .background(SurfaceContainer)
                                 )
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth(metrics.progressFraction.coerceIn(0.02f, 1f))
-                                        .height(6.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            Brush.horizontalGradient(
-                                                listOf(InkNavy, ProgressBlueEnd)
+                                if (metrics.progressFraction > 0f) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth(metrics.progressFraction.coerceIn(0f, 1f))
+                                            .height(6.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                Brush.horizontalGradient(
+                                                    listOf(InkNavy, ProgressBlueEnd)
+                                                )
                                             )
-                                        )
-                                )
+                                    )
+                                }
                             }
 
                             Row(

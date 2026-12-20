@@ -499,11 +499,83 @@ object SketchDraw {
                 drawLine(strokeColor, Offset(center.x + 0.5f * s, center.y + 2.5f * s), Offset(center.x - 0.3f * s, center.y + 4.6f * s), 1.15f * s, StrokeCap.Round)
                 drawLine(strokeColor, Offset(center.x + 3 * s, center.y + 2.5f * s), Offset(center.x + 2.2f * s, center.y + 4.6f * s), 1.15f * s, StrokeCap.Round)
             }
+            WeatherCondition.FOG -> {
+                val cloud = Path().apply {
+                    moveTo(center.x - 4f * s, center.y + 0.2f * s)
+                    lineTo(center.x + 3.4f * s, center.y + 0.2f * s)
+                    cubicTo(center.x + 5.1f * s, center.y + 0.2f * s, center.x + 5.1f * s, center.y - 3f * s, center.x + 3.3f * s, center.y - 3f * s)
+                    cubicTo(center.x + 1.8f * s, center.y - 4.8f * s, center.x - 1f * s, center.y - 4.6f * s, center.x - 1.6f * s, center.y - 3f * s)
+                    cubicTo(center.x - 3.6f * s, center.y - 2.6f * s, center.x - 4.2f * s, center.y - 0.6f * s, center.x - 4f * s, center.y + 0.2f * s)
+                    close()
+                }
+                drawPath(cloud, strokeColor, style = Stroke(1.2f * s, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                drawLine(strokeColor, Offset(center.x - 3.8f * s, center.y + 2.3f * s), Offset(center.x + 3.8f * s, center.y + 2.3f * s), 1.1f * s, StrokeCap.Round)
+                drawLine(strokeColor, Offset(center.x - 2.6f * s, center.y + 4.3f * s), Offset(center.x + 2.6f * s, center.y + 4.3f * s), 1.1f * s, StrokeCap.Round)
+            }
+            WeatherCondition.THUNDERSTORM -> {
+                val cloud = Path().apply {
+                    moveTo(center.x - 4f * s, center.y + 0.3f * s)
+                    lineTo(center.x + 3.4f * s, center.y + 0.3f * s)
+                    cubicTo(center.x + 5.2f * s, center.y + 0.3f * s, center.x + 5.2f * s, center.y - 3f * s, center.x + 3.4f * s, center.y - 3f * s)
+                    cubicTo(center.x + 1.8f * s, center.y - 5f * s, center.x - 1f * s, center.y - 4.8f * s, center.x - 1.6f * s, center.y - 3.2f * s)
+                    cubicTo(center.x - 3.8f * s, center.y - 2.8f * s, center.x - 4.2f * s, center.y - 0.5f * s, center.x - 4f * s, center.y + 0.3f * s)
+                    close()
+                }
+                drawPath(cloud, strokeColor, style = Stroke(1.2f * s, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                val bolt = Path().apply {
+                    moveTo(center.x + 0.7f * s, center.y + 0.8f * s)
+                    lineTo(center.x - 1.3f * s, center.y + 3.2f * s)
+                    lineTo(center.x + 0.4f * s, center.y + 3.2f * s)
+                    lineTo(center.x - 0.9f * s, center.y + 5.3f * s)
+                }
+                drawPath(bolt, strokeColor, style = Stroke(1.2f * s, cap = StrokeCap.Round, join = StrokeJoin.Round))
+            }
             WeatherCondition.SNOW -> {
                 drawLine(strokeColor, Offset(center.x, center.y - 4.5f * s), Offset(center.x, center.y + 4.5f * s), 1.15f * s, StrokeCap.Round)
                 drawLine(strokeColor, Offset(center.x - 3.9f * s, center.y - 2.2f * s), Offset(center.x + 3.9f * s, center.y + 2.2f * s), 1.15f * s, StrokeCap.Round)
                 drawLine(strokeColor, Offset(center.x - 3.9f * s, center.y + 2.2f * s), Offset(center.x + 3.9f * s, center.y - 2.2f * s), 1.15f * s, StrokeCap.Round)
                 drawCircle(strokeColor, 1f * s, center)
+            }
+            WeatherCondition.CLEAR_NIGHT -> {
+                val moon = Path().apply {
+                    moveTo(center.x + 1.2f * s, center.y - 4.2f * s)
+                    cubicTo(center.x - 3.8f * s, center.y - 4.0f * s, center.x - 4.8f * s, center.y + 2.4f * s, center.x - 0.2f * s, center.y + 4.2f * s)
+                    cubicTo(center.x + 2.4f * s, center.y + 5.1f * s, center.x + 4.4f * s, center.y + 3.2f * s, center.x + 4.3f * s, center.y + 1.4f * s)
+                    cubicTo(center.x + 2.4f * s, center.y + 2.2f * s, center.x - 0.2f * s, center.y + 1.2f * s, center.x - 0.6f * s, center.y - 1.0f * s)
+                    cubicTo(center.x - 0.9f * s, center.y - 2.6f * s, center.x + 0.1f * s, center.y - 3.8f * s, center.x + 1.2f * s, center.y - 4.2f * s)
+                    close()
+                }
+                drawPath(moon, strokeColor, style = Stroke(1.2f * s, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                drawCircle(strokeColor, 0.7f * s, Offset(center.x + 3.2f * s, center.y - 2.6f * s))
+            }
+            WeatherCondition.PARTLY_NIGHT -> {
+                val moon = Path().apply {
+                    moveTo(center.x + 2.2f * s, center.y - 4.6f * s)
+                    cubicTo(center.x - 0.4f * s, center.y - 4.4f * s, center.x - 0.8f * s, center.y - 1.2f * s, center.x + 1.4f * s, center.y - 0.6f * s)
+                    cubicTo(center.x + 3.1f * s, center.y - 0.1f * s, center.x + 4.4f * s, center.y - 1.2f * s, center.x + 4.2f * s, center.y - 2.2f * s)
+                    cubicTo(center.x + 3.1f * s, center.y - 1.9f * s, center.x + 1.8f * s, center.y - 2.4f * s, center.x + 1.6f * s, center.y - 3.5f * s)
+                    cubicTo(center.x + 1.5f * s, center.y - 4.0f * s, center.x + 1.8f * s, center.y - 4.4f * s, center.x + 2.2f * s, center.y - 4.6f * s)
+                    close()
+                }
+                drawPath(moon, strokeColor, style = Stroke(1.1f * s, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                val cloud = Path().apply {
+                    moveTo(center.x - 4f * s, center.y + 3.0f * s)
+                    lineTo(center.x + 2.6f * s, center.y + 3.0f * s)
+                    cubicTo(center.x + 4.5f * s, center.y + 3.0f * s, center.x + 4.5f * s, center.y - 0.8f * s, center.x + 2.5f * s, center.y - 0.8f * s)
+                    cubicTo(center.x + 1f * s, center.y - 2.5f * s, center.x - 2f * s, center.y - 2.0f * s, center.x - 2.5f * s, center.y + 0.0f * s)
+                    cubicTo(center.x - 4.2f * s, center.y + 0.2f * s, center.x - 4.5f * s, center.y + 2.4f * s, center.x - 4f * s, center.y + 3.0f * s)
+                    close()
+                }
+                drawPath(cloud, strokeColor, style = Stroke(1.2f * s, cap = StrokeCap.Round, join = StrokeJoin.Round))
+            }
+            WeatherCondition.UNKNOWN -> {
+                drawLine(
+                    color = strokeColor.copy(alpha = (strokeColor.alpha * 0.65f).coerceIn(0f, 1f)),
+                    start = Offset(center.x - 2.8f * s, center.y),
+                    end = Offset(center.x + 2.8f * s, center.y),
+                    strokeWidth = 1.2f * s,
+                    cap = StrokeCap.Round
+                )
             }
         }
     }

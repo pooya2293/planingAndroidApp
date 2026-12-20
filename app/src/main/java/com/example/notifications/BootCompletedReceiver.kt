@@ -22,6 +22,7 @@ class BootCompletedReceiver : BroadcastReceiver() {
             val appCtx = context.applicationContext
             CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
                 try {
+                    com.example.data.sleep.SleepActivityMonitor.handleBootCompleted(appCtx)
                     ScheduleNotificationScheduler.syncFromDatabase(appCtx)
                 } finally {
                     pendingResult.finish()

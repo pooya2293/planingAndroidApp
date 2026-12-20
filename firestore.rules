@@ -182,6 +182,27 @@ service cloud.firestore {
              hasValidTimestamps(data);
     }
 
+    function isValidSleepRecord(data) {
+      return data.userId is string &&
+             data.userId == request.auth.uid &&
+             isValidDateKey(data.dateKey) &&
+             data.bedtimeEpochMs is int && data.bedtimeEpochMs >= 0 &&
+             data.wakeEpochMs is int && data.wakeEpochMs >= data.bedtimeEpochMs &&
+             data.durationMinutes is int && data.durationMinutes >= 0 && data.durationMinutes <= 1440 &&
+             data.source in [
+               'ALARM_AND_INTERACTION',
+               'SCREEN_INACTIVITY_FALLBACK',
+               'MISSED_ALARM_FALLBACK',
+               'POST_REBOOT_ESTIMATE',
+               'USER_EDITED'
+             ] &&
+             data.confidence in ['HIGH', 'MEDIUM', 'LOW'] &&
+             isValidOptionalIntNonNeg(data, 'detectedAlarmEpochMs') &&
+             data.userEdited is bool &&
+             data.updatedAtEpochMs is int && data.updatedAtEpochMs >= 0 &&
+             hasValidTimestamps(data);
+    }
+
     match /users/{userId} {
       allow get: if isOwner(userId);
       allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
@@ -402,6 +423,32 @@ service cloud.firestore {
                            'activityId', 'date', 'startTime', 'endTime', 'linkedBlockBaseId', 'updatedAt'
                          ]);
         allow delete: if isOwner(userId) && isValidId(scheduledId);
+      }
+
+      match /sleepRecords/{recordId} {
+        allow get, list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(recordId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'dateKey', 'bedtimeEpochMs', 'wakeEpochMs',
+                           'durationMinutes', 'source', 'confidence', 'userEdited',
+                           'updatedAtEpochMs', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'dateKey', 'bedtimeEpochMs', 'wakeEpochMs',
+                           'durationMinutes', 'source', 'confidence', 'detectedAlarmEpochMs',
+                           'userEdited', 'updatedAtEpochMs', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidSleepRecord(incoming());
+        allow update: if isOwner(userId) && isValidId(recordId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidSleepRecord(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'dateKey', 'bedtimeEpochMs', 'wakeEpochMs', 'durationMinutes',
+                           'source', 'confidence', 'detectedAlarmEpochMs', 'userEdited',
+                           'updatedAtEpochMs', 'updatedAt'
+                         ]);
+        allow delete: if isOwner(userId) && isValidId(recordId);
       }
     }
   }

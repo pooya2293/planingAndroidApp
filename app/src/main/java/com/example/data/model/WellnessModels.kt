@@ -61,8 +61,13 @@ enum class WeatherCondition {
     SUNNY,
     PARTLY,
     CLOUDY,
+    FOG,
     RAIN,
-    SNOW
+    THUNDERSTORM,
+    SNOW,
+    CLEAR_NIGHT,
+    PARTLY_NIGHT,
+    UNKNOWN
 }
 
 data class WeatherSlot(
@@ -101,7 +106,8 @@ data class ScheduleBlock(
     val isManualFocus: Boolean = false,
     val activityId: String? = null,
     val goalId: String? = null,
-    val scheduledActivityId: String? = null
+    val scheduledActivityId: String? = null,
+    val dateKey: String? = null
 ) {
     val startMins: Int get() = toMins24(start)
     val endMins: Int get() = toMins24(end)

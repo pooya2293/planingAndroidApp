@@ -9,12 +9,19 @@ import com.example.data.local.GoalNodeEntity
 import com.example.data.local.GoalSeedStateEntity
 import com.example.data.local.GoalTreeDao
 import com.example.data.local.InMemoryGoalTreeDao
+import com.example.data.local.InMemorySleepRecordDao
 import com.example.data.local.InMemorySyncOutboxDao
 import com.example.data.local.ScheduleBlockEntity
 import com.example.data.local.ScheduledActivityEntity
+import com.example.data.local.SleepRecordDao
+import com.example.data.local.SleepRecordEntity
 import com.example.data.local.SyncOutboxDao
 import com.example.data.local.UpcomingActivityEntity
 import com.example.data.local.WellnessDao
+import com.example.data.sleep.SleepConfidence
+import com.example.data.sleep.SleepDetectionEngine
+import com.example.data.sleep.SleepDetectionSource
+import com.example.data.sleep.SleepRecord
 import com.example.data.model.BlockExecutionStatus
 import com.example.data.model.BlockIcon
 import com.example.data.model.ClockPeriod
@@ -61,7 +68,8 @@ class WellnessRepository(
     private val remoteDataSource: FirestoreWellnessDataSource = NoOpFirestoreWellnessDataSource,
     private val legacyLocalOwnerKey: String? = null,
     private val onSyncError: (String) -> Unit = {},
-    private val syncOutboxDao: SyncOutboxDao = InMemorySyncOutboxDao()
+    private val syncOutboxDao: SyncOutboxDao = InMemorySyncOutboxDao(),
+    private val sleepDao: SleepRecordDao = InMemorySleepRecordDao()
 ) {
     val currentOwnerKey: String get() = ownerKey
 
@@ -75,7 +83,99 @@ class WellnessRepository(
         firebaseUid = firebaseUid,
         remote = remoteDataSource,
         legacyLocalOwnerKey = legacyLocalOwnerKey,
-        onSyncError = onSyncError
+        onSyncError = onSyncError,
+        sleepDao = sleepDao
+    )
+
+    fun observeSleepRecords(): Flow<List<SleepRecord>> =
+        sleepDao.observeAllSleepRecords(ownerKey).map { entities ->
+            entities.map { it.toDomainSleepRecord() }
+        }
+
+    suspend fun getSleepRecordsOnce(): List<SleepRecord> =
+        sleepDao.getAllSleepRecordsOnce(ownerKey).map { it.toDomainSleepRecord() }
+
+    /**
+     * Persists an automatically detected sleep session immediately in Room and queues it
+     * for Firebase sync. Never overwrites user-edited records or longer sessions on the same date.
+     */
+    suspend fun saveDetectedSleepRecord(detected: SleepRecord): Boolean {
+        val existingEntity = sleepDao.getSleepRecordByDateKey(ownerKey, detected.dateKey)
+        val existing = existingEntity?.toDomainSleepRecord()
+        if (!SleepDetectionEngine.shouldReplaceExisting(existing, detected)) {
+            return false
+        }
+        val entity = detected.copy(
+            id = SleepRecord.deterministicIdForDate(detected.dateKey),
+            durationMinutes = SleepRecord.computeSleepDurationMinutes(detected.bedtimeEpochMs, detected.wakeEpochMs),
+            isUserEdited = false
+        ).toEntity(ownerKey)
+        sleepDao.upsertSleepRecord(entity)
+        syncManager.pushSleepRecords(listOf(entity))
+        return true
+    }
+
+    /**
+     * Saves a user-reviewed/edited sleep record with `isUserEdited = true`, protecting it from
+     * future automatic overwrites both locally and during cloud reconciliation.
+     */
+    suspend fun saveManualSleepRecord(
+        dateKey: String,
+        bedtimeEpochMs: Long,
+        wakeEpochMs: Long
+    ): SleepRecord? {
+        if (wakeEpochMs <= bedtimeEpochMs) return null
+        val durationMins = SleepRecord.computeSleepDurationMinutes(bedtimeEpochMs, wakeEpochMs)
+        if (durationMins <= 0) return null
+        val existing = sleepDao.getSleepRecordByDateKey(ownerKey, dateKey)
+        val record = SleepRecord(
+            id = SleepRecord.deterministicIdForDate(dateKey),
+            dateKey = dateKey,
+            bedtimeEpochMs = bedtimeEpochMs,
+            wakeEpochMs = wakeEpochMs,
+            durationMinutes = durationMins,
+            source = SleepDetectionSource.USER_EDITED,
+            confidence = SleepConfidence.HIGH,
+            detectedAlarmEpochMs = existing?.detectedAlarmEpochMs,
+            isUserEdited = true,
+            updatedAtEpochMs = System.currentTimeMillis()
+        )
+        val entity = record.toEntity(ownerKey)
+        sleepDao.upsertSleepRecord(entity)
+        syncManager.pushSleepRecords(listOf(entity))
+        return record
+    }
+
+    suspend fun deleteSleepRecord(recordId: String) {
+        sleepDao.deleteSleepRecordById(ownerKey, recordId)
+        syncManager.deleteSleepRecords(listOf(recordId))
+    }
+
+    private fun SleepRecordEntity.toDomainSleepRecord(): SleepRecord = SleepRecord(
+        id = id,
+        dateKey = dateKey,
+        bedtimeEpochMs = bedtimeEpochMs,
+        wakeEpochMs = wakeEpochMs,
+        durationMinutes = durationMinutes,
+        source = SleepDetectionSource.fromNameOrDefault(source),
+        confidence = SleepConfidence.fromNameOrDefault(confidence),
+        detectedAlarmEpochMs = detectedAlarmEpochMs,
+        isUserEdited = isUserEdited,
+        updatedAtEpochMs = updatedAtEpochMs
+    )
+
+    private fun SleepRecord.toEntity(ownerKey: String): SleepRecordEntity = SleepRecordEntity(
+        id = id,
+        dateKey = dateKey,
+        bedtimeEpochMs = bedtimeEpochMs,
+        wakeEpochMs = wakeEpochMs,
+        durationMinutes = durationMinutes,
+        source = source.name,
+        confidence = confidence.name,
+        detectedAlarmEpochMs = detectedAlarmEpochMs,
+        isUserEdited = isUserEdited,
+        updatedAtEpochMs = updatedAtEpochMs,
+        ownerKey = ownerKey
     )
 
     fun startRealtimeSync(scope: CoroutineScope) {
@@ -1993,24 +2093,8 @@ class WellnessRepository(
         return saEntity.toDomain()
     }
 
-    fun weatherForPeriod(period: ClockPeriod): List<WeatherSlot> = when (period) {
-        ClockPeriod.AM -> listOf(
-            WeatherSlot("00:00", "02:00", WeatherCondition.SNOW, "Light Snow", "4°C", 0xFF8DA4D0),
-            WeatherSlot("02:00", "04:00", WeatherCondition.SNOW, "Snowy", "3°C", 0xFF8DA4D0),
-            WeatherSlot("04:00", "06:00", WeatherCondition.CLOUDY, "Cloudy", "6°C", 0xFF9CC3E6),
-            WeatherSlot("06:00", "08:00", WeatherCondition.PARTLY, "Partly Sunny", "10°C", 0xFFE5BC63),
-            WeatherSlot("08:00", "10:00", WeatherCondition.SUNNY, "Sunny", "14°C", 0xFFE5BC63),
-            WeatherSlot("10:00", "12:00", WeatherCondition.SUNNY, "Sunny", "17°C", 0xFFE5BC63)
-        )
-        ClockPeriod.PM -> listOf(
-            WeatherSlot("12:00", "14:00", WeatherCondition.SUNNY, "Sunny", "19°C", 0xFFE5BC63),
-            WeatherSlot("14:00", "16:00", WeatherCondition.PARTLY, "Partly Cloudy", "18°C", 0xFFE5BC63),
-            WeatherSlot("16:00", "18:00", WeatherCondition.RAIN, "Light Rain", "15°C", 0xFF8ABCE2),
-            WeatherSlot("18:00", "20:00", WeatherCondition.RAIN, "Rainy", "12°C", 0xFF8DA4D0),
-            WeatherSlot("20:00", "22:00", WeatherCondition.SNOW, "Sleet / Snow", "8°C", 0xFF8DA4D0),
-            WeatherSlot("22:00", "24:00", WeatherCondition.SNOW, "Snowy", "5°C", 0xFF9CC3E6)
-        )
-    }
+    fun weatherForPeriod(period: ClockPeriod): List<WeatherSlot> =
+        com.example.data.weather.WeatherMapper.unavailableWeatherSlots(period)
 
     private fun combineMetrics(
         globalEntity: DailyMetricsEntity?,
@@ -2062,7 +2146,8 @@ class WellnessRepository(
             isManualFocus = isManualFocus,
             activityId = activityId,
             goalId = goalId,
-            scheduledActivityId = scheduledActivityId
+            scheduledActivityId = scheduledActivityId,
+            dateKey = dateKey
         )
     }
 

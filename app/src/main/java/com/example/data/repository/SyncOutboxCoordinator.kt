@@ -4,9 +4,11 @@ import android.util.Log
 import com.example.data.local.DailyMetricsEntity
 import com.example.data.local.GoalSeedStateEntity
 import com.example.data.local.GoalTreeDao
+import com.example.data.local.InMemorySleepRecordDao
 import com.example.data.local.PendingSyncChangeEntity
 import com.example.data.local.PendingSyncEntityType
 import com.example.data.local.PendingSyncOperation
+import com.example.data.local.SleepRecordDao
 import com.example.data.local.SyncOutboxDao
 import com.example.data.local.WellnessDao
 import com.google.firebase.FirebaseNetworkException
@@ -56,6 +58,7 @@ internal class SyncOutboxCoordinator(
     private val ownerKey: String,
     private val firebaseUid: String?,
     private val remote: FirestoreWellnessDataSource,
+    private val sleepDao: SleepRecordDao = InMemorySleepRecordDao(),
     private val autoPushTimeoutMs: Long = AUTO_PUSH_TIMEOUT_MS,
     private val manualSyncTimeoutMs: Long = MANUAL_SYNC_TIMEOUT_MS
 ) {
@@ -409,6 +412,8 @@ internal class SyncOutboxCoordinator(
             PendingSyncEntityType.SCHEDULE_BLOCK to PendingSyncOperation.UPSERT,
             PendingSyncEntityType.UPCOMING_ACTIVITY to PendingSyncOperation.UPSERT,
             PendingSyncEntityType.SCHEDULED_ACTIVITY to PendingSyncOperation.UPSERT,
+            PendingSyncEntityType.SLEEP_RECORD to PendingSyncOperation.UPSERT,
+            PendingSyncEntityType.SLEEP_RECORD to PendingSyncOperation.DELETE,
             PendingSyncEntityType.SCHEDULED_ACTIVITY to PendingSyncOperation.DELETE,
             PendingSyncEntityType.UPCOMING_ACTIVITY to PendingSyncOperation.DELETE,
             PendingSyncEntityType.SCHEDULE_BLOCK to PendingSyncOperation.DELETE,
@@ -579,6 +584,29 @@ internal class SyncOutboxCoordinator(
                     FirestoreWellnessRepository.sanitizeFirestoreDocId(it) in remoteDocIds
                 }
                 if (toDelete.isEmpty()) Result.success(Unit) else executeRemoteWithTimeout { remote.deleteScheduledActivities(uid, toDelete) }
+            }
+
+            PendingSyncEntityType.SLEEP_RECORD to PendingSyncOperation.UPSERT -> {
+                val remoteById = bundle.sleepRecords.associateBy {
+                    FirestoreWellnessRepository.sanitizeFirestoreDocId(it.id)
+                }
+                val toPush = sleepDao.getAllSleepRecordsOnce(ownerKey)
+                    .filter { it.id in idSet }
+                    .filter { local ->
+                        val docId = FirestoreWellnessRepository.sanitizeFirestoreDocId(local.id)
+                        remoteById[docId] != local
+                    }
+                if (toPush.isEmpty()) Result.success(Unit) else executeRemoteWithTimeout { remote.upsertSleepRecords(uid, toPush) }
+            }
+
+            PendingSyncEntityType.SLEEP_RECORD to PendingSyncOperation.DELETE -> {
+                val remoteDocIds = bundle.sleepRecords
+                    .map { FirestoreWellnessRepository.sanitizeFirestoreDocId(it.id) }
+                    .toSet()
+                val toDelete = step.entityIds.filter {
+                    FirestoreWellnessRepository.sanitizeFirestoreDocId(it) in remoteDocIds
+                }
+                if (toDelete.isEmpty()) Result.success(Unit) else executeRemoteWithTimeout { remote.deleteSleepRecords(uid, toDelete) }
             }
 
             PendingSyncEntityType.UPCOMING_ACTIVITY to PendingSyncOperation.DELETE -> {

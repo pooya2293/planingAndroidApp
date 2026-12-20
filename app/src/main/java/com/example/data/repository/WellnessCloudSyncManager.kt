@@ -8,12 +8,15 @@ import com.example.data.local.GoalEntity
 import com.example.data.local.GoalNodeEntity
 import com.example.data.local.GoalSeedStateEntity
 import com.example.data.local.GoalTreeDao
+import com.example.data.local.InMemorySleepRecordDao
 import com.example.data.local.InMemorySyncOutboxDao
 import com.example.data.local.LegacyMigrationStateEntity
 import com.example.data.local.PendingSyncEntityType
 import com.example.data.local.PendingSyncOperation
 import com.example.data.local.ScheduleBlockEntity
 import com.example.data.local.ScheduledActivityEntity
+import com.example.data.local.SleepRecordDao
+import com.example.data.local.SleepRecordEntity
 import com.example.data.local.SyncOutboxDao
 import com.example.data.local.UpcomingActivityEntity
 import com.example.data.local.WellnessDao
@@ -42,7 +45,8 @@ internal class WellnessCloudSyncManager(
     private val firebaseUid: String?,
     private val remote: FirestoreWellnessDataSource,
     legacyLocalOwnerKey: String?,
-    private val onSyncError: (String) -> Unit
+    private val onSyncError: (String) -> Unit,
+    private val sleepDao: SleepRecordDao = InMemorySleepRecordDao()
 ) {
     private var listenerJobs: List<Job> = emptyList()
     private var pendingLegacyLocalOwnerKey: String? = legacyLocalOwnerKey
@@ -56,7 +60,8 @@ internal class WellnessCloudSyncManager(
         syncOutboxDao = syncOutboxDao,
         ownerKey = ownerKey,
         firebaseUid = firebaseUid,
-        remote = remote
+        remote = remote,
+        sleepDao = sleepDao
     )
 
     fun observeManualSyncUiState(): Flow<ManualSyncUiState> =
@@ -502,6 +507,14 @@ internal class WellnessCloudSyncManager(
             }.onFailure { if (it !is CancellationException) reportError(it) }
         }
 
+        jobs += scope.launch {
+            runCatching {
+                remote.observeSleepRecords(uid, ownerKey).collect { batch ->
+                    reconcileSleepRecords(batch)
+                }
+            }.onFailure { if (it !is CancellationException) reportError(it) }
+        }
+
         listenerJobs = jobs
     }
 
@@ -541,6 +554,10 @@ internal class WellnessCloudSyncManager(
         reconcileScheduledActivities(
             RemoteSnapshotBatch(bundle.scheduledActivities, hasPendingWrites = false, isFromCache = bundle.isFromCache),
             pendingByType[PendingSyncEntityType.SCHEDULED_ACTIVITY].orEmpty()
+        )
+        reconcileSleepRecords(
+            RemoteSnapshotBatch(bundle.sleepRecords, hasPendingWrites = false, isFromCache = bundle.isFromCache),
+            pendingByType[PendingSyncEntityType.SLEEP_RECORD].orEmpty()
         )
     }
 
@@ -752,6 +769,33 @@ internal class WellnessCloudSyncManager(
         }
     }
 
+    private suspend fun reconcileSleepRecords(
+        batch: RemoteSnapshotBatch<SleepRecordEntity>,
+        pendingIdsOverride: Set<String>? = null
+    ) {
+        val pendingIds = pendingIdsOverride ?: outboxCoordinator.getPendingIdsByType()[PendingSyncEntityType.SLEEP_RECORD].orEmpty()
+        val current = sleepDao.getAllSleepRecordsOnce(ownerKey)
+        val currentById = current.associateBy { it.id }
+        val remoteById = batch.items.associateBy { it.id }
+        if (!batch.hasPendingWrites && !batch.isFromCache) {
+            val toDelete = currentById.keys.filter {
+                it !in remoteById.keys && !outboxCoordinator.isPendingId(it, pendingIds)
+            }
+            if (toDelete.isNotEmpty()) sleepDao.deleteSleepRecordsByIds(ownerKey, toDelete)
+        }
+        val toUpsert = batch.items.filter { item ->
+            if (outboxCoordinator.isPendingId(item.id, pendingIds)) return@filter false
+            val local = currentById[item.id]
+            if (local == item) return@filter false
+            // Never let a remote auto-estimate overwrite a local user-edited record
+            if (local != null && local.isUserEdited && !item.isUserEdited) return@filter false
+            true
+        }
+        if (toUpsert.isNotEmpty()) {
+            sleepDao.upsertSleepRecords(toUpsert)
+        }
+    }
+
     suspend fun pushSettings(
         metrics: DailyMetricsEntity,
         defaultGoalTreeSeededOverride: Boolean? = null,
@@ -912,6 +956,30 @@ internal class WellnessCloudSyncManager(
             onError = ::reportError
         ) { uid ->
             remote.deleteScheduledActivities(uid, ids)
+        }
+    }
+
+    suspend fun pushSleepRecords(records: List<SleepRecordEntity>) {
+        if (!hasRemote || records.isEmpty()) return
+        outboxCoordinator.recordAndAttemptPush(
+            entityType = PendingSyncEntityType.SLEEP_RECORD,
+            entityIds = records.map { it.id },
+            operation = PendingSyncOperation.UPSERT,
+            onError = ::reportError
+        ) { uid ->
+            remote.upsertSleepRecords(uid, records)
+        }
+    }
+
+    suspend fun deleteSleepRecords(ids: List<String>) {
+        if (!hasRemote || ids.isEmpty()) return
+        outboxCoordinator.recordAndAttemptPush(
+            entityType = PendingSyncEntityType.SLEEP_RECORD,
+            entityIds = ids,
+            operation = PendingSyncOperation.DELETE,
+            onError = ::reportError
+        ) { uid ->
+            remote.deleteSleepRecords(uid, ids)
         }
     }
 

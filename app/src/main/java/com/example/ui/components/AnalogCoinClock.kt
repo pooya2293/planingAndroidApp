@@ -97,6 +97,7 @@ import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import com.example.data.sleep.SleepClockArc
 import kotlin.math.sin
 
 internal data class DisplayWedge(
@@ -118,8 +119,47 @@ internal data class ClockDisplayConfig(
     val wedges: List<DisplayWedge>,
     val weatherSlots: List<WeatherSlot>,
     val showHands: Boolean,
-    val visibleSleepBoundaryMins24: Int? = null
+    val visibleSleepBoundaryMins24: Int? = null,
+    val visibleSleepArcs: List<SleepClockArc> = emptyList()
 )
+
+internal fun clipSleepArcsForFace(
+    sleepIntervals: List<SleepClockArc>,
+    facePeriod: ClockPeriod,
+    nowHours24: Int,
+    nowMinutes: Int = 0,
+    nowSeconds: Int = 0
+): List<SleepClockArc> {
+    if (sleepIntervals.isEmpty()) return emptyList()
+    val isMorningSplit = isMorningSplitAmPmLayout(nowHours24, nowMinutes, nowSeconds)
+    val windows: List<IntRange> = if (isMorningSplit) {
+        when (facePeriod) {
+            ClockPeriod.AM -> listOf(360..1080)
+            ClockPeriod.PM -> listOf(1080..1440, 0..360)
+        }
+    } else {
+        when (facePeriod) {
+            ClockPeriod.AM -> listOf(0..720)
+            ClockPeriod.PM -> listOf(720..1440)
+        }
+    }
+    return buildList {
+        sleepIntervals.forEach { arc ->
+            windows.forEach { window ->
+                val s = max(arc.startMins24, window.first)
+                val e = min(arc.endMins24, window.last)
+                if (e > s) {
+                    add(
+                        arc.copy(
+                            startMins24 = s,
+                            endMins24 = e
+                        )
+                    )
+                }
+            }
+        }
+    }.sortedBy { it.startMins24 }
+}
 
 internal fun isMorningSplitAmPmLayout(
     nowHours24: Int,
@@ -182,10 +222,18 @@ internal fun buildClockDisplayConfig(
     sleepBoundaryMins24: Int? = null,
     nowMinutes: Int = ((nowMins24 % 60) + 60) % 60,
     nowSeconds: Int = 0,
-    isCurrentDay: Boolean = true
+    isCurrentDay: Boolean = true,
+    sleepIntervals: List<SleepClockArc> = emptyList()
 ): ClockDisplayConfig {
     val visibleSleepBoundary = resolveVisibleSleepBoundaryForFace(
         sleepBoundaryMins24 = sleepBoundaryMins24,
+        facePeriod = facePeriod,
+        nowHours24 = nowHours24,
+        nowMinutes = nowMinutes,
+        nowSeconds = nowSeconds
+    )
+    val visibleSleepArcs = clipSleepArcsForFace(
+        sleepIntervals = sleepIntervals,
         facePeriod = facePeriod,
         nowHours24 = nowHours24,
         nowMinutes = nowMinutes,
@@ -229,7 +277,8 @@ internal fun buildClockDisplayConfig(
                     wedges = eveningWedges + afterMidnightAmWedges,
                     weatherSlots = combinedWeather,
                     showHands = false,
-                    visibleSleepBoundaryMins24 = visibleSleepBoundary
+                    visibleSleepBoundaryMins24 = visibleSleepBoundary,
+                    visibleSleepArcs = visibleSleepArcs
                 )
             }
             // Primary morning split face (06:00:00..12:00:00): 06:00-12:00 AM on left half, 12:00-18:00 PM on right half
@@ -272,7 +321,8 @@ internal fun buildClockDisplayConfig(
                     wedges = morningAmWedges + afternoonPmWedges,
                     weatherSlots = combinedWeather,
                     showHands = isCurrentDay,
-                    visibleSleepBoundaryMins24 = null
+                    visibleSleepBoundaryMins24 = null,
+                    visibleSleepArcs = visibleSleepArcs
                 )
             }
         }
@@ -306,7 +356,8 @@ internal fun buildClockDisplayConfig(
         wedges = wedges,
         weatherSlots = sourceWeather,
         showHands = isCurrentDay && (if (facePeriod == ClockPeriod.PM) nowHours24 >= 12 else nowHours24 < 12),
-        visibleSleepBoundaryMins24 = visibleSleepBoundary
+        visibleSleepBoundaryMins24 = visibleSleepBoundary,
+        visibleSleepArcs = visibleSleepArcs
     )
 }
 
@@ -540,7 +591,8 @@ fun HeroCoinClockSection(
     activeFocusBlock: ScheduleBlock? = null,
     onOpenFocusEntry: (() -> Unit)? = null,
     nowSeconds: Int = 0,
-    isCurrentDay: Boolean = true
+    isCurrentDay: Boolean = true,
+    sleepIntervals: List<SleepClockArc> = emptyList()
 ) {
     val activeFocusWedgeId = activeFocusBlock
         ?.takeIf { it.effectiveStatus == BlockExecutionStatus.IN_PROGRESS }
@@ -565,7 +617,8 @@ fun HeroCoinClockSection(
         sleepBoundaryMins24 = sleepBoundaryMins24,
         nowMinutes = nowMinutes,
         nowSeconds = nowSeconds,
-        isCurrentDay = isCurrentDay
+        isCurrentDay = isCurrentDay,
+        sleepIntervals = sleepIntervals
     )
     val pmFaceConfig = buildClockDisplayConfig(
         facePeriod = ClockPeriod.PM,
@@ -578,7 +631,8 @@ fun HeroCoinClockSection(
         sleepBoundaryMins24 = sleepBoundaryMins24,
         nowMinutes = nowMinutes,
         nowSeconds = nowSeconds,
-        isCurrentDay = isCurrentDay
+        isCurrentDay = isCurrentDay,
+        sleepIntervals = sleepIntervals
     )
 
     Column(
@@ -1167,6 +1221,19 @@ internal fun AnalogScheduleClockFace(
                 )
             }
 
+            // Estimated Sleep Interval Bands (strictly separate from activities; drawn behind wedges)
+            if (displayConfig.visibleSleepArcs.isNotEmpty()) {
+                displayConfig.visibleSleepArcs.forEach { arc ->
+                    drawSleepIntervalBand(
+                        cx = cx,
+                        cy = cy,
+                        rOuter = rOuter,
+                        scale = dialScale,
+                        arc = arc
+                    )
+                }
+            }
+
             // Sleep Boundary Marker (auto-synced from primary nighttime sleep start time)
             displayConfig.visibleSleepBoundaryMins24?.let { boundaryMins ->
                 drawSleepBoundaryMarker(
@@ -1687,6 +1754,87 @@ private fun DrawScope.drawSleepBoundaryMarker(
         radius = 2.1f * scale,
         center = Offset(rimPt.x + 1.0f * scale, rimPt.y - 0.7f * scale)
     )
+}
+
+/**
+ * Draws a calm, translucent indigo rim band for an auto-detected or user-edited sleep interval.
+ * Uses a dashed inner-rim arc (never a full pie wedge to the center) so it is unmistakably
+ * distinct from regular scheduled activities.
+ */
+private fun DrawScope.drawSleepIntervalBand(
+    cx: Float,
+    cy: Float,
+    rOuter: Float,
+    scale: Float,
+    arc: SleepClockArc
+) {
+    val startDeg = minsToDeg12(arc.startMins24, isEnd = false)
+    val endDeg = minsToDeg12(arc.endMins24, isEnd = true)
+    val rawSweep = endDeg - startDeg
+    val sweepDeg = if (rawSweep <= 0f) rawSweep + 360f else rawSweep
+    if (sweepDeg < 0.8f) return
+
+    val bandOuter = rOuter - 2.5f * scale
+    val bandInner = rOuter * 0.79f
+    val bandThickness = (bandOuter - bandInner).coerceAtLeast(8f * scale)
+    val bandMidRadius = bandInner + bandThickness * 0.5f
+    val sleepIndigo = Color(0xFF4A5BA8)
+    val sleepFillAlpha = if (arc.isUserEdited) 0.25f else 0.19f
+    val sleepStrokeAlpha = if (arc.isUserEdited) 0.68f else 0.52f
+
+    // Translucent soft indigo band fill
+    drawArc(
+        color = sleepIndigo.copy(alpha = sleepFillAlpha),
+        startAngle = startDeg,
+        sweepAngle = sweepDeg,
+        useCenter = false,
+        topLeft = Offset(cx - bandMidRadius, cy - bandMidRadius),
+        size = Size(bandMidRadius * 2f, bandMidRadius * 2f),
+        style = Stroke(width = bandThickness, cap = StrokeCap.Butt)
+    )
+
+    // Dashed inner rim accent to distinguish sleep from solid activity wedges
+    val dash = PathEffect.dashPathEffect(floatArrayOf(4.2f * scale, 3.2f * scale))
+    drawArc(
+        color = sleepIndigo.copy(alpha = sleepStrokeAlpha),
+        startAngle = startDeg,
+        sweepAngle = sweepDeg,
+        useCenter = false,
+        topLeft = Offset(cx - bandInner, cy - bandInner),
+        size = Size(bandInner * 2f, bandInner * 2f),
+        style = Stroke(width = 1.4f * scale, pathEffect = dash)
+    )
+    drawArc(
+        color = sleepIndigo.copy(alpha = sleepStrokeAlpha * 0.85f),
+        startAngle = startDeg,
+        sweepAngle = sweepDeg,
+        useCenter = false,
+        topLeft = Offset(cx - bandOuter, cy - bandOuter),
+        size = Size(bandOuter * 2f, bandOuter * 2f),
+        style = Stroke(width = 1.2f * scale, pathEffect = dash)
+    )
+
+    // Tiny subtle crescent moon badge centered inside the sleep band when wide enough
+    if (sweepDeg >= 20f) {
+        val midDeg = startDeg + sweepDeg / 2f
+        val badgeCenter = polar(cx, cy, bandMidRadius, midDeg)
+        val badgeR = (bandThickness * 0.34f).coerceIn(3.8f * scale, 6.2f * scale)
+        drawCircle(
+            color = CardWhite.copy(alpha = 0.88f),
+            radius = badgeR,
+            center = badgeCenter
+        )
+        drawCircle(
+            color = sleepIndigo.copy(alpha = 0.88f),
+            radius = badgeR * 0.60f,
+            center = Offset(badgeCenter.x - badgeR * 0.14f, badgeCenter.y)
+        )
+        drawCircle(
+            color = CardWhite.copy(alpha = 0.92f),
+            radius = badgeR * 0.48f,
+            center = Offset(badgeCenter.x + badgeR * 0.22f, badgeCenter.y - badgeR * 0.16f)
+        )
+    }
 }
 
 private fun DrawScope.drawProgressiveScheduleWedge(

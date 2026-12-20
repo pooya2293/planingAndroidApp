@@ -30,6 +30,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -95,6 +96,16 @@ import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     private var notificationIntentState by mutableStateOf<Intent?>(null)
+    private var activeSleepInteractionHook: (() -> Unit)? = null
+
+    internal fun setSleepInteractionHook(hook: (() -> Unit)?) {
+        activeSleepInteractionHook = hook
+    }
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        activeSleepInteractionHook?.invoke()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -365,9 +376,12 @@ private fun AuthenticatedSketchbookShell(
             NoOpFirestoreWellnessDataSource
         }
     }
+    val weatherRepository = remember(context) {
+        com.example.data.weather.WeatherRepository(context.applicationContext)
+    }
     val viewModel: WellnessViewModel = viewModel(
         key = activeUser.sessionKey,
-        factory = remember(wellnessDatabase, ownerKey, remoteDataSource) {
+        factory = remember(wellnessDatabase, ownerKey, remoteDataSource, weatherRepository) {
             WellnessViewModel.factory(
                 repository = WellnessRepository(
                     dao = wellnessDatabase.wellnessDao(),
@@ -381,13 +395,39 @@ private fun AuthenticatedSketchbookShell(
                         ?.takeIf { activeUser.cloudMigrationPending }
                         ?.let { "local:$it" },
                     onSyncError = { msg -> syncErrorFlow.value = msg },
-                    syncOutboxDao = wellnessDatabase.syncOutboxDao()
+                    syncOutboxDao = wellnessDatabase.syncOutboxDao(),
+                    sleepDao = wellnessDatabase.sleepRecordDao()
                 ),
                 aiRepository = PlaceholderAiCoachRepository(),
-                promptBridge = AndroidSchedulePromptBridge(context.applicationContext)
+                promptBridge = AndroidSchedulePromptBridge(context.applicationContext),
+                weatherRepository = weatherRepository
             )
         }
     )
+
+    val sleepLifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(context, viewModel, sleepLifecycleOwner) {
+        val sleepMonitor = com.example.data.sleep.SleepActivityMonitor(
+            context = context.applicationContext,
+            onSleepDetected = { record -> viewModel.onSleepRecordDetected(record) }
+        )
+        sleepMonitor.start()
+        val hostActivity = context as? MainActivity
+        hostActivity?.setSleepInteractionHook { sleepMonitor.recordUserInteraction() }
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> sleepMonitor.recordAppResumed()
+                Lifecycle.Event.ON_PAUSE -> sleepMonitor.recordAppPaused()
+                else -> Unit
+            }
+        }
+        sleepLifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            sleepLifecycleOwner.lifecycle.removeObserver(observer)
+            hostActivity?.setSleepInteractionHook(null)
+            sleepMonitor.stop()
+        }
+    }
 
     val latestSyncError by syncErrorFlow.collectAsStateWithLifecycle()
     LaunchedEffect(latestSyncError) {
@@ -426,6 +466,7 @@ private fun AuthenticatedSketchbookShell(
         com.example.data.repository.NetworkConnectivityMonitor.observeIsOnline(context).collect { isOnline ->
             if (isOnline && (wasOffline || firstEmission)) {
                 viewModel.onNetworkRestored()
+                viewModel.refreshWeather()
                 val keys = latestCustomIconKeys.value
                 if (keys.isNotEmpty()) {
                     com.example.ui.components.SharedIconSearchProvider.hydrateMissingVectors(keys)
@@ -437,6 +478,7 @@ private fun AuthenticatedSketchbookShell(
     }
     val authFeedback by authViewModel.feedback.collectAsStateWithLifecycle()
     val calendarListState = rememberLazyListState()
+    val tabStateHolder = rememberSaveableStateHolder()
     val isPureWhiteCalendar = !uiState.isProfileOpen &&
         uiState.currentTab == DashboardTab.HOME &&
         !uiState.isDailyPlannerOpen
@@ -450,6 +492,7 @@ private fun AuthenticatedSketchbookShell(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 viewModel.refreshClockNow()
+                viewModel.refreshWeather()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -468,12 +511,25 @@ private fun AuthenticatedSketchbookShell(
         contract = ActivityResultContracts.RequestPermission(),
         onResult = {}
     )
+    val locationPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+        onResult = { viewModel.refreshWeather(force = true) }
+    )
     LaunchedEffect(Unit) {
         ScheduleNotificationChannels.ensureChannels(context)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             !ScheduleNotificationChannels.hasNotificationPermission(context)
         ) {
             notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        val hasCoarse = androidx.core.content.ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_COARSE_LOCATION
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (!hasCoarse) {
+            locationPermLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+        } else {
+            viewModel.refreshWeather()
         }
     }
 
@@ -619,107 +675,120 @@ private fun AuthenticatedSketchbookShell(
                     onSetAutoThemeEnabled = LocalSetAutoThemeEnabled.current
                 )
             } else {
-                when (uiState.currentTab) {
+                val tabStateKey = when (uiState.currentTab) {
                     DashboardTab.HOME -> if (uiState.isDailyPlannerOpen) {
-                        HomeDashboardScreen(
+                        "home_day_${uiState.selectedDateKey}"
+                    } else {
+                        "home_calendar"
+                    }
+                    DashboardTab.STATS -> "stats"
+                    DashboardTab.HABITS -> "habits"
+                }
+                tabStateHolder.SaveableStateProvider(key = tabStateKey) {
+                    when (uiState.currentTab) {
+                        DashboardTab.HOME -> if (uiState.isDailyPlannerOpen) {
+                            HomeDashboardScreen(
+                                uiState = uiState,
+                                onOpenProfile = viewModel::openProfile,
+                                onBackToCalendar = viewModel::backToCalendar,
+                                onToggleCoinFlip = viewModel::toggleCoinFlip,
+                                onOpenExpandedClock = viewModel::openExpandedClock,
+                                onSelectBlock = viewModel::selectScheduleBlock,
+                                onDragBlockTo = viewModel::dragSelectedBlockTo,
+                                onDropBlock = viewModel::onDropDraggedBlock,
+                                onAdjustDuration = viewModel::adjustSelectedDuration,
+                                onResetPreview = viewModel::resetSelectedPreview,
+                                onDoneEditing = viewModel::commitSelectedBlock,
+                                onUpdateCalories = viewModel::updateCalories,
+                                onUpdateProtein = viewModel::updateProtein,
+                                onAddQuickMeal = viewModel::addQuickMealPreset,
+                                onUpdateWater = viewModel::updateWater,
+                                onUpdateCaffeine = viewModel::updateCaffeine,
+                                onUpdateCigarettes = viewModel::updateCigarettes,
+                                onUpdateExtraHabit = viewModel::updateExtraHabit,
+                                onQuickLog = viewModel::triggerQuickLog,
+                                onSaveQuickLogs = viewModel::saveQuickLogSelection,
+                                onToggleActivityCompleted = viewModel::toggleActivityCompleted,
+                                onAddCustomActivity = viewModel::addCustomActivity,
+                                onUpdateActivity = viewModel::updateUpcomingActivity,
+                                onDeleteActivity = viewModel::deleteUpcomingActivity,
+                                onOpenCreateActivity = viewModel::openCreateActivityEditor,
+                                onOpenEditActivity = viewModel::openEditActivityEditor,
+                                onAddClockBlock = viewModel::addClockBlock,
+                                onUpdateScheduleBlock = viewModel::updateScheduleBlock,
+                                onReorderScheduleBlocks = viewModel::reorderClockBlocks,
+                                onDeleteScheduleBlock = viewModel::deleteScheduleBlock,
+                                onUpdateGoalPercent = viewModel::updateGoalPercent,
+                                userAvatarModel = activeUser.avatarModel,
+                                onStartManualFocus = viewModel::startManualFocusSession,
+                                onOpenActiveFocus = viewModel::openFocusModeIfActive,
+                                onSyncChangesToCloud = viewModel::syncChangesToCloud,
+                                onCreateGoalActivity = { goalId, title, desc, status, fillHex, icon, durMins, onCreated ->
+                                    viewModel.createGoalActivity(goalId, title, desc, status, fillHex, icon, durMins, onCreated)
+                                },
+                                onUpdateGoalActivity = viewModel::updateGoalActivity,
+                                onScheduleGoalActivity = { act, start, end, overrideTitle, overrideFillHex, overrideIcon ->
+                                    viewModel.scheduleGoalActivity(
+                                        activity = act,
+                                        startTime = start,
+                                        endTime = end,
+                                        overrideTitle = overrideTitle,
+                                        overrideFillHex = overrideFillHex,
+                                        overrideIcon = overrideIcon
+                                    )
+                                }
+                            )
+                        } else {
+                            MonthlyCalendarPathScreen(
+                                uiState = uiState,
+                                listState = calendarListState,
+                                userAvatarModel = activeUser.avatarModel,
+                                onSelectDate = viewModel::openDailyPlanner,
+                                onNavigateMonth = viewModel::navigateMonth,
+                                onJumpToToday = viewModel::jumpToTodayOnCalendar,
+                                onLoadMoreForward = { viewModel.loadMoreForwardDays() },
+                                onLoadEarlierDays = { viewModel.loadEarlierDays() },
+                                onContinueBeyondNewYear = viewModel::continueBeyondNewYear,
+                                onVisibleMonthDateChanged = viewModel::updateVisibleMonthFromScroll,
+                                onOpenProfile = viewModel::openProfile
+                            )
+                        }
+                        DashboardTab.STATS -> StatsScreen(
                             uiState = uiState,
-                            onOpenProfile = viewModel::openProfile,
-                            onBackToCalendar = viewModel::backToCalendar,
-                            onToggleCoinFlip = viewModel::toggleCoinFlip,
-                            onOpenExpandedClock = viewModel::openExpandedClock,
-                            onSelectBlock = viewModel::selectScheduleBlock,
-                            onDragBlockTo = viewModel::dragSelectedBlockTo,
-                            onDropBlock = viewModel::onDropDraggedBlock,
-                            onAdjustDuration = viewModel::adjustSelectedDuration,
-                            onResetPreview = viewModel::resetSelectedPreview,
-                            onDoneEditing = viewModel::commitSelectedBlock,
-                            onUpdateCalories = viewModel::updateCalories,
-                            onUpdateProtein = viewModel::updateProtein,
-                            onAddQuickMeal = viewModel::addQuickMealPreset,
-                            onUpdateWater = viewModel::updateWater,
-                            onUpdateCaffeine = viewModel::updateCaffeine,
-                            onUpdateCigarettes = viewModel::updateCigarettes,
-                            onUpdateExtraHabit = viewModel::updateExtraHabit,
-                            onQuickLog = viewModel::triggerQuickLog,
-                            onSaveQuickLogs = viewModel::saveQuickLogSelection,
-                            onToggleActivityCompleted = viewModel::toggleActivityCompleted,
-                            onAddCustomActivity = viewModel::addCustomActivity,
-                            onUpdateActivity = viewModel::updateUpcomingActivity,
-                            onDeleteActivity = viewModel::deleteUpcomingActivity,
-                            onOpenCreateActivity = viewModel::openCreateActivityEditor,
-                            onOpenEditActivity = viewModel::openEditActivityEditor,
-                            onAddClockBlock = viewModel::addClockBlock,
-                            onUpdateScheduleBlock = viewModel::updateScheduleBlock,
-                            onReorderScheduleBlocks = viewModel::reorderClockBlocks,
-                            onDeleteScheduleBlock = viewModel::deleteScheduleBlock,
-                            onUpdateGoalPercent = viewModel::updateGoalPercent,
                             userAvatarModel = activeUser.avatarModel,
-                            onStartManualFocus = viewModel::startManualFocusSession,
-                            onOpenActiveFocus = viewModel::openFocusModeIfActive,
-                            onSyncChangesToCloud = viewModel::syncChangesToCloud,
-                            onCreateGoalActivity = { goalId, title, desc, status, fillHex, icon, durMins, onCreated ->
-                                viewModel.createGoalActivity(goalId, title, desc, status, fillHex, icon, durMins, onCreated)
+                            onSelectStatsDate = viewModel::selectStatsDate,
+                            onShiftStatsWeek = viewModel::shiftStatsWeek,
+                            onShiftStatsMonth = viewModel::shiftStatsMonth,
+                            onJumpStatsToToday = viewModel::jumpStatsToToday,
+                            onBackHome = { viewModel.selectTab(DashboardTab.HOME) },
+                            onOpenProfile = viewModel::openProfile,
+                            onSaveSleepRecord = viewModel::saveManualSleepRecord,
+                            onDeleteSleepRecord = viewModel::deleteSleepRecord
+                        )
+                        DashboardTab.HABITS -> GoalsMindMapScreen(
+                            uiState = uiState,
+                            userAvatarModel = activeUser.avatarModel,
+                            isDarkTheme = LocalIsDarkTheme.current,
+                            onToggleDarkTheme = LocalToggleDarkTheme.current,
+                            onCreateGoalNode = { title, parentGoalId, fillHex, icon ->
+                                viewModel.createGoalNode(title, parentGoalId, fillHex, icon)
+                            },
+                            onUpdateGoalNode = { goalId, title, fillHex, icon ->
+                                viewModel.updateGoalNode(goalId, title, fillHex, icon)
+                            },
+                            onDeleteGoalNode = viewModel::deleteGoalNode,
+                            onCreateGoalActivity = { goalId, title, desc, status, fillHex, icon, durMins ->
+                                viewModel.createGoalActivity(goalId, title, desc, status, fillHex, icon, durMins)
                             },
                             onUpdateGoalActivity = viewModel::updateGoalActivity,
-                            onScheduleGoalActivity = { act, start, end, overrideTitle, overrideFillHex, overrideIcon ->
-                                viewModel.scheduleGoalActivity(
-                                    activity = act,
-                                    startTime = start,
-                                    endTime = end,
-                                    overrideTitle = overrideTitle,
-                                    overrideFillHex = overrideFillHex,
-                                    overrideIcon = overrideIcon
-                                )
-                            }
-                        )
-                    } else {
-                        MonthlyCalendarPathScreen(
-                            uiState = uiState,
-                            listState = calendarListState,
-                            userAvatarModel = activeUser.avatarModel,
-                            onSelectDate = viewModel::openDailyPlanner,
-                            onNavigateMonth = viewModel::navigateMonth,
-                            onJumpToToday = viewModel::jumpToTodayOnCalendar,
-                            onLoadMoreForward = { viewModel.loadMoreForwardDays() },
-                            onLoadEarlierDays = { viewModel.loadEarlierDays() },
-                            onContinueBeyondNewYear = viewModel::continueBeyondNewYear,
-                            onVisibleMonthDateChanged = viewModel::updateVisibleMonthFromScroll,
-                            onOpenProfile = viewModel::openProfile
+                            onArchiveGoalActivity = viewModel::archiveGoalActivity,
+                            onQuickLog = viewModel::triggerQuickLog,
+                            onUpdateGoalPercent = viewModel::updateGoalPercent,
+                            onBackHome = { viewModel.selectTab(DashboardTab.HOME) },
+                            onOpenProfile = viewModel::openProfile,
+                            onPlayGoalActivity = viewModel::startGoalActivityFocus
                         )
                     }
-                    DashboardTab.STATS -> StatsScreen(
-                        uiState = uiState,
-                        userAvatarModel = activeUser.avatarModel,
-                        onSelectStatsDate = viewModel::selectStatsDate,
-                        onShiftStatsWeek = viewModel::shiftStatsWeek,
-                        onShiftStatsMonth = viewModel::shiftStatsMonth,
-                        onJumpStatsToToday = viewModel::jumpStatsToToday,
-                        onBackHome = { viewModel.selectTab(DashboardTab.HOME) },
-                        onOpenProfile = viewModel::openProfile
-                    )
-                    DashboardTab.HABITS -> GoalsMindMapScreen(
-                        uiState = uiState,
-                        userAvatarModel = activeUser.avatarModel,
-                        isDarkTheme = LocalIsDarkTheme.current,
-                        onToggleDarkTheme = LocalToggleDarkTheme.current,
-                        onCreateGoalNode = { title, parentGoalId, fillHex, icon ->
-                            viewModel.createGoalNode(title, parentGoalId, fillHex, icon)
-                        },
-                        onUpdateGoalNode = { goalId, title, fillHex, icon ->
-                            viewModel.updateGoalNode(goalId, title, fillHex, icon)
-                        },
-                        onDeleteGoalNode = viewModel::deleteGoalNode,
-                        onCreateGoalActivity = { goalId, title, desc, status, fillHex, icon, durMins ->
-                            viewModel.createGoalActivity(goalId, title, desc, status, fillHex, icon, durMins)
-                        },
-                        onUpdateGoalActivity = viewModel::updateGoalActivity,
-                        onArchiveGoalActivity = viewModel::archiveGoalActivity,
-                        onQuickLog = viewModel::triggerQuickLog,
-                        onUpdateGoalPercent = viewModel::updateGoalPercent,
-                        onBackHome = { viewModel.selectTab(DashboardTab.HOME) },
-                        onOpenProfile = viewModel::openProfile,
-                        onPlayGoalActivity = viewModel::startGoalActivityFocus
-                    )
                 }
             }
 
@@ -769,7 +838,8 @@ private fun AuthenticatedSketchbookShell(
             onUndoScheduleAction = viewModel::undoLastScheduleAction,
             nowSeconds = uiState.nowSeconds,
             isCurrentDay = uiState.isSelectedDateToday &&
-                (uiState.selectedDateKey.isBlank() || uiState.selectedDateKey == uiState.todayKey)
+                (uiState.selectedDateKey.isBlank() || uiState.selectedDateKey == uiState.todayKey),
+            sleepIntervals = uiState.selectedDateSleepArcs
         )
     }
 
@@ -818,7 +888,8 @@ private fun AuthenticatedSketchbookShell(
                 viewModel.finishActiveFocus()
             },
             onSelectAmbientSound = viewModel::selectAmbientSound,
-            onMinimize = viewModel::minimizeFocusScreen
+            onMinimize = viewModel::minimizeFocusScreen,
+            scheduledDateKey = focusBlock.dateKey ?: uiState.todayKey
         )
     }
 

@@ -80,7 +80,8 @@ fun ExpandedClockOverlay(
     canUndoBanner: Boolean = false,
     onUndoScheduleAction: () -> Unit = {},
     nowSeconds: Int = 0,
-    isCurrentDay: Boolean = true
+    isCurrentDay: Boolean = true,
+    sleepIntervals: List<com.example.data.sleep.SleepClockArc> = emptyList()
 ) {
     val displayConfig = buildClockDisplayConfig(
         facePeriod = expandedPeriod,
@@ -93,7 +94,8 @@ fun ExpandedClockOverlay(
         sleepBoundaryMins24 = sleepBoundaryMins24,
         nowMinutes = nowMinutes,
         nowSeconds = nowSeconds,
-        isCurrentDay = isCurrentDay
+        isCurrentDay = isCurrentDay,
+        sleepIntervals = sleepIntervals
     )
     val allWeather = amWeather + pmWeather
     val displayedWeather = displayConfig.weatherSlots

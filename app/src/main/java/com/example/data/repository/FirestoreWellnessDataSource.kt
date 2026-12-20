@@ -10,6 +10,7 @@ import com.example.data.local.GoalEntity
 import com.example.data.local.GoalNodeEntity
 import com.example.data.local.ScheduleBlockEntity
 import com.example.data.local.ScheduledActivityEntity
+import com.example.data.local.SleepRecordEntity
 import com.example.data.local.UpcomingActivityEntity
 import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
@@ -186,6 +187,24 @@ data class ScheduledActivityDoc(
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
+@Keep
+@IgnoreExtraProperties
+data class SleepRecordDoc(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val dateKey: String = "",
+    val bedtimeEpochMs: Long = 0L,
+    val wakeEpochMs: Long = 0L,
+    val durationMinutes: Int = 0,
+    val source: String = "SCREEN_INACTIVITY_FALLBACK",
+    val confidence: String = "MEDIUM",
+    val detectedAlarmEpochMs: Long? = null,
+    val userEdited: Boolean = false,
+    val updatedAtEpochMs: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
 data class RemoteSnapshotBatch<T>(
     val items: List<T>,
     val hasPendingWrites: Boolean,
@@ -201,7 +220,8 @@ data class RemoteWellnessInitialBundle(
     val goalNodes: List<GoalNodeEntity>,
     val goalActivities: List<GoalActivityEntity>,
     val scheduledActivities: List<ScheduledActivityEntity>,
-    val isFromCache: Boolean
+    val isFromCache: Boolean,
+    val sleepRecords: List<SleepRecordEntity> = emptyList()
 ) {
     val hasAnyRemoteData: Boolean
         get() = settings != null ||
@@ -211,7 +231,8 @@ data class RemoteWellnessInitialBundle(
             goals.isNotEmpty() ||
             goalNodes.isNotEmpty() ||
             goalActivities.isNotEmpty() ||
-            scheduledActivities.isNotEmpty()
+            scheduledActivities.isNotEmpty() ||
+            sleepRecords.isNotEmpty()
 }
 
 interface FirestoreWellnessDataSource {
@@ -227,6 +248,7 @@ interface FirestoreWellnessDataSource {
     fun observeGoalNodes(uid: String, ownerKey: String): Flow<RemoteSnapshotBatch<GoalNodeEntity>>
     fun observeGoalActivities(uid: String, ownerKey: String): Flow<RemoteSnapshotBatch<GoalActivityEntity>>
     fun observeScheduledActivities(uid: String, ownerKey: String): Flow<RemoteSnapshotBatch<ScheduledActivityEntity>>
+    fun observeSleepRecords(uid: String, ownerKey: String): Flow<RemoteSnapshotBatch<SleepRecordEntity>> = emptyFlow()
 
     suspend fun upsertSettings(
         uid: String,
@@ -246,6 +268,8 @@ interface FirestoreWellnessDataSource {
     suspend fun upsertGoalActivities(uid: String, activities: List<GoalActivityEntity>): Result<Unit>
     suspend fun upsertScheduledActivities(uid: String, scheduled: List<ScheduledActivityEntity>): Result<Unit>
     suspend fun deleteScheduledActivities(uid: String, ids: List<String>): Result<Unit>
+    suspend fun upsertSleepRecords(uid: String, records: List<SleepRecordEntity>): Result<Unit> = Result.success(Unit)
+    suspend fun deleteSleepRecords(uid: String, ids: List<String>): Result<Unit> = Result.success(Unit)
 }
 
 object NoOpFirestoreWellnessDataSource : FirestoreWellnessDataSource {
@@ -346,6 +370,7 @@ class FirestoreWellnessRepository(
             val goalNodesSnap = subCol(uid, COL_GOAL_NODES).get().await()
             val goalActsSnap = subCol(uid, COL_GOAL_ACTIVITIES).get().await()
             val scheduledSnap = subCol(uid, COL_SCHEDULED_ACTIVITIES).get().await()
+            val sleepSnap = subCol(uid, COL_SLEEP_RECORDS).get().await()
 
             recordKnownIds(uid, COL_SETTINGS, settingsSnap)
             recordKnownIds(uid, COL_DAY_METRICS, daySnap)
@@ -355,6 +380,7 @@ class FirestoreWellnessRepository(
             recordKnownIds(uid, COL_GOAL_NODES, goalNodesSnap)
             recordKnownIds(uid, COL_GOAL_ACTIVITIES, goalActsSnap)
             recordKnownIds(uid, COL_SCHEDULED_ACTIVITIES, scheduledSnap)
+            recordKnownIds(uid, COL_SLEEP_RECORDS, sleepSnap)
 
             val settingsDoc = settingsSnap.documents.firstOrNull { it.id == "main" }
                 ?.toObject(UserWellnessSettingsDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -369,7 +395,8 @@ class FirestoreWellnessRepository(
                 goalsSnap,
                 goalNodesSnap,
                 goalActsSnap,
-                scheduledSnap
+                scheduledSnap,
+                sleepSnap
             ).any { it.metadata.isFromCache }
 
             android.util.Log.i(
@@ -378,7 +405,7 @@ class FirestoreWellnessRepository(
                     "scheduleBlocks=${blocksSnap.size()}, upcomingActivities=${upcomingSnap.size()}, " +
                     "goals=${goalsSnap.size()}, goalNodes=${goalNodesSnap.size()}, " +
                     "goalActivities=${goalActsSnap.size()}, scheduledActivities=${scheduledSnap.size()}, " +
-                    "fromCache=$isCached"
+                    "sleepRecords=${sleepSnap.size()}, fromCache=$isCached"
             )
 
             Result.success(
@@ -391,7 +418,8 @@ class FirestoreWellnessRepository(
                     goalNodes = goalNodesSnap.documents.mapNotNull { it.toGoalNodeEntity(ownerKey) },
                     goalActivities = goalActsSnap.documents.mapNotNull { it.toGoalActivityEntity(ownerKey) },
                     scheduledActivities = scheduledSnap.documents.mapNotNull { it.toScheduledActivityEntity(ownerKey) },
-                    isFromCache = isCached
+                    isFromCache = isCached,
+                    sleepRecords = sleepSnap.documents.mapNotNull { it.toSleepRecordEntity(ownerKey) }
                 )
             )
         } catch (e: CancellationException) {
@@ -465,6 +493,9 @@ class FirestoreWellnessRepository(
 
     override fun observeScheduledActivities(uid: String, ownerKey: String): Flow<RemoteSnapshotBatch<ScheduledActivityEntity>> =
         observeSubcollection(uid, COL_SCHEDULED_ACTIVITIES) { it.toScheduledActivityEntity(ownerKey) }
+
+    override fun observeSleepRecords(uid: String, ownerKey: String): Flow<RemoteSnapshotBatch<SleepRecordEntity>> =
+        observeSubcollection(uid, COL_SLEEP_RECORDS) { it.toSleepRecordEntity(ownerKey) }
 
     override suspend fun upsertSettings(
         uid: String,
@@ -643,6 +674,29 @@ class FirestoreWellnessRepository(
 
     override suspend fun deleteScheduledActivities(uid: String, ids: List<String>): Result<Unit> =
         deleteBatchDocs(uid, COL_SCHEDULED_ACTIVITIES, ids.map(::sanitizeFirestoreDocId))
+
+    override suspend fun upsertSleepRecords(uid: String, records: List<SleepRecordEntity>): Result<Unit> {
+        if (records.isEmpty()) return Result.success(Unit)
+        val entries = records.map { r ->
+            val docId = sanitizeFirestoreDocId(r.id)
+            val fields = mutableMapOf<String, Any?>(
+                "dateKey" to normalizeDateKey(r.dateKey),
+                "bedtimeEpochMs" to r.bedtimeEpochMs.coerceAtLeast(0L),
+                "wakeEpochMs" to r.wakeEpochMs.coerceAtLeast(0L),
+                "durationMinutes" to r.durationMinutes.coerceIn(0, 1440),
+                "source" to normalizeSleepSource(r.source),
+                "confidence" to normalizeSleepConfidence(r.confidence),
+                "detectedAlarmEpochMs" to r.detectedAlarmEpochMs?.coerceAtLeast(0L),
+                "userEdited" to r.isUserEdited,
+                "updatedAtEpochMs" to r.updatedAtEpochMs.coerceAtLeast(0L)
+            )
+            docId to fields
+        }
+        return upsertBatchDocs(uid, COL_SLEEP_RECORDS, entries)
+    }
+
+    override suspend fun deleteSleepRecords(uid: String, ids: List<String>): Result<Unit> =
+        deleteBatchDocs(uid, COL_SLEEP_RECORDS, ids.map(::sanitizeFirestoreDocId))
 
     private suspend fun upsertSingleDoc(
         uid: String,
@@ -950,6 +1004,25 @@ class FirestoreWellnessRepository(
         )
     }
 
+    private fun DocumentSnapshot.toSleepRecordEntity(ownerKey: String): SleepRecordEntity? {
+        val doc = toObject(SleepRecordDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            ?: return null
+        val docId = doc.id.ifBlank { id }
+        return SleepRecordEntity(
+            id = docId,
+            dateKey = doc.dateKey,
+            bedtimeEpochMs = doc.bedtimeEpochMs,
+            wakeEpochMs = doc.wakeEpochMs,
+            durationMinutes = doc.durationMinutes,
+            source = doc.source,
+            confidence = doc.confidence,
+            detectedAlarmEpochMs = doc.detectedAlarmEpochMs,
+            isUserEdited = doc.userEdited,
+            updatedAtEpochMs = doc.updatedAtEpochMs,
+            ownerKey = ownerKey
+        )
+    }
+
     companion object {
         const val COL_SETTINGS = "settings"
         const val COL_DAY_METRICS = "dayMetrics"
@@ -959,10 +1032,19 @@ class FirestoreWellnessRepository(
         const val COL_GOAL_NODES = "goalNodes"
         const val COL_GOAL_ACTIVITIES = "goalActivities"
         const val COL_SCHEDULED_ACTIVITIES = "scheduledActivities"
+        const val COL_SLEEP_RECORDS = "sleepRecords"
 
         private val VALID_ID_REGEX = Regex("[^a-zA-Z0-9_\\-]")
         private val VALID_EXECUTION_STATUSES = setOf("SCHEDULED", "IN_PROGRESS", "COMPLETED", "MISSED")
         private val VALID_GOAL_ACTIVITY_STATUSES = setOf("ACTIVE", "NOT_STARTED", "IN_PROGRESS", "COMPLETED")
+        private val VALID_SLEEP_SOURCES = setOf(
+            "ALARM_AND_INTERACTION",
+            "SCREEN_INACTIVITY_FALLBACK",
+            "MISSED_ALARM_FALLBACK",
+            "POST_REBOOT_ESTIMATE",
+            "USER_EDITED"
+        )
+        private val VALID_SLEEP_CONFIDENCES = setOf("HIGH", "MEDIUM", "LOW")
 
         /**
          * Ensures every Firestore document ID matches security rules `^[a-zA-Z0-9_\-]+$` (1..128 chars).
@@ -1005,6 +1087,16 @@ class FirestoreWellnessRepository(
         fun normalizeGoalActivityStatus(raw: String): String {
             val upper = raw.trim().uppercase()
             return if (upper in VALID_GOAL_ACTIVITY_STATUSES) upper else "ACTIVE"
+        }
+
+        fun normalizeSleepSource(raw: String): String {
+            val upper = raw.trim().uppercase()
+            return if (upper in VALID_SLEEP_SOURCES) upper else "SCREEN_INACTIVITY_FALLBACK"
+        }
+
+        fun normalizeSleepConfidence(raw: String): String {
+            val upper = raw.trim().uppercase()
+            return if (upper in VALID_SLEEP_CONFIDENCES) upper else "MEDIUM"
         }
     }
 }

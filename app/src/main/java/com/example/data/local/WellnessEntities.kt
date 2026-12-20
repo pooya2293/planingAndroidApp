@@ -212,6 +212,7 @@ object PendingSyncEntityType {
     const val GOAL_NODE = "GOAL_NODE"
     const val GOAL_ACTIVITY = "GOAL_ACTIVITY"
     const val SCHEDULED_ACTIVITY = "SCHEDULED_ACTIVITY"
+    const val SLEEP_RECORD = "SLEEP_RECORD"
 }
 
 object PendingSyncOperation {
@@ -231,5 +232,27 @@ data class PendingSyncChangeEntity(
     val operation: String,
     val updatedAtMillis: Long,
     val lastError: String? = null
+)
+
+@Entity(
+    tableName = "sleep_records",
+    primaryKeys = ["ownerKey", "id"],
+    indices = [
+        Index(value = ["ownerKey"]),
+        Index(value = ["ownerKey", "dateKey"])
+    ]
+)
+data class SleepRecordEntity(
+    val id: String,
+    val dateKey: String,
+    val bedtimeEpochMs: Long,
+    val wakeEpochMs: Long,
+    val durationMinutes: Int,
+    val source: String,
+    val confidence: String,
+    val detectedAlarmEpochMs: Long? = null,
+    val isUserEdited: Boolean = false,
+    val updatedAtEpochMs: Long = 0L,
+    val ownerKey: String = "default"
 )
 

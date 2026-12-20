@@ -21,15 +21,17 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         LegacyMigrationStateEntity::class,
         LocalAccountEntity::class,
         AuthSessionEntity::class,
-        PendingSyncChangeEntity::class
+        PendingSyncChangeEntity::class,
+        SleepRecordEntity::class
     ],
-    version = 10,
+    version = 11,
     exportSchema = false
 )
 abstract class WellnessDatabase : RoomDatabase() {
     abstract fun wellnessDao(): WellnessDao
     abstract fun goalTreeDao(): GoalTreeDao
     abstract fun syncOutboxDao(): SyncOutboxDao
+    abstract fun sleepRecordDao(): SleepRecordDao
 
     companion object {
         @Volatile
@@ -591,6 +593,35 @@ abstract class WellnessDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_10_11 = object : Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `sleep_records` (
+                        `id` TEXT NOT NULL,
+                        `dateKey` TEXT NOT NULL,
+                        `bedtimeEpochMs` INTEGER NOT NULL,
+                        `wakeEpochMs` INTEGER NOT NULL,
+                        `durationMinutes` INTEGER NOT NULL,
+                        `source` TEXT NOT NULL,
+                        `confidence` TEXT NOT NULL,
+                        `detectedAlarmEpochMs` INTEGER,
+                        `isUserEdited` INTEGER NOT NULL DEFAULT 0,
+                        `updatedAtEpochMs` INTEGER NOT NULL DEFAULT 0,
+                        `ownerKey` TEXT NOT NULL,
+                        PRIMARY KEY(`ownerKey`, `id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_sleep_records_ownerKey` ON `sleep_records` (`ownerKey`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_sleep_records_ownerKey_dateKey` ON `sleep_records` (`ownerKey`, `dateKey`)"
+                )
+            }
+        }
+
         fun getInstance(context: Context): WellnessDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -607,7 +638,8 @@ abstract class WellnessDatabase : RoomDatabase() {
                         MIGRATION_6_7,
                         MIGRATION_7_8,
                         MIGRATION_8_9,
-                        MIGRATION_9_10
+                        MIGRATION_9_10,
+                        MIGRATION_10_11
                     )
                     .build().also { INSTANCE = it }
             }

@@ -246,6 +246,7 @@ fun HomeDashboardScreen(
                     }
                 },
                 isCurrentDay = isViewingCurrentDay,
+                sleepIntervals = uiState.selectedDateSleepArcs,
                 modifier = Modifier.fillMaxWidth()
             )
 

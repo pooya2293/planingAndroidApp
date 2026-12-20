@@ -521,13 +521,17 @@ class SchedulingDecisionAndStreakTest {
                     )
                 }
                 if (showFocus) {
+                    val focusNowEpochMs = java.time.LocalDateTime.of(2026, 12, 13, 7, 13, 11)
+                        .atZone(java.time.ZoneId.systemDefault())
+                        .toInstant()
+                        .toEpochMilli()
                     FocusModeScreen(
                         block = sampleBlock,
                         nowHours24 = 7,
                         nowMinutes = 13,
                         nowSeconds = 11,
                         nowMins24 = 7 * 60 + 13,
-                        nowEpochMillis = 1_000_000L + 1_691_000L,
+                        nowEpochMillis = focusNowEpochMs,
                         amBlocks = listOf(sampleBlock),
                         pmBlocks = emptyList(),
                         amWeather = emptyList(),
@@ -543,7 +547,8 @@ class SchedulingDecisionAndStreakTest {
                             )
                         },
                         onSelectAmbientSound = { selectedSound = it },
-                        onMinimize = { showFocus = false }
+                        onMinimize = { showFocus = false },
+                        scheduledDateKey = "2026-12-13"
                     )
                 }
                 endPromptState?.let { ep ->

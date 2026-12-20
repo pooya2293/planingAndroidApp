@@ -161,9 +161,9 @@ fun GoalsMindMapScreen(
     BackHandler(onBack = onBackHome)
 
     var interactionMode by rememberSaveable { mutableStateOf(GoalTreeInteractionMode.EDIT) }
-    var zoom by remember { mutableFloatStateOf(DEFAULT_GOALS_ZOOM) }
-    var panX by remember { mutableFloatStateOf(0f) }
-    var panY by remember { mutableFloatStateOf(0f) }
+    var zoom by rememberSaveable { mutableFloatStateOf(DEFAULT_GOALS_ZOOM) }
+    var panX by rememberSaveable { mutableFloatStateOf(0f) }
+    var panY by rememberSaveable { mutableFloatStateOf(0f) }
 
     var showRootLimitNotice by remember { mutableStateOf(false) }
     var showCreateRootGoalDialog by remember { mutableStateOf(false) }

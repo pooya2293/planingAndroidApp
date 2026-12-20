@@ -91,6 +91,8 @@ fun StatsScreen(
     onJumpStatsToToday: () -> Unit = {},
     onBackHome: () -> Unit,
     onOpenProfile: () -> Unit = onBackHome,
+    onSaveSleepRecord: (dateKey: String, bedtimeEpochMs: Long, wakeEpochMs: Long) -> Unit = { _, _, _ -> },
+    onDeleteSleepRecord: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBackHome)
@@ -435,6 +437,20 @@ fun StatsScreen(
                     }
                 }
             }
+
+            // 4. Dedicated Sleep Report (strictly separated from Activity/Goal analytics)
+            SleepReportSection(
+                period = reportPeriod,
+                selectedDate = selectedDate,
+                today = today,
+                weekDates = weekDays.map { it.date },
+                monthDates = monthDates,
+                periodLabel = if (reportPeriod == StatsReportPeriod.MONTHLY) monthRangeLabel else weekRangeLabel,
+                sleepRecords = uiState.sleepRecords,
+                onSelectDate = onSelectStatsDate,
+                onSaveSleepRecord = onSaveSleepRecord,
+                onDeleteSleepRecord = onDeleteSleepRecord
+            )
 
             Spacer(modifier = Modifier.height(12.dp))
         }

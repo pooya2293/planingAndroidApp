@@ -138,7 +138,9 @@ data class WellnessUiState(
     val activityEditorMode: ActivityEditorMode? = null,
     val statsSelectedDateKey: String = LocalDate.now().toString(),
     val statsBlocksByDate: Map<String, List<ScheduleBlock>> = emptyMap(),
-    val statsActivitiesByDate: Map<String, List<UpcomingActivity>> = emptyMap()
+    val statsActivitiesByDate: Map<String, List<UpcomingActivity>> = emptyMap(),
+    val sleepRecords: List<com.example.data.sleep.SleepRecord> = emptyList(),
+    val selectedDateSleepArcs: List<com.example.data.sleep.SleepClockArc> = emptyList()
 )
 
 sealed interface ActivityEditorMode {
@@ -152,7 +154,8 @@ class WellnessViewModel(
     private val aiRepository: AiCoachRepository,
     private val initialToday: LocalDate = LocalDate.now(),
     private val enableClockTicker: Boolean = true,
-    private val promptBridge: SchedulePromptBridge = NoOpSchedulePromptBridge
+    private val promptBridge: SchedulePromptBridge = NoOpSchedulePromptBridge,
+    private val weatherRepository: com.example.data.weather.WeatherRepository? = null
 ) : ViewModel() {
 
     private data class CalendarWindowState(
@@ -390,13 +393,37 @@ class WellnessViewModel(
         )
     }
 
+    private data class MetaStatsAndWeatherBundle(
+        val meta: MetaAndStatsBundle,
+        val weather: com.example.data.weather.WeatherState,
+        val sleepRecords: List<com.example.data.sleep.SleepRecord>
+    )
+
+    private val weatherStateSource: Flow<com.example.data.weather.WeatherState> =
+        weatherRepository?.weatherStateFlow ?: flowOf(com.example.data.weather.WeatherState())
+
+    private val metaStatsAndWeatherFlow: Flow<MetaStatsAndWeatherBundle> = combine(
+        metaAndStatsFlow,
+        weatherStateSource,
+        repository.observeSleepRecords()
+    ) { meta, weather, sleepRecords ->
+        MetaStatsAndWeatherBundle(
+            meta = meta,
+            weather = weather,
+            sleepRecords = sleepRecords
+        )
+    }
+
     val uiState: StateFlow<WellnessUiState> = combine(
         uiCoreFlow,
         aiStateFlow,
         liveBundleFlow,
         goalTreeFlow,
-        metaAndStatsFlow
-    ) { core, ai, bundle, goalTree, meta ->
+        metaStatsAndWeatherFlow
+    ) { core, ai, bundle, goalTree, metaAndWeather ->
+        val meta = metaAndWeather.meta
+        val weatherState = metaAndWeather.weather
+        val sleepRecords = metaAndWeather.sleepRecords
         val hasUnclaimedLegacyData = meta.hasUnclaimedLegacyData
         val manualSyncState = meta.manualSyncState
         val dateData = core.dateData
@@ -431,11 +458,14 @@ class WellnessViewModel(
         } else savedPm
 
         val sleepResolution = NighttimeSleepResolver.resolve(activeAm + activePm)
+        val resolvedLocationName = weatherState.locationLabel
+            ?: if (weatherRepository != null) "Current Location" else dateData.metrics.locationName
         val syncedMetrics = dateData.metrics.copy(
             streakDays = bundle.streakResult.streakDays,
             todayCompletedQualifyingCount = bundle.streakResult.todayCompletedCount,
             weeklyHolidays = bundle.holidays,
-            bedtimeMins = sleepResolution.pmScheduleWallMins
+            bedtimeMins = sleepResolution.pmScheduleWallMins,
+            locationName = resolvedLocationName
         )
 
         val decision = bundle.decisionState
@@ -487,8 +517,10 @@ class WellnessViewModel(
             scheduledActivities = goalTree.scheduled,
             activeQuickLogs = dateData.quickLogs,
             extraHabitCounts = dateData.extraHabits,
-            amWeather = repository.weatherForPeriod(ClockPeriod.AM),
-            pmWeather = repository.weatherForPeriod(ClockPeriod.PM),
+            amWeather = weatherRepository?.let { weatherState.slotsFor(dateData.dateKey, ClockPeriod.AM) }
+                ?: repository.weatherForPeriod(ClockPeriod.AM),
+            pmWeather = weatherRepository?.let { weatherState.slotsFor(dateData.dateKey, ClockPeriod.PM) }
+                ?: repository.weatherForPeriod(ClockPeriod.PM),
             isAiDrawerOpen = ai.isOpen,
             isAiLoading = ai.isLoading,
             chatMessages = ai.messages,
@@ -504,7 +536,12 @@ class WellnessViewModel(
             activityEditorMode = inter.activityEditorMode,
             statsSelectedDateKey = meta.statsSelectedDate.toString(),
             statsBlocksByDate = meta.blocksByDate,
-            statsActivitiesByDate = meta.activitiesByDate
+            statsActivitiesByDate = meta.activitiesByDate,
+            sleepRecords = sleepRecords,
+            selectedDateSleepArcs = com.example.data.sleep.computeSleepArcsForDate(
+                records = sleepRecords,
+                dateKey = dateData.dateKey
+            )
         )
     }.stateIn(
         scope = viewModelScope,
@@ -532,6 +569,32 @@ class WellnessViewModel(
     override fun onCleared() {
         repository.stopRealtimeSync()
         super.onCleared()
+    }
+
+    fun onSleepRecordDetected(record: com.example.data.sleep.SleepRecord) {
+        viewModelScope.launch {
+            repository.saveDetectedSleepRecord(record)
+        }
+    }
+
+    fun saveManualSleepRecord(
+        dateKey: String,
+        bedtimeEpochMs: Long,
+        wakeEpochMs: Long
+    ) {
+        viewModelScope.launch {
+            repository.saveManualSleepRecord(
+                dateKey = dateKey,
+                bedtimeEpochMs = bedtimeEpochMs,
+                wakeEpochMs = wakeEpochMs
+            )
+        }
+    }
+
+    fun deleteSleepRecord(recordId: String) {
+        viewModelScope.launch {
+            repository.deleteSleepRecord(recordId)
+        }
     }
 
     fun importLegacyDefaultData() {
@@ -769,10 +832,13 @@ class WellnessViewModel(
     // ---- Navigation (3 bottom tabs + Daily Planner + Profile overlay) ----
 
     fun selectTab(tab: DashboardTab) {
-        interactionFlow.value = interactionFlow.value.copy(
+        val cur = interactionFlow.value
+        if (cur.tab == tab && !cur.isProfileOpen && cur.activityEditorMode == null) {
+            return
+        }
+        interactionFlow.value = cur.copy(
             tab = tab,
             isProfileOpen = false,
-            isDailyPlannerOpen = false,
             selectedBlockId = null,
             selectedBlockPeriod = null,
             previewBlocks = null,
@@ -796,6 +862,17 @@ class WellnessViewModel(
             pendingDropConflict = null,
             activityEditorMode = null
         )
+        refreshWeather(targetDate = date)
+    }
+
+    fun refreshWeather(
+        targetDate: LocalDate = runCatching { LocalDate.parse(selectedDateFlow.value) }.getOrDefault(todayDateFlow.value),
+        force: Boolean = false
+    ) {
+        val repo = weatherRepository ?: return
+        viewModelScope.launch {
+            repo.refreshIfNeeded(targetDate = targetDate, force = force)
+        }
     }
 
     fun backToCalendar() {
@@ -2314,14 +2391,16 @@ class WellnessViewModel(
         fun factory(
             repository: WellnessRepository,
             aiRepository: AiCoachRepository,
-            promptBridge: SchedulePromptBridge = NoOpSchedulePromptBridge
+            promptBridge: SchedulePromptBridge = NoOpSchedulePromptBridge,
+            weatherRepository: com.example.data.weather.WeatherRepository? = null
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
                 return WellnessViewModel(
                     repository = repository,
                     aiRepository = aiRepository,
-                    promptBridge = promptBridge
+                    promptBridge = promptBridge,
+                    weatherRepository = weatherRepository
                 ) as T
             }
         }
