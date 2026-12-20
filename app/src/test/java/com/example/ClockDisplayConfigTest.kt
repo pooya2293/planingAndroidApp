@@ -226,4 +226,40 @@ class ClockDisplayConfigTest {
             )
         )
     }
+
+    @Test
+    fun nonCurrentDay_neverShowsClockHands_acrossAllTimeWindowsAndFaces() {
+        val sampleTimes = listOf(
+            Triple(0, 0, 0),
+            Triple(3, 15, 0),
+            Triple(5, 59, 59),
+            Triple(6, 0, 0),
+            Triple(9, 30, 0),
+            Triple(12, 0, 0),
+            Triple(12, 0, 1),
+            Triple(15, 45, 0),
+            Triple(21, 10, 0),
+            Triple(23, 59, 59)
+        )
+        sampleTimes.forEach { (h, m, s) ->
+            ClockPeriod.entries.forEach { period ->
+                val pastConfig = buildClockDisplayConfig(
+                    facePeriod = period,
+                    nowHours24 = h,
+                    nowMins24 = h * 60 + m,
+                    amBlocks = amBlocks,
+                    pmBlocks = pmBlocks,
+                    amWeather = amWeather,
+                    pmWeather = pmWeather,
+                    nowMinutes = m,
+                    nowSeconds = s,
+                    isCurrentDay = false
+                )
+                assertFalse(
+                    "Past day on $period face at $h:$m:$s must never show clock hands",
+                    pastConfig.showHands
+                )
+            }
+        }
+    }
 }

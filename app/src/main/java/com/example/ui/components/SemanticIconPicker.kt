@@ -43,12 +43,50 @@ import com.example.ui.theme.SoftBorderBlue
 import com.example.ui.theme.SurfaceContainer
 import com.example.ui.theme.SurfaceLow
 
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+
 /**
  * Shared repository holder so in-memory catalog, search results, and vector caches
- * are reused across modals and forms.
+ * are reused across modals and forms. Also owns a non-disposable IO scope so selected
+ * custom icon vectors finish caching even after the picker dialog closes.
  */
 object SharedIconSearchProvider {
     val repository: IconSearchRepository by lazy { IconSearchRepository() }
+    private val backgroundScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    fun ensureAndPinVector(
+        fullIconId: String,
+        targetRepository: IconSearchRepository = repository
+    ) {
+        val cleanId = fullIconId.removePrefix("iconify:").trim()
+        if (!cleanId.contains(':') || cleanId.contains(' ')) return
+        com.example.icons.IconVectorCache.pin(cleanId)
+        if (com.example.icons.IconVectorCache.contains(cleanId)) return
+        backgroundScope.launch {
+            runCatching { targetRepository.ensureVectorCached(cleanId, pin = true) }
+        }
+    }
+
+    fun hydrateMissingVectors(
+        iconKeys: Collection<String>,
+        targetRepository: IconSearchRepository = repository
+    ) {
+        val iconifyIds = iconKeys
+            .filter { it.startsWith(BlockIcon.ICONIFY_PREFIX) || (it.contains(':') && !it.contains(' ')) }
+            .map { it.removePrefix(BlockIcon.ICONIFY_PREFIX).trim() }
+            .filter { it.contains(':') && !it.contains(' ') }
+            .distinct()
+        if (iconifyIds.isEmpty()) return
+        iconifyIds.forEach { com.example.icons.IconVectorCache.pin(it) }
+        val missing = iconifyIds.filter { !com.example.icons.IconVectorCache.contains(it) }
+        if (missing.isEmpty()) return
+        backgroundScope.launch {
+            runCatching { targetRepository.hydrateMissingVectors(missing, pin = true) }
+        }
+    }
 }
 
 /**

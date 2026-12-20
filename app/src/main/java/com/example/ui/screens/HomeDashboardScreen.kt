@@ -210,6 +210,9 @@ fun HomeDashboardScreen(
                 onEditHabit = { kind -> activeDialog = ActiveMetricDialog.Habit(kind) }
             )
 
+            val isViewingCurrentDay = uiState.isSelectedDateToday &&
+                (uiState.selectedDateKey.isBlank() || uiState.selectedDateKey == uiState.todayKey)
+
             // Centered Hero Analog Coin Clock with minimal bottom-right rotation button
             HeroCoinClockSection(
                 isPmSide = uiState.isPmCoinSide,
@@ -242,6 +245,7 @@ fun HomeDashboardScreen(
                         showManualFocusDialog = true
                     }
                 },
+                isCurrentDay = isViewingCurrentDay,
                 modifier = Modifier.fillMaxWidth()
             )
 

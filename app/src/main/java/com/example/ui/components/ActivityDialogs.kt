@@ -323,7 +323,7 @@ private fun ScheduleEditorModal(
     var selectedColor by remember(headerTitle, initialColor) { mutableLongStateOf(initialColor) }
     var selectedIcon by remember(headerTitle, initialIcon) { mutableStateOf(initialIcon) }
 
-    LaunchedEffect(pickedGoalActivity?.id) {
+    LaunchedEffect(pickedGoalActivity) {
         val gAct = pickedGoalActivity ?: return@LaunchedEffect
         title = gAct.title
         selectedColor = gAct.fillHex
@@ -908,7 +908,8 @@ internal fun AllActivitiesDialog(
     onDeleteBlock: (ScheduleBlock) -> Unit,
     onDismiss: () -> Unit,
     onOpenGoalBag: (() -> Unit)? = null,
-    onOpenCreateActivity: (() -> Unit)? = null
+    onOpenCreateActivity: (() -> Unit)? = null,
+    goalNodes: List<GoalNode> = emptyList()
 ) {
     var showInlineAdd by remember { mutableStateOf(false) }
     val sortedBlocks = remember(blocks) { blocks.sortedBy { it.startMins } }
@@ -1005,6 +1006,7 @@ internal fun AllActivitiesDialog(
                         ActivityRowItem(
                             activity = act,
                             allScheduleBlocks = blocks,
+                            goalNodes = goalNodes,
                             onToggle = { onToggle(act) },
                             onEdit = { onEditActivity(act) },
                             onDelete = { onDeleteActivity(act) }

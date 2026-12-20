@@ -33,6 +33,7 @@ import com.example.data.repository.UserWellnessSettingsDoc
 import com.example.data.repository.WellnessRepository
 import com.example.ui.components.CloudSyncBannerButton
 import com.example.ui.theme.SketchbookTheme
+import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
@@ -40,6 +41,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -397,11 +399,117 @@ class ManualCloudSyncTest {
         context.deleteDatabase(dbName)
     }
 
+    @Test
+    fun automaticSync_staysHiddenDuringNormalAndTransientSync_andShowsOnlyWhenManualActionRequired() = runTest {
+        val uid = "uid-auto-hidden"
+        val ownerKey = "google:$uid"
+        val dateKey = "2026-12-18"
+        val remote = StatefulFakeFirestoreDataSource(activeUid = uid)
+
+        val repo = WellnessRepository(
+            dao = db.wellnessDao(),
+            goalDao = db.goalTreeDao(),
+            syncOutboxDao = db.syncOutboxDao(),
+            todayKey = dateKey,
+            ownerKey = ownerKey,
+            firebaseUid = uid,
+            remoteDataSource = remote
+        )
+        repo.ensureSeeded(dateKey)
+
+        // Record every state emitted during automatic background sync operations.
+        val observedVisibleStates = mutableListOf<ManualSyncUiState>()
+        val observerJob = backgroundScope.launch {
+            repo.manualSyncUiStateFlow.collect { state ->
+                if (state.isVisible) {
+                    observedVisibleStates += state
+                }
+            }
+        }
+
+        // 1. Slow/in-flight online write never flashes the sync indicator.
+        // Subscribe directly and allow Room IO emissions without triggering runTest's
+        // auto-advance on the coordinator's withTimeout(8_000L) coroutine.
+        val writeEntered = CompletableDeferred<Unit>()
+        val writeGate = CompletableDeferred<Unit>()
+        remote.writeEntered = writeEntered
+        remote.writeGate = writeGate
+
+        val updateJob = async(kotlinx.coroutines.Dispatchers.IO) { repo.updateWater(dateKey, 1.0f) }
+        writeEntered.await()
+        val inFlightRow = db.syncOutboxDao().getPendingChangesOnce(ownerKey)
+        assertTrue("Expected in-flight row in outbox", inFlightRow.isNotEmpty())
+        assertTrue("Expected in-flight row to have no error yet", inFlightRow.all { it.lastError.isNullOrBlank() })
+        writeGate.complete(Unit)
+        updateJob.await()
+        remote.writeEntered = null
+        remote.writeGate = null
+        val afterOnlineState = repo.manualSyncUiStateFlow.first()
+        assertFalse("Expected hidden state after online sync, got: $afterOnlineState", afterOnlineState.isVisible)
+
+        // 2. Transient Firestore ABORTED error retries silently without showing the indicator.
+        remote.transientFailuresRemaining = 1
+        remote.transientFailure = FirebaseFirestoreException(
+            "Temporary contention",
+            FirebaseFirestoreException.Code.ABORTED
+        )
+        repo.updateWater(dateKey, 1.25f)
+        assertEquals(0, remote.transientFailuresRemaining)
+        assertEquals(1.25f, remote.dayMetrics[dateKey]?.waterLiters)
+        assertTrue(
+            "Expected sync indicator to stay hidden during normal and transient auto sync, got: $observedVisibleStates",
+            observedVisibleStates.isEmpty()
+        )
+        observerJob.cancel()
+
+        // 3. Offline write fails -> indicator appears and requires manual sync.
+        remote.failNextWritesWith = IOException("Simulated offline")
+        val goalRes = repo.createGoalNode("Offline Goal", null, 0xFF5C8CE8L, BlockIcon.BOOK)
+        val goalId = (goalRes as com.example.data.repository.GoalMutationResult.Success).id
+        val failedState = repo.manualSyncUiStateFlow.first()
+        assertTrue(failedState.isVisible)
+        assertTrue(failedState.requiresManualSync)
+        assertTrue(failedState.pendingCount >= 1)
+
+        // 4. Re-editing the failed item while offline must keep the indicator steadily visible (no flicker off).
+        val editObservedHidden = mutableListOf<ManualSyncUiState>()
+        val editObserverJob = backgroundScope.launch {
+            repo.manualSyncUiStateFlow.collect { state ->
+                if (!state.isVisible) editObservedHidden += state
+            }
+        }
+        repo.updateGoalNode(goalId, "Offline Goal Edited", 0xFF5C8CE8L, BlockIcon.CODE)
+        delay(20)
+        assertTrue("Indicator must not flicker hidden during re-edit of failed item", editObservedHidden.isEmpty())
+        editObserverJob.cancel()
+
+        // 5. Reconnecting and updating a *different* item leaves the failed goal requiring manual sync.
+        remote.failNextWritesWith = null
+        repo.updateWater(dateKey, 2.0f)
+        val stillDirty = repo.manualSyncUiStateFlow.first()
+        assertTrue(stillDirty.isVisible)
+        assertTrue(stillDirty.requiresManualSync)
+
+        // 6. Manual sync resolves remaining failed change and hides cleanly when success clears.
+        val manualRes = repo.syncPendingChangesNow()
+        assertTrue(manualRes.isSuccess)
+        assertEquals("Offline Goal Edited", remote.goalNodes[goalId]?.title)
+        repo.clearManualSyncSuccess()
+        val afterClear = repo.manualSyncUiStateFlow.first()
+        assertFalse(afterClear.isVisible)
+        assertFalse(afterClear.requiresManualSync)
+        assertEquals(0, afterClear.pendingCount)
+    }
+
     private class StatefulFakeFirestoreDataSource(
         private val activeUid: String
     ) : FirestoreWellnessDataSource {
         override val isEnabled: Boolean = true
         var failNextWritesWith: Throwable? = null
+        var transientFailure: Throwable? = null
+        var transientFailuresRemaining: Int = 0
+        var writeEntered: CompletableDeferred<Unit>? = null
+        var writeGate: CompletableDeferred<Unit>? = null
         var forceCacheOnlyInitialBundle: Boolean = false
         var fetchBundleEntered: CompletableDeferred<Unit>? = null
         var fetchBundleGate: CompletableDeferred<Unit>? = null
@@ -451,7 +559,15 @@ class ManualCloudSyncTest {
         override fun observeGoalActivities(uid: String, ownerKey: String): Flow<RemoteSnapshotBatch<GoalActivityEntity>> = emptyFlow()
         override fun observeScheduledActivities(uid: String, ownerKey: String): Flow<RemoteSnapshotBatch<ScheduledActivityEntity>> = emptyFlow()
 
-        private fun checkWrite(): Result<Unit>? = failNextWritesWith?.let { Result.failure(it) }
+        private suspend fun checkWrite(): Result<Unit>? {
+            writeEntered?.complete(Unit)
+            writeGate?.await()
+            if (transientFailuresRemaining > 0 && transientFailure != null) {
+                transientFailuresRemaining -= 1
+                return Result.failure(transientFailure!!)
+            }
+            return failNextWritesWith?.let { Result.failure(it) }
+        }
 
         override suspend fun upsertSettings(
             uid: String,

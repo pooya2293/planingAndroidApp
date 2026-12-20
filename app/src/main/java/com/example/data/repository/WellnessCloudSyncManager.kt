@@ -62,8 +62,16 @@ internal class WellnessCloudSyncManager(
     fun observeManualSyncUiState(): Flow<ManualSyncUiState> =
         outboxCoordinator.observeManualSyncUiState()
 
-    suspend fun syncPendingChangesNow(): Result<Unit> =
-        outboxCoordinator.syncPendingChangesNow()
+    suspend fun syncPendingChangesNow(showUiProgress: Boolean = true): Result<Unit> =
+        outboxCoordinator.syncPendingChangesNow(showUiProgress = showUiProgress)
+
+    suspend fun enqueuePendingChanges(
+        entityType: String,
+        entityIds: List<String>,
+        operation: String
+    ) {
+        outboxCoordinator.enqueuePendingChanges(entityType, entityIds, operation)
+    }
 
     fun clearManualSyncSuccess() {
         outboxCoordinator.clearJustSyncedSuccess()
@@ -196,6 +204,10 @@ internal class WellnessCloudSyncManager(
                     defaultGoalTreeSeededOverride = true,
                     defaultScheduleSeededOverride = bundle.settings?.defaultScheduleSeeded ?: true
                 )
+            }
+
+            if (outboxCoordinator.hasPendingChanges()) {
+                outboxCoordinator.syncPendingChangesNow(showUiProgress = false)
             }
 
             return

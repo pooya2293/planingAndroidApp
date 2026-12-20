@@ -607,6 +607,14 @@ fun SketchCoinIcon(size: Dp = 16.dp) {
 @Composable
 fun SketchBlockIconView(icon: BlockIcon, size: Dp = 24.dp, tint: Color = InkNavy) {
     val cacheRev = com.example.icons.IconVectorCache.revision.intValue
+    val iconifyId = icon.iconifyId
+    if (iconifyId != null) {
+        androidx.compose.runtime.LaunchedEffect(iconifyId) {
+            if (!com.example.icons.IconVectorCache.contains(iconifyId)) {
+                SharedIconSearchProvider.ensureAndPinVector(iconifyId)
+            }
+        }
+    }
     Canvas(modifier = Modifier.size(size)) {
         @Suppress("UNUSED_EXPRESSION")
         cacheRev

@@ -1,11 +1,23 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -35,6 +47,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Remove
@@ -49,14 +62,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
@@ -102,6 +118,7 @@ import com.example.ui.theme.InkNavy
 import com.example.ui.theme.LocalIsDarkTheme
 import com.example.ui.theme.LocalToggleDarkTheme
 import com.example.ui.theme.OnInkNavy
+import com.example.ui.theme.OnlineGreen
 import com.example.ui.theme.PastelPeriwinkle
 import com.example.ui.theme.SoftBorderBlue
 import com.example.ui.theme.SurfaceLow
@@ -116,6 +133,11 @@ import kotlin.math.roundToInt
 private const val DEFAULT_GOALS_ZOOM = 0.68f
 private const val MIN_GOALS_ZOOM = 0.25f
 private const val MAX_GOALS_ZOOM = 1.60f
+
+enum class GoalTreeInteractionMode {
+    EDIT,
+    PLAY
+}
 
 @Composable
 fun GoalsMindMapScreen(
@@ -133,10 +155,12 @@ fun GoalsMindMapScreen(
     onUpdateGoalPercent: (GoalItem, Int) -> Unit,
     onBackHome: () -> Unit,
     onOpenProfile: () -> Unit,
+    onPlayGoalActivity: (GoalActivity) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBackHome)
 
+    var interactionMode by rememberSaveable { mutableStateOf(GoalTreeInteractionMode.EDIT) }
     var zoom by remember { mutableFloatStateOf(DEFAULT_GOALS_ZOOM) }
     var panX by remember { mutableFloatStateOf(0f) }
     var panY by remember { mutableFloatStateOf(0f) }
@@ -308,11 +332,18 @@ fun GoalsMindMapScreen(
                     }
                 }
 
-                // Center User Profile Picture
+                // Center User Profile Picture with relocated glowing Level 1 (+) button
                 CenterProfileAvatarNode(
                     avatarModel = userAvatarModel,
-                    onClick = onOpenProfile,
-                    modifier = Modifier.testTag("goals_center_profile")
+                    isDarkTheme = isDarkTheme,
+                    onClickProfile = onOpenProfile,
+                    onClickAddRoot = {
+                        if (rootNodes.size >= WellnessRepository.MAX_MAIN_GOALS) {
+                            showRootLimitNotice = true
+                        } else {
+                            showCreateRootGoalDialog = true
+                        }
+                    }
                 )
 
                 // Goal Nodes (Level 1, 2, 3) — aligned so icon circle centers sit on exact (xDp, yDp)
@@ -332,13 +363,19 @@ fun GoalsMindMapScreen(
                     )
                 }
 
-                // Detached Activity Callout Badges (e.g., "▶ Anki 20m", "▶ Portfolio")
+                // Detached Activity Callout Badges (Edit Mode: Pencil -> Edit, Play Mode: Activity Icon -> Focus Mode)
                 activityBadges.forEach { badge ->
                     val xPx = with(density) { badge.xDp.dp.toPx() }.roundToInt()
                     val yPx = with(density) { badge.yDp.dp.toPx() }.roundToInt()
                     DetachedActivityPillBadge(
                         activity = badge.activity,
-                        onClick = { editingGoalActivity = badge.activity },
+                        interactionMode = interactionMode,
+                        onClick = {
+                            when (interactionMode) {
+                                GoalTreeInteractionMode.EDIT -> editingGoalActivity = badge.activity
+                                GoalTreeInteractionMode.PLAY -> onPlayGoalActivity(badge.activity)
+                            }
+                        },
                         modifier = Modifier.offset { IntOffset(xPx, yPx) }
                     )
                 }
@@ -440,18 +477,18 @@ fun GoalsMindMapScreen(
                 }
             }
 
-            TopCircleFloatingButton(
-                icon = Icons.Rounded.Add,
-                contentDescription = "Add main goal",
-                tag = "goals_add_root_button",
-                modifier = Modifier.align(Alignment.CenterEnd),
-                onClick = {
-                    if (rootNodes.size >= WellnessRepository.MAX_MAIN_GOALS) {
-                        showRootLimitNotice = true
+            GoalInteractionModeToggleButton(
+                mode = interactionMode,
+                isDarkTheme = isDarkTheme,
+                tag = "goals_mode_toggle_button",
+                onToggle = {
+                    interactionMode = if (interactionMode == GoalTreeInteractionMode.EDIT) {
+                        GoalTreeInteractionMode.PLAY
                     } else {
-                        showCreateRootGoalDialog = true
+                        GoalTreeInteractionMode.EDIT
                     }
-                }
+                },
+                modifier = Modifier.align(Alignment.CenterEnd)
             )
         }
 
@@ -823,50 +860,236 @@ private fun TopCircleFloatingButton(
 }
 
 @Composable
-private fun CenterProfileAvatarNode(
-    avatarModel: String?,
-    onClick: () -> Unit,
+private fun GoalInteractionModeToggleButton(
+    mode: GoalTreeInteractionMode,
+    isDarkTheme: Boolean,
+    tag: String,
+    onToggle: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val isPlayMode = mode == GoalTreeInteractionMode.PLAY
+    val containerColor by animateColorAsState(
+        targetValue = when {
+            isPlayMode && isDarkTheme -> Color(0xFF23376B)
+            isPlayMode -> ToggleActiveThumbNavy
+            else -> CardWhite.copy(alpha = 0.96f)
+        },
+        animationSpec = tween(durationMillis = 220),
+        label = "goal_mode_toggle_bg"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (isPlayMode) {
+            OnlineGreen.copy(alpha = 0.72f)
+        } else {
+            SoftBorderBlue.copy(alpha = 0.75f)
+        },
+        animationSpec = tween(durationMillis = 220),
+        label = "goal_mode_toggle_border"
+    )
+    val iconTint by animateColorAsState(
+        targetValue = if (isPlayMode) {
+            Color(0xFF66E299)
+        } else {
+            InkNavy
+        },
+        animationSpec = tween(durationMillis = 200),
+        label = "goal_mode_toggle_tint"
+    )
+    val haloAlpha by animateFloatAsState(
+        targetValue = if (isPlayMode) (if (isDarkTheme) 0.30f else 0.22f) else 0f,
+        animationSpec = tween(durationMillis = 240),
+        label = "goal_mode_toggle_halo"
+    )
+
     Box(
         modifier = modifier
-            .size(96.dp)
-            .clip(CircleShape)
-            .background(CardWhite.copy(alpha = 0.45f))
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center
-    ) {
-        Surface(
-            modifier = Modifier.size(82.dp),
-            shape = CircleShape,
-            color = CardWhite,
-            border = BorderStroke(3.dp, CardWhite),
-            shadowElevation = 8.dp
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                if (!avatarModel.isNullOrBlank()) {
-                    SubcomposeAsyncImage(
-                        model = avatarModel,
-                        contentDescription = "Your profile",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                        error = {
-                            Icon(
-                                imageVector = Icons.Rounded.Person,
-                                contentDescription = "Profile avatar",
-                                tint = InkNavy,
-                                modifier = Modifier.size(40.dp)
-                            )
-                        }
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Rounded.Person,
-                        contentDescription = "Your profile",
-                        tint = InkNavy,
-                        modifier = Modifier.size(40.dp)
+            .size(48.dp)
+            .drawBehind {
+                if (haloAlpha > 0.005f) {
+                    val haloRadius = size.minDimension * 0.68f
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                OnlineGreen.copy(alpha = haloAlpha),
+                                OnlineGreen.copy(alpha = 0f)
+                            ),
+                            center = center,
+                            radius = haloRadius
+                        ),
+                        radius = haloRadius,
+                        center = center
                     )
                 }
+            }
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag(tag)
+                .clip(CircleShape)
+                .semantics {
+                    role = Role.Switch
+                    contentDescription = if (isPlayMode) {
+                        "Play mode active. Switch to edit mode"
+                    } else {
+                        "Edit mode active. Switch to play mode"
+                    }
+                }
+                .clickable(onClick = onToggle),
+            shape = CircleShape,
+            color = containerColor,
+            border = BorderStroke(if (isPlayMode) 1.4.dp else 1.dp, borderColor),
+            shadowElevation = 6.dp
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                AnimatedContent(
+                    targetState = mode,
+                    transitionSpec = {
+                        (fadeIn(tween(180)) + scaleIn(initialScale = 0.7f, animationSpec = tween(180))) togetherWith
+                            (fadeOut(tween(140)) + scaleOut(targetScale = 0.7f, animationSpec = tween(140)))
+                    },
+                    label = "goal_mode_toggle_icon"
+                ) { activeMode ->
+                    Icon(
+                        imageVector = when (activeMode) {
+                            GoalTreeInteractionMode.EDIT -> Icons.Rounded.Edit
+                            GoalTreeInteractionMode.PLAY -> Icons.Rounded.PlayArrow
+                        },
+                        contentDescription = null,
+                        tint = iconTint,
+                        modifier = Modifier.size(if (activeMode == GoalTreeInteractionMode.PLAY) 24.dp else 20.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CenterProfileAvatarNode(
+    avatarModel: String?,
+    isDarkTheme: Boolean,
+    onClickProfile: () -> Unit,
+    onClickAddRoot: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val glowTransition = rememberInfiniteTransition(label = "root_add_glow_transition")
+    val glowPulse by glowTransition.animateFloat(
+        initialValue = 0.68f,
+        targetValue = 1.0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 2200, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "root_add_glow_pulse"
+    )
+    val haloPeakAlpha = (if (isDarkTheme) 0.44f else 0.34f) * glowPulse
+
+    Box(
+        modifier = modifier.size(96.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .size(96.dp)
+                .testTag("goals_center_profile")
+                .clip(CircleShape)
+                .background(CardWhite.copy(alpha = 0.45f))
+                .clickable(onClick = onClickProfile),
+            contentAlignment = Alignment.Center
+        ) {
+            Surface(
+                modifier = Modifier.size(82.dp),
+                shape = CircleShape,
+                color = CardWhite,
+                border = BorderStroke(3.dp, CardWhite),
+                shadowElevation = 8.dp
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    if (!avatarModel.isNullOrBlank()) {
+                        SubcomposeAsyncImage(
+                            model = avatarModel,
+                            contentDescription = "Your profile",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                            error = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Person,
+                                    contentDescription = "Profile avatar",
+                                    tint = InkNavy,
+                                    modifier = Modifier.size(40.dp)
+                                )
+                            }
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.Person,
+                            contentDescription = "Your profile",
+                            tint = InkNavy,
+                            modifier = Modifier.size(40.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // Relocated Level 1 (+) button matching goal-level (+) dimensions (21.dp circle, 13.dp icon)
+        // with a restrained online-status-style soft glow halo and 48.dp touch target centered on it.
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .offset(x = 9.dp, y = (-9).dp)
+                .size(48.dp)
+                .testTag("goals_add_root_button")
+                .semantics {
+                    role = Role.Button
+                    contentDescription = "Add main goal"
+                }
+                .clickable(onClick = onClickAddRoot),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(21.dp)
+                    .drawBehind {
+                        val outerRadius = 21.dp.toPx()
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    OnlineGreen.copy(alpha = haloPeakAlpha),
+                                    OnlineGreen.copy(alpha = haloPeakAlpha * 0.42f),
+                                    OnlineGreen.copy(alpha = 0f)
+                                ),
+                                center = center,
+                                radius = outerRadius
+                            ),
+                            radius = outerRadius,
+                            center = center
+                        )
+                    }
+                    .shadow(elevation = 4.dp, shape = CircleShape, clip = false)
+                    .clip(CircleShape)
+                    .background(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                Color(0xFF5EE094),
+                                OnlineGreen
+                            )
+                        )
+                    )
+                    .border(
+                        width = 1.dp,
+                        color = Color.White.copy(alpha = if (isDarkTheme) 0.65f else 0.85f),
+                        shape = CircleShape
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Add,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(13.dp)
+                )
             }
         }
     }
@@ -968,31 +1191,81 @@ private fun GoalMindMapNodeItem(
 @Composable
 private fun DetachedActivityPillBadge(
     activity: GoalActivity,
+    interactionMode: GoalTreeInteractionMode,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val borderColor by animateColorAsState(
+        targetValue = when (interactionMode) {
+            GoalTreeInteractionMode.EDIT -> WarmCreamBorder
+            GoalTreeInteractionMode.PLAY -> OnlineGreen.copy(alpha = 0.62f)
+        },
+        animationSpec = tween(durationMillis = 200),
+        label = "activity_badge_border"
+    )
+
     Surface(
         modifier = modifier
             .widthIn(max = 136.dp)
             .testTag("goal_activity_badge_${activity.id}")
             .shadow(3.dp, CircleShape)
             .clip(CircleShape)
+            .semantics {
+                contentDescription = when (interactionMode) {
+                    GoalTreeInteractionMode.EDIT -> "Edit ${activity.title}"
+                    GoalTreeInteractionMode.PLAY -> "Start ${activity.title} in Focus Mode"
+                }
+            }
             .clickable(onClick = onClick),
         shape = CircleShape,
         color = WarmCreamSurface,
-        border = BorderStroke(1.dp, WarmCreamBorder)
+        border = BorderStroke(1.dp, borderColor)
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Icon(
-                imageVector = Icons.Rounded.PlayArrow,
-                contentDescription = null,
-                tint = InkNavy,
-                modifier = Modifier.size(11.dp)
-            )
+            AnimatedContent(
+                targetState = interactionMode,
+                transitionSpec = {
+                    (fadeIn(tween(180)) + scaleIn(initialScale = 0.72f, animationSpec = tween(180))) togetherWith
+                        (fadeOut(tween(140)) + scaleOut(targetScale = 0.72f, animationSpec = tween(140)))
+                },
+                label = "activity_badge_mode_icon"
+            ) { mode ->
+                when (mode) {
+                    GoalTreeInteractionMode.EDIT -> {
+                        Box(
+                            modifier = Modifier
+                                .size(12.dp)
+                                .testTag("goal_activity_badge_mode_edit_${activity.id}"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Edit,
+                                contentDescription = null,
+                                tint = InkNavy,
+                                modifier = Modifier.size(11.dp)
+                            )
+                        }
+                    }
+                    GoalTreeInteractionMode.PLAY -> {
+                        Box(
+                            modifier = Modifier
+                                .size(12.dp)
+                                .testTag("goal_activity_badge_mode_play_${activity.id}"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            SketchBlockIconView(
+                                icon = activity.icon,
+                                size = 12.dp,
+                                tint = InkNavy
+                            )
+                        }
+                    }
+                }
+            }
             Text(
                 text = activity.title,
                 style = MaterialTheme.typography.labelSmall.copy(

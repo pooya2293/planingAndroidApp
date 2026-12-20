@@ -475,10 +475,11 @@ fun OnlineIconBrowserDialog(
                                             isSelected = isSelected,
                                             accentColor = accentColor,
                                             onClick = {
+                                                SharedIconSearchProvider.ensureAndPinVector(
+                                                    fullIconId = item.fullId,
+                                                    targetRepository = repository
+                                                )
                                                 onSelectIcon(candidateIcon)
-                                                scope.launch(Dispatchers.IO) {
-                                                    repository.ensureVectorCached(item.fullId)
-                                                }
                                             }
                                         )
                                     }

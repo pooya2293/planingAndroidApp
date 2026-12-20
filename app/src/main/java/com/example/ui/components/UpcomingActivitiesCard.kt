@@ -45,6 +45,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -238,6 +240,7 @@ fun UpcomingActivitiesCard(
                     ActivityRowItem(
                         activity = activity,
                         allScheduleBlocks = allScheduleBlocks,
+                        goalNodes = goalNodes,
                         onToggle = { onToggleCompleted(activity) },
                         onEdit = { onOpenEditActivity(activity) },
                         onDelete = { deletingActivity = activity }
@@ -318,7 +321,8 @@ fun UpcomingActivitiesCard(
             onReorderBlocks = onReorderScheduleBlocks,
             onDeleteBlock = onDeleteScheduleBlock,
             onDismiss = { showAllDialog = false },
-            onOpenGoalBag = { showGoalBagDialog = true }
+            onOpenGoalBag = { showGoalBagDialog = true },
+            goalNodes = goalNodes
         )
     }
 
@@ -421,12 +425,17 @@ internal fun formatActivityDurationLabel(
 internal fun ActivityRowItem(
     activity: UpcomingActivity,
     allScheduleBlocks: List<ScheduleBlock> = emptyList(),
+    goalNodes: List<GoalNode> = emptyList(),
     onToggle: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
     val linkedBlocks = remember(activity.linkedBlockId, activity.scheduledActivityId, allScheduleBlocks) {
         resolveLinkedScheduleBlocks(activity, allScheduleBlocks)
+    }
+    val linkedGoal = remember(activity.goalId, goalNodes) {
+        val directGoalId = activity.goalId?.takeIf { it.isNotBlank() } ?: return@remember null
+        goalNodes.firstOrNull { it.id == directGoalId }
     }
     val timeRangeLabel = remember(linkedBlocks) {
         formatActivityScheduleRange(linkedBlocks)
@@ -494,35 +503,58 @@ internal fun ActivityRowItem(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = buildAnnotatedString {
-                        withStyle(
-                            SpanStyle(
-                                color = titleColor,
-                                fontWeight = FontWeight.SemiBold,
-                                textDecoration = titleDecoration
-                            )
-                        ) {
-                            append(displayTitle)
-                        }
-                        if (timeRangeLabel != null) {
+                Row(
+                    modifier = Modifier.weight(1f, fill = false),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Text(
+                        text = buildAnnotatedString {
                             withStyle(
                                 SpanStyle(
-                                    color = InkMuted,
-                                    fontWeight = FontWeight.Normal,
-                                    fontSize = timeLabelSize,
+                                    color = titleColor,
+                                    fontWeight = FontWeight.SemiBold,
                                     textDecoration = titleDecoration
                                 )
                             ) {
-                                append(" ($timeRangeLabel)")
+                                append(displayTitle)
                             }
+                            if (timeRangeLabel != null) {
+                                withStyle(
+                                    SpanStyle(
+                                        color = InkMuted,
+                                        fontWeight = FontWeight.Normal,
+                                        fontSize = timeLabelSize,
+                                        textDecoration = titleDecoration
+                                    )
+                                ) {
+                                    append(" ($timeRangeLabel)")
+                                }
+                            }
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (linkedGoal != null) {
+                        Box(
+                            modifier = Modifier
+                                .size(16.dp)
+                                .testTag("activity_goal_badge_${activity.id}")
+                                .semantics { contentDescription = "Goal: ${linkedGoal.title}" }
+                                .clip(CircleShape)
+                                .background(Color(linkedGoal.fillHex).copy(alpha = 0.24f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            SketchBlockIconView(
+                                icon = linkedGoal.icon,
+                                size = 10.dp,
+                                tint = InkNavyLight.copy(alpha = 0.80f)
+                            )
                         }
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false)
-                )
+                    }
+                }
                 Text(
                     text = displayDuration,
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),

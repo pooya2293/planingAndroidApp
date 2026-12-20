@@ -1,6 +1,12 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -32,6 +38,8 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material3.AlertDialog
@@ -58,6 +66,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
@@ -112,6 +121,8 @@ fun ActivityEditorScreen(
     onSaveNewActivity: (title: String, startTime: String, endTime: String, fillHex: Long, icon: BlockIcon) -> Unit,
     onUpdateActivity: (activity: UpcomingActivity, newTitle: String, startTime: String, endTime: String, fillHex: Long, icon: BlockIcon) -> Unit,
     onDeleteActivity: (UpcomingActivity) -> Unit = {},
+    onSaveNewActivityWithGoal: ((title: String, startTime: String, endTime: String, fillHex: Long, icon: BlockIcon, goalId: String?) -> Unit)? = null,
+    onUpdateActivityWithGoal: ((activity: UpcomingActivity, newTitle: String, startTime: String, endTime: String, fillHex: Long, icon: BlockIcon, goalId: String?) -> Unit)? = null,
     onCreateGoalActivity: (
         goalId: String,
         title: String,
@@ -181,6 +192,15 @@ fun ActivityEditorScreen(
     var selectedIconKey by rememberSaveable(sessionKey) { mutableStateOf(initialIconKey) }
     val selectedIcon = remember(selectedIconKey) { BlockIcon.fromKey(selectedIconKey) }
 
+    val initialGoalId = remember(sessionKey, goalNodes) {
+        editingActivity?.goalId?.takeIf { id -> goalNodes.any { it.id == id } }
+    }
+    var selectedGoalId by rememberSaveable(sessionKey) { mutableStateOf(initialGoalId) }
+    val selectedGoalNode = remember(selectedGoalId, goalNodes) {
+        selectedGoalId?.let { id -> goalNodes.firstOrNull { it.id == id } }
+    }
+    var goalPickerExpanded by remember { mutableStateOf(false) }
+
     var pickedGoalActivity by remember(sessionKey) { mutableStateOf<GoalActivity?>(null) }
     var showGoalBagDialog by remember { mutableStateOf(false) }
     var showTitleError by remember(sessionKey) { mutableStateOf(false) }
@@ -198,12 +218,14 @@ fun ActivityEditorScreen(
         isEditMode,
         selectedColor,
         selectedIconKey,
+        selectedGoalId,
         pickedGoalActivity,
         initialTitle,
         initialStartMins,
         initialEndMins,
         initialColor,
-        initialIconKey
+        initialIconKey,
+        initialGoalId
     ) {
         val timeChangedByUser = if (!isEditMode && autoSyncTime) {
             false
@@ -214,6 +236,7 @@ fun ActivityEditorScreen(
             timeChangedByUser ||
             selectedColor != initialColor ||
             selectedIconKey != initialIconKey ||
+            selectedGoalId != initialGoalId ||
             pickedGoalActivity != null
     }
 
@@ -238,12 +261,19 @@ fun ActivityEditorScreen(
         }
         val startStr = minsToHHMM(startMins)
         val endStr = minsToHHMM(endMins)
+        val validGoalId = selectedGoalNode?.id
         if (editingActivity != null) {
-            onUpdateActivity(editingActivity, trimmedTitle, startStr, endStr, selectedColor, selectedIcon)
+            if (onUpdateActivityWithGoal != null) {
+                onUpdateActivityWithGoal(editingActivity, trimmedTitle, startStr, endStr, selectedColor, selectedIcon, validGoalId)
+            } else {
+                onUpdateActivity(editingActivity, trimmedTitle, startStr, endStr, selectedColor, selectedIcon)
+            }
         } else {
             val goalAct = pickedGoalActivity
-            if (goalAct != null && onScheduleGoalActivity != null) {
+            if (goalAct != null && validGoalId == goalAct.goalId && onScheduleGoalActivity != null) {
                 onScheduleGoalActivity(goalAct, startStr, endStr, trimmedTitle, selectedColor, selectedIcon)
+            } else if (onSaveNewActivityWithGoal != null) {
+                onSaveNewActivityWithGoal(trimmedTitle, startStr, endStr, selectedColor, selectedIcon, validGoalId)
             } else {
                 onSaveNewActivity(trimmedTitle, startStr, endStr, selectedColor, selectedIcon)
             }
@@ -482,7 +512,13 @@ fun ActivityEditorScreen(
                             }
                             if (pickedGoalActivity != null) {
                                 IconButton(
-                                    onClick = { pickedGoalActivity = null },
+                                    onClick = {
+                                        val prevGoalId = pickedGoalActivity?.goalId
+                                        pickedGoalActivity = null
+                                        if (selectedGoalId == prevGoalId) {
+                                            selectedGoalId = null
+                                        }
+                                    },
                                     modifier = Modifier.testTag("activity_editor_clear_goal_bag_button")
                                 ) {
                                     Icon(
@@ -669,6 +705,259 @@ fun ActivityEditorScreen(
                     }
                 }
 
+                // Optional Goal Assignment Card (Hierarchical Goal Tree Picker)
+                val goalTreeOptions = remember(goalNodes) { flattenGoalTree(goalNodes) }
+                val chevronRotation by animateFloatAsState(
+                    targetValue = if (goalPickerExpanded) 180f else 0f,
+                    label = "goal_picker_chevron"
+                )
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = CardWhite,
+                    border = BorderStroke(1.dp, SoftBorderBlue),
+                    shadowElevation = 2.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("activity_editor_goal_card")
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 52.dp)
+                                .testTag("activity_editor_goal_field")
+                                .clickable {
+                                    focusManager.clearFocus()
+                                    goalPickerExpanded = !goalPickerExpanded
+                                }
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            if (selectedGoalNode != null) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(selectedGoalNode.fillHex).copy(alpha = 0.24f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    SketchBlockIconView(
+                                        icon = selectedGoalNode.icon,
+                                        size = 18.dp,
+                                        tint = InkNavy
+                                    )
+                                }
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(SurfaceLow),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Flag,
+                                        contentDescription = null,
+                                        tint = InkMuted,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(1.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.activity_editor_goal_section),
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = InkNavy
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.activity_editor_goal_optional),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = InkMuted
+                                    )
+                                }
+                                Text(
+                                    text = selectedGoalNode?.title
+                                        ?: stringResource(R.string.activity_editor_goal_none),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = if (selectedGoalNode != null) InkNavy else InkMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            if (selectedGoalNode != null) {
+                                IconButton(
+                                    onClick = { selectedGoalId = null },
+                                    modifier = Modifier.testTag("activity_editor_goal_clear_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = stringResource(R.string.activity_editor_goal_clear_cd),
+                                        tint = InkMuted,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+
+                            Icon(
+                                imageVector = Icons.Rounded.ExpandMore,
+                                contentDescription = null,
+                                tint = InkMuted,
+                                modifier = Modifier
+                                    .size(20.dp)
+                                    .rotate(chevronRotation)
+                            )
+                        }
+
+                        AnimatedVisibility(
+                            visible = goalPickerExpanded,
+                            enter = expandVertically() + fadeIn(),
+                            exit = shrinkVertically() + fadeOut()
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                HorizontalDivider(
+                                    color = SoftBorderBlue.copy(alpha = 0.7f),
+                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
+                                )
+
+                                // "No goal assigned" option
+                                val isNoneSelected = selectedGoalNode == null
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("activity_editor_goal_option_none")
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(if (isNoneSelected) SurfaceContainer else Color.Transparent)
+                                        .clickable {
+                                            selectedGoalId = null
+                                            goalPickerExpanded = false
+                                        }
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(26.dp)
+                                            .clip(CircleShape)
+                                            .background(SurfaceLow),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = null,
+                                            tint = InkMuted,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                    Text(
+                                        text = stringResource(R.string.activity_editor_goal_none),
+                                        style = MaterialTheme.typography.bodyMedium.copy(
+                                            fontWeight = if (isNoneSelected) FontWeight.SemiBold else FontWeight.Normal
+                                        ),
+                                        color = if (isNoneSelected) InkNavy else InkMuted,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    if (isNoneSelected) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Check,
+                                            contentDescription = null,
+                                            tint = InkNavy,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+
+                                if (goalTreeOptions.isEmpty()) {
+                                    Text(
+                                        text = stringResource(R.string.activity_editor_goal_empty),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = InkMuted,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                    )
+                                } else {
+                                    goalTreeOptions.forEach { option ->
+                                        val node = option.node
+                                        val isSelected = selectedGoalNode?.id == node.id
+                                        val indentDp = (option.depth.coerceAtMost(4) * 18).dp
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 48.dp)
+                                                .testTag("activity_editor_goal_option_${node.id}")
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .background(if (isSelected) SurfaceContainer else Color.Transparent)
+                                                .clickable {
+                                                    selectedGoalId = node.id
+                                                    goalPickerExpanded = false
+                                                }
+                                                .padding(
+                                                    start = 12.dp + indentDp,
+                                                    end = 12.dp,
+                                                    top = 8.dp,
+                                                    bottom = 8.dp
+                                                ),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(28.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color(node.fillHex).copy(alpha = 0.24f)),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                SketchBlockIconView(
+                                                    icon = node.icon,
+                                                    size = 15.dp,
+                                                    tint = InkNavy
+                                                )
+                                            }
+                                            Text(
+                                                text = node.title,
+                                                style = MaterialTheme.typography.bodyMedium.copy(
+                                                    fontWeight = if (option.depth == 0 || isSelected) {
+                                                        FontWeight.SemiBold
+                                                    } else {
+                                                        FontWeight.Normal
+                                                    }
+                                                ),
+                                                color = InkNavy,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            if (isSelected) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Check,
+                                                    contentDescription = null,
+                                                    tint = InkNavy,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // Accent Color Selection Card
                 Surface(
                     shape = RoundedCornerShape(22.dp),
@@ -821,6 +1110,7 @@ fun ActivityEditorScreen(
             },
             onPickForEditor = { chosen ->
                 pickedGoalActivity = chosen
+                selectedGoalId = chosen.goalId.takeIf { id -> goalNodes.any { it.id == id } }
                 title = chosen.title
                 selectedColor = chosen.fillHex
                 selectedIconKey = chosen.icon.key
@@ -892,4 +1182,46 @@ fun ActivityEditorScreen(
             onDismiss = { showDeleteConfirmDialog = false }
         )
     }
+}
+
+internal data class GoalTreeOption(
+    val node: GoalNode,
+    val depth: Int
+)
+
+/**
+ * Flattens the user's Goal Tree into DFS parent-before-children display order
+ * while safely handling orphaned nodes whose parent no longer exists.
+ */
+internal fun flattenGoalTree(goalNodes: List<GoalNode>): List<GoalTreeOption> {
+    if (goalNodes.isEmpty()) return emptyList()
+    val ids = goalNodes.map { it.id }.toSet()
+    val childrenByParent = goalNodes.groupBy { node ->
+        val pid = node.parentGoalId
+        if (pid != null && pid in ids) pid else null
+    }
+    val visited = mutableSetOf<String>()
+    val result = mutableListOf<GoalTreeOption>()
+
+    fun visit(node: GoalNode, depth: Int) {
+        if (!visited.add(node.id)) return
+        result += GoalTreeOption(node = node, depth = depth)
+        childrenByParent[node.id]
+            .orEmpty()
+            .sortedWith(compareBy<GoalNode>({ it.sortOrder }, { it.title.lowercase() }))
+            .forEach { child -> visit(child, depth + 1) }
+    }
+
+    childrenByParent[null]
+        .orEmpty()
+        .sortedWith(compareBy<GoalNode>({ it.sortOrder }, { it.title.lowercase() }))
+        .forEach { root -> visit(root, 0) }
+
+    // Safety fallback for any cyclic/unreachable entries
+    goalNodes
+        .filter { it.id !in visited }
+        .sortedWith(compareBy<GoalNode>({ it.level }, { it.sortOrder }, { it.title.lowercase() }))
+        .forEach { orphan -> visit(orphan, (orphan.level - 1).coerceAtLeast(0)) }
+
+    return result
 }

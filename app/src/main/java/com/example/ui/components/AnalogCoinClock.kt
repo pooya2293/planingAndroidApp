@@ -181,7 +181,8 @@ internal fun buildClockDisplayConfig(
     pmWeather: List<WeatherSlot>,
     sleepBoundaryMins24: Int? = null,
     nowMinutes: Int = ((nowMins24 % 60) + 60) % 60,
-    nowSeconds: Int = 0
+    nowSeconds: Int = 0,
+    isCurrentDay: Boolean = true
 ): ClockDisplayConfig {
     val visibleSleepBoundary = resolveVisibleSleepBoundaryForFace(
         sleepBoundaryMins24 = sleepBoundaryMins24,
@@ -270,7 +271,7 @@ internal fun buildClockDisplayConfig(
                     pillLabel = "AM 06–12 • PM 12–18",
                     wedges = morningAmWedges + afternoonPmWedges,
                     weatherSlots = combinedWeather,
-                    showHands = true,
+                    showHands = isCurrentDay,
                     visibleSleepBoundaryMins24 = null
                 )
             }
@@ -304,7 +305,7 @@ internal fun buildClockDisplayConfig(
         pillLabel = facePeriod.pillLabel,
         wedges = wedges,
         weatherSlots = sourceWeather,
-        showHands = if (facePeriod == ClockPeriod.PM) nowHours24 >= 12 else nowHours24 < 12,
+        showHands = isCurrentDay && (if (facePeriod == ClockPeriod.PM) nowHours24 >= 12 else nowHours24 < 12),
         visibleSleepBoundaryMins24 = visibleSleepBoundary
     )
 }
@@ -538,7 +539,8 @@ fun HeroCoinClockSection(
     clockSize: Dp = 254.dp,
     activeFocusBlock: ScheduleBlock? = null,
     onOpenFocusEntry: (() -> Unit)? = null,
-    nowSeconds: Int = 0
+    nowSeconds: Int = 0,
+    isCurrentDay: Boolean = true
 ) {
     val activeFocusWedgeId = activeFocusBlock
         ?.takeIf { it.effectiveStatus == BlockExecutionStatus.IN_PROGRESS }
@@ -562,7 +564,8 @@ fun HeroCoinClockSection(
         pmWeather = pmWeather,
         sleepBoundaryMins24 = sleepBoundaryMins24,
         nowMinutes = nowMinutes,
-        nowSeconds = nowSeconds
+        nowSeconds = nowSeconds,
+        isCurrentDay = isCurrentDay
     )
     val pmFaceConfig = buildClockDisplayConfig(
         facePeriod = ClockPeriod.PM,
@@ -574,7 +577,8 @@ fun HeroCoinClockSection(
         pmWeather = pmWeather,
         sleepBoundaryMins24 = sleepBoundaryMins24,
         nowMinutes = nowMinutes,
-        nowSeconds = nowSeconds
+        nowSeconds = nowSeconds,
+        isCurrentDay = isCurrentDay
     )
 
     Column(
@@ -1388,7 +1392,9 @@ internal fun AnalogScheduleClockFace(
                 wavePhaseOverride = wavePhaseOverride,
                 secondLoopState = liveMotion?.first,
                 waveLoopState = liveMotion?.second,
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag("clock_hands_overlay")
             )
         }
 

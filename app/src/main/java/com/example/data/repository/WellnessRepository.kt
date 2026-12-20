@@ -92,8 +92,12 @@ class WellnessRepository(
     val manualSyncUiStateFlow: Flow<ManualSyncUiState> =
         syncManager.observeManualSyncUiState()
 
-    suspend fun syncPendingChangesNow(): Result<Unit> =
-        syncManager.syncPendingChangesNow()
+    suspend fun syncPendingChangesNow(showUiProgress: Boolean = true): Result<Unit> =
+        syncManager.syncPendingChangesNow(showUiProgress = showUiProgress)
+
+    private fun pinCustomIcon(icon: BlockIcon) {
+        icon.iconifyId?.let { com.example.icons.IconVectorCache.pin(it) }
+    }
 
     fun clearManualSyncSuccess() {
         syncManager.clearManualSyncSuccess()
@@ -158,6 +162,16 @@ class WellnessRepository(
     fun upcomingActivitiesForDateFlow(dateKey: String): Flow<List<UpcomingActivity>> =
         dao.observeUpcomingActivitiesForDate(ownerKey, dateKey).map { list ->
             list.map { it.toDomain() }
+        }
+
+    fun allScheduleBlocksByDateFlow(): Flow<Map<String, List<ScheduleBlock>>> =
+        dao.observeAllScheduleBlocks(ownerKey).map { list ->
+            list.groupBy { it.dateKey }.mapValues { (_, items) -> items.map { it.toDomain() } }
+        }
+
+    fun allUpcomingActivitiesByDateFlow(): Flow<Map<String, List<UpcomingActivity>>> =
+        dao.observeAllUpcomingActivities(ownerKey).map { list ->
+            list.groupBy { it.dateKey }.mapValues { (_, items) -> items.map { it.toDomain() } }
         }
 
     fun observeDaySummariesInRange(
@@ -456,30 +470,85 @@ class WellnessRepository(
         startTime: String,
         endTime: String,
         fillHex: Long,
-        icon: BlockIcon
+        icon: BlockIcon,
+        goalId: String? = null
     ) {
+        val trimmed = title.trim()
         val startM = toMins24(startTime)
         val endM = toMins24(endTime)
-        if (title.isBlank() || endM <= startM) return
+        if (trimmed.isEmpty() || endM <= startM) return
+
+        val resolvedGoalId = goalId
+            ?.takeIf { it.isNotBlank() }
+            ?.let { id -> goalDao.getGoalNodeById(id, ownerKey)?.id }
+
+        if (resolvedGoalId != null) {
+            // Reuse the canonical GoalActivity + ScheduledActivity model so the activity
+            // immediately appears under the selected Goal in the Goal Tree without duplicates.
+            val goalActivityEntity = GoalActivityEntity(
+                id = "gact-${UUID.randomUUID()}",
+                title = trimmed,
+                goalId = resolvedGoalId,
+                description = "",
+                status = GoalActivityStatus.ACTIVE.name,
+                fillHex = fillHex,
+                iconKey = icon.key,
+                defaultDurationMins = (endM - startM).coerceIn(1, 360),
+                isArchived = false,
+                sortOrder = goalDao.countAllGoalActivities(ownerKey),
+                ownerKey = ownerKey
+            )
+            scheduleGoalActivityInternal(
+                activity = goalActivityEntity.toDomain(),
+                dateKey = dateKey,
+                startTime = startTime,
+                endTime = endTime,
+                overrideTitle = trimmed,
+                overrideFillHex = fillHex,
+                overrideIcon = icon,
+                newGoalActivityEntity = goalActivityEntity
+            )
+            return
+        }
 
         val uid = "${dateKey}_custom-${System.nanoTime()}"
-        val newBlocks = splitBlocksForRange(uid, startTime, endTime, title, fillHex, icon)
+        val newBlocks = splitBlocksForRange(
+            baseId = uid,
+            startTime = startTime,
+            endTime = endTime,
+            title = trimmed,
+            fillHex = fillHex,
+            icon = icon,
+            goalId = null
+        )
         val existingCount = dao.countScheduleBlocksForDate(ownerKey, dateKey)
         val blockEntities = newBlocks.mapIndexed { idx, b -> b.toEntity(dateKey, existingCount + idx) }
         val actCount = dao.countUpcomingActivitiesForDate(ownerKey, dateKey)
         val activity = UpcomingActivity(
             id = "act-$uid",
-            title = "$title ($startTime)",
+            title = "$trimmed ($startTime)",
             durationLabel = formatDurationShort(endM - startM),
             progressFraction = 0.2f,
             fillHex = fillHex,
             icon = icon,
             isCompleted = false,
-            linkedBlockId = newBlocks.first().id
+            linkedBlockId = newBlocks.first().id,
+            goalId = null
         )
         val actEntity = activity.toEntity(dateKey, actCount)
+        pinCustomIcon(icon)
         dao.insertScheduleBlocks(blockEntities)
         dao.upsertUpcomingActivity(actEntity)
+        syncManager.enqueuePendingChanges(
+            com.example.data.local.PendingSyncEntityType.SCHEDULE_BLOCK,
+            blockEntities.map { it.id },
+            com.example.data.local.PendingSyncOperation.UPSERT
+        )
+        syncManager.enqueuePendingChanges(
+            com.example.data.local.PendingSyncEntityType.UPCOMING_ACTIVITY,
+            listOf(actEntity.id),
+            com.example.data.local.PendingSyncOperation.UPSERT
+        )
         syncManager.pushScheduleBlocks(blockEntities)
         syncManager.pushUpcomingActivities(listOf(actEntity))
     }
@@ -491,7 +560,9 @@ class WellnessRepository(
         startTime: String,
         endTime: String,
         fillHex: Long,
-        icon: BlockIcon
+        icon: BlockIcon,
+        updateGoalLink: Boolean = false,
+        goalId: String? = null
     ) {
         val trimmed = newTitle.trim()
         val startM = toMins24(startTime)
@@ -500,12 +571,68 @@ class WellnessRepository(
 
         val existingEntity = dao.getUpcomingActivityById(ownerKey, activity.id)
         val sortOrder = existingEntity?.sortOrder ?: 0
+        val existingActivityId = existingEntity?.activityId ?: activity.activityId
+        val existingScheduledActivityId = existingEntity?.scheduledActivityId ?: activity.scheduledActivityId
+        val existingGoalActivity = existingActivityId?.let { goalDao.getGoalActivityById(it, ownerKey) }
+
+        val resolvedGoalId = if (updateGoalLink) {
+            goalId
+                ?.takeIf { it.isNotBlank() }
+                ?.let { id -> goalDao.getGoalNodeById(id, ownerKey)?.id }
+        } else {
+            existingEntity?.goalId ?: activity.goalId
+        }
 
         val oldLinkedId = activity.linkedBlockId
         val baseId = oldLinkedId
             ?.removeSuffix("-am")
             ?.removeSuffix("-pm")
             ?: "${dateKey}_act-block-${activity.id}"
+
+        var finalActivityId: String? = existingActivityId
+        var finalScheduledActivityId: String? = existingScheduledActivityId
+        var goalActivityToSync: GoalActivityEntity? = null
+        var reparentedGoalActivity: GoalActivityEntity? = null
+        var deletedScheduledActivityId: String? = null
+        var createdOrUpdatedSa: ScheduledActivityEntity? = null
+
+        if (updateGoalLink) {
+            if (resolvedGoalId == null) {
+                finalActivityId = null
+                finalScheduledActivityId = null
+                if (existingScheduledActivityId != null) {
+                    goalDao.deleteScheduledActivityById(existingScheduledActivityId, ownerKey)
+                    deletedScheduledActivityId = existingScheduledActivityId
+                }
+            } else if (existingGoalActivity != null && !existingGoalActivity.isArchived) {
+                finalActivityId = existingGoalActivity.id
+                if (existingGoalActivity.goalId != resolvedGoalId) {
+                    val reparented = existingGoalActivity.copy(goalId = resolvedGoalId)
+                    goalDao.upsertGoalActivity(reparented)
+                    goalActivityToSync = reparented
+                    reparentedGoalActivity = reparented
+                }
+            } else {
+                // No active GoalActivity exists yet (e.g., activity was unlinked or its previous goal was deleted).
+                val newGoalAct = GoalActivityEntity(
+                    id = "gact-${UUID.randomUUID()}",
+                    title = trimmed,
+                    goalId = resolvedGoalId,
+                    description = "",
+                    status = if (activity.isCompleted) GoalActivityStatus.COMPLETED.name else GoalActivityStatus.ACTIVE.name,
+                    fillHex = fillHex,
+                    iconKey = icon.key,
+                    defaultDurationMins = (endM - startM).coerceIn(1, 360),
+                    isArchived = false,
+                    sortOrder = goalDao.countAllGoalActivities(ownerKey),
+                    ownerKey = ownerKey
+                )
+                goalDao.upsertGoalActivity(newGoalAct)
+                finalActivityId = newGoalAct.id
+                finalScheduledActivityId = existingScheduledActivityId ?: "sa-${UUID.randomUUID()}"
+                goalActivityToSync = newGoalAct
+            }
+        }
 
         val removedBlockIds = if (oldLinkedId != null) {
             dao.getBlocksForDateOnce(ownerKey, dateKey)
@@ -524,17 +651,17 @@ class WellnessRepository(
             title = trimmed,
             fillHex = fillHex,
             icon = icon,
-            activityId = existingEntity?.activityId ?: activity.activityId,
-            goalId = existingEntity?.goalId ?: activity.goalId,
-            scheduledActivityId = existingEntity?.scheduledActivityId ?: activity.scheduledActivityId
+            activityId = finalActivityId,
+            goalId = resolvedGoalId,
+            scheduledActivityId = finalScheduledActivityId
         )
+        pinCustomIcon(icon)
         val existingCount = dao.countScheduleBlocksForDate(ownerKey, dateKey)
         val updatedBlockEntities = updatedBlocks.mapIndexed { idx, b -> b.toEntity(dateKey, existingCount + idx) }
         dao.insertScheduleBlocks(updatedBlockEntities)
 
         val keptIds = updatedBlockEntities.map { it.id }.toSet()
-        syncManager.deleteScheduleBlocks(removedBlockIds.filter { it !in keptIds })
-        syncManager.pushScheduleBlocks(updatedBlockEntities)
+        val deletedBlockIds = removedBlockIds.filter { it !in keptIds }
 
         val updatedActivity = activity.copy(
             title = "$trimmed ($startTime)",
@@ -542,19 +669,104 @@ class WellnessRepository(
             fillHex = fillHex,
             icon = icon,
             linkedBlockId = updatedBlocks.first().id,
-            activityId = existingEntity?.activityId ?: activity.activityId,
-            goalId = existingEntity?.goalId ?: activity.goalId,
-            scheduledActivityId = existingEntity?.scheduledActivityId ?: activity.scheduledActivityId
+            activityId = finalActivityId,
+            goalId = resolvedGoalId,
+            scheduledActivityId = finalScheduledActivityId
         )
         val actEntity = updatedActivity.toEntity(dateKey, sortOrder)
         dao.upsertUpcomingActivity(actEntity)
-        syncManager.pushUpcomingActivities(listOf(actEntity))
-        updatedActivity.scheduledActivityId?.let { saId ->
-            goalDao.updateScheduledActivityTime(saId, ownerKey, startTime, endTime)
-            goalDao.getScheduledActivityById(saId, ownerKey)?.let {
-                syncManager.pushScheduledActivities(listOf(it))
+
+        if (finalActivityId != null && finalScheduledActivityId != null) {
+            val existingSa = goalDao.getScheduledActivityById(finalScheduledActivityId, ownerKey)
+            val saEntity = if (existingSa != null && existingSa.activityId == finalActivityId) {
+                goalDao.updateScheduledActivityTime(finalScheduledActivityId, ownerKey, startTime, endTime)
+                goalDao.getScheduledActivityById(finalScheduledActivityId, ownerKey)
+            } else {
+                ScheduledActivityEntity(
+                    id = finalScheduledActivityId,
+                    activityId = finalActivityId,
+                    date = dateKey,
+                    startTime = startTime,
+                    endTime = endTime,
+                    linkedBlockBaseId = baseId,
+                    ownerKey = ownerKey
+                ).also { goalDao.upsertScheduledActivity(it) }
+            }
+            createdOrUpdatedSa = saEntity
+        }
+
+        val otherBlocksToSync = mutableListOf<ScheduleBlockEntity>()
+        val otherUpcomingToSync = mutableListOf<UpcomingActivityEntity>()
+        if (reparentedGoalActivity != null) {
+            val scheduledDates = (goalDao.getAllScheduledActivitiesOnce(ownerKey)
+                .filter { it.activityId == reparentedGoalActivity.id }
+                .map { it.date } + dateKey + todayKey)
+                .distinct()
+            for (dk in scheduledDates) {
+                val blocks = dao.getBlocksForDateOnce(ownerKey, dk)
+                    .filter { it.activityId == reparentedGoalActivity.id && it.id !in keptIds && it.goalId != reparentedGoalActivity.goalId }
+                if (blocks.isNotEmpty()) {
+                    val nextBlocks = blocks.map { it.copy(goalId = reparentedGoalActivity.goalId) }
+                    dao.insertScheduleBlocks(nextBlocks)
+                    otherBlocksToSync += nextBlocks
+                }
+                val upcoming = dao.getUpcomingActivitiesForDateOnce(ownerKey, dk)
+                    .filter { it.activityId == reparentedGoalActivity.id && it.id != actEntity.id && it.goalId != reparentedGoalActivity.goalId }
+                if (upcoming.isNotEmpty()) {
+                    val nextUpcoming = upcoming.map { it.copy(goalId = reparentedGoalActivity.goalId) }
+                    dao.insertUpcomingActivities(nextUpcoming)
+                    otherUpcomingToSync += nextUpcoming
+                }
             }
         }
+
+        val allUpsertBlocks = updatedBlockEntities + otherBlocksToSync
+        val allUpsertUpcoming = listOf(actEntity) + otherUpcomingToSync
+
+        // Record all outbox rows upfront before awaiting any potentially slow network call.
+        goalActivityToSync?.let { gAct ->
+            syncManager.enqueuePendingChanges(
+                com.example.data.local.PendingSyncEntityType.GOAL_ACTIVITY,
+                listOf(gAct.id),
+                com.example.data.local.PendingSyncOperation.UPSERT
+            )
+        }
+        syncManager.enqueuePendingChanges(
+            com.example.data.local.PendingSyncEntityType.SCHEDULE_BLOCK,
+            deletedBlockIds,
+            com.example.data.local.PendingSyncOperation.DELETE
+        )
+        syncManager.enqueuePendingChanges(
+            com.example.data.local.PendingSyncEntityType.SCHEDULE_BLOCK,
+            allUpsertBlocks.map { it.id },
+            com.example.data.local.PendingSyncOperation.UPSERT
+        )
+        syncManager.enqueuePendingChanges(
+            com.example.data.local.PendingSyncEntityType.UPCOMING_ACTIVITY,
+            allUpsertUpcoming.map { it.id },
+            com.example.data.local.PendingSyncOperation.UPSERT
+        )
+        deletedScheduledActivityId?.let { delSaId ->
+            syncManager.enqueuePendingChanges(
+                com.example.data.local.PendingSyncEntityType.SCHEDULED_ACTIVITY,
+                listOf(delSaId),
+                com.example.data.local.PendingSyncOperation.DELETE
+            )
+        }
+        createdOrUpdatedSa?.let { sa ->
+            syncManager.enqueuePendingChanges(
+                com.example.data.local.PendingSyncEntityType.SCHEDULED_ACTIVITY,
+                listOf(sa.id),
+                com.example.data.local.PendingSyncOperation.UPSERT
+            )
+        }
+
+        goalActivityToSync?.let { syncManager.pushGoalActivities(listOf(it)) }
+        syncManager.deleteScheduleBlocks(deletedBlockIds)
+        syncManager.pushScheduleBlocks(allUpsertBlocks)
+        syncManager.pushUpcomingActivities(allUpsertUpcoming)
+        deletedScheduledActivityId?.let { syncManager.deleteScheduledActivities(listOf(it)) }
+        createdOrUpdatedSa?.let { syncManager.pushScheduledActivities(listOf(it)) }
     }
 
     suspend fun deleteUpcomingActivity(dateKey: String, activity: UpcomingActivity) {
@@ -647,6 +859,7 @@ class WellnessRepository(
             goalId = linkToActivity?.goalId,
             scheduledActivityId = linkToActivity?.scheduledActivityId
         )
+        pinCustomIcon(icon)
         val existingCount = dao.countScheduleBlocksForDate(ownerKey, dateKey)
         val blockEntities = newBlocks.mapIndexed { idx, b -> b.toEntity(dateKey, existingCount + idx) }
         dao.insertScheduleBlocks(blockEntities)
@@ -696,6 +909,7 @@ class WellnessRepository(
                 fillHex = fillHex,
                 icon = icon
             )
+            pinCustomIcon(icon)
             val entities = listOf(updated.toEntity(dateKey, sortOrder))
             dao.insertScheduleBlocks(entities)
             syncManager.pushScheduleBlocks(entities)
@@ -1376,6 +1590,7 @@ class WellnessRepository(
             targetLevel = parent.level + 1
         }
 
+        pinCustomIcon(icon)
         val id = "goalnode-${System.nanoTime()}"
         val entity = GoalNodeEntity(
             id = id,
@@ -1402,6 +1617,7 @@ class WellnessRepository(
         if (trimmed.isEmpty()) return GoalMutationResult.Error("Goal title cannot be empty.")
         val existing = goalDao.getGoalNodeById(goalId, ownerKey)
             ?: return GoalMutationResult.Error("Goal not found.")
+        pinCustomIcon(icon)
         val updated = existing.copy(
             title = trimmed,
             fillHex = fillHex,
@@ -1444,7 +1660,27 @@ class WellnessRepository(
         seededGoalTreeThisInstance = true
         markDefaultGoalTreeSeeded()
 
+        val deletedIdSet = distinctIds.toSet()
+        val detachedActivities = dao.getAllUpcomingActivitiesOnce(ownerKey)
+            .filter { it.goalId in deletedIdSet }
+            .map { it.copy(goalId = null) }
+        if (detachedActivities.isNotEmpty()) {
+            dao.insertUpcomingActivities(detachedActivities)
+        }
+        val detachedBlocks = dao.getAllScheduleBlocksOnce(ownerKey)
+            .filter { it.goalId in deletedIdSet }
+            .map { it.copy(goalId = null) }
+        if (detachedBlocks.isNotEmpty()) {
+            dao.insertScheduleBlocks(detachedBlocks)
+        }
+
         syncManager.pushGoalActivities(archivedActivities)
+        if (detachedActivities.isNotEmpty()) {
+            syncManager.pushUpcomingActivities(detachedActivities)
+        }
+        if (detachedBlocks.isNotEmpty()) {
+            syncManager.pushScheduleBlocks(detachedBlocks)
+        }
         syncManager.deleteGoalNodes(distinctIds)
         dao.getMetricsOnce(ownerKey)?.let { syncManager.pushSettings(it) }
         return true
@@ -1477,6 +1713,7 @@ class WellnessRepository(
             sortOrder = sortOrder,
             ownerKey = ownerKey
         )
+        pinCustomIcon(icon)
         goalDao.upsertGoalActivity(entity)
         syncManager.pushGoalActivities(listOf(entity))
         return entity.toDomain()
@@ -1494,6 +1731,7 @@ class WellnessRepository(
         val trimmed = title.trim()
         if (trimmed.isEmpty()) return null
         val existing = goalDao.getGoalActivityById(activityId, ownerKey) ?: return null
+        pinCustomIcon(icon)
         val updated = existing.copy(
             title = trimmed,
             description = description.trim(),
@@ -1503,19 +1741,51 @@ class WellnessRepository(
             defaultDurationMins = defaultDurationMins.coerceIn(1, 360)
         )
         goalDao.upsertGoalActivity(updated)
-        syncManager.pushGoalActivities(listOf(updated))
+        val domainUpdated = updated.toDomain()
 
-        // Reflect updates on any scheduled instances linked to this activity without losing goalId/activityId
-        syncGoalActivityEditsToSchedule(updated.toDomain())
-        return updated.toDomain()
+        // Apply local Room updates for all linked schedule instances AND record every pending
+        // outbox row before awaiting any remote push that could time out while offline.
+        val (affectedBlocks, affectedUpcoming) = applyGoalActivityEditsToLocalSchedule(domainUpdated)
+        syncManager.enqueuePendingChanges(
+            com.example.data.local.PendingSyncEntityType.GOAL_ACTIVITY,
+            listOf(updated.id),
+            com.example.data.local.PendingSyncOperation.UPSERT
+        )
+        if (affectedBlocks.isNotEmpty()) {
+            syncManager.enqueuePendingChanges(
+                com.example.data.local.PendingSyncEntityType.SCHEDULE_BLOCK,
+                affectedBlocks.map { it.id },
+                com.example.data.local.PendingSyncOperation.UPSERT
+            )
+        }
+        if (affectedUpcoming.isNotEmpty()) {
+            syncManager.enqueuePendingChanges(
+                com.example.data.local.PendingSyncEntityType.UPCOMING_ACTIVITY,
+                affectedUpcoming.map { it.id },
+                com.example.data.local.PendingSyncOperation.UPSERT
+            )
+        }
+
+        syncManager.pushGoalActivities(listOf(updated))
+        if (affectedBlocks.isNotEmpty()) {
+            syncManager.pushScheduleBlocks(affectedBlocks)
+        }
+        if (affectedUpcoming.isNotEmpty()) {
+            syncManager.pushUpcomingActivities(affectedUpcoming)
+        }
+        return domainUpdated
     }
 
-    private suspend fun syncGoalActivityEditsToSchedule(activity: GoalActivity) {
+    private suspend fun applyGoalActivityEditsToLocalSchedule(
+        activity: GoalActivity
+    ): Pair<List<ScheduleBlockEntity>, List<UpcomingActivityEntity>> {
         val scheduledDates = (goalDao.getAllScheduledActivitiesOnce(ownerKey)
             .filter { it.activityId == activity.id }
             .map { it.date } + todayKey)
             .distinct()
 
+        val allUpdatedBlocks = mutableListOf<ScheduleBlockEntity>()
+        val allUpdatedUpcoming = mutableListOf<UpcomingActivityEntity>()
         for (dk in scheduledDates) {
             val blocks = dao.getBlocksForDateOnce(ownerKey, dk)
             val matchingBlocks = blocks.filter { it.activityId == activity.id && !it.isCompleted }
@@ -1529,10 +1799,9 @@ class WellnessRepository(
                     )
                 }
                 dao.insertScheduleBlocks(updatedBlocks)
-                syncManager.pushScheduleBlocks(updatedBlocks)
+                allUpdatedBlocks += updatedBlocks
             }
             val upcoming = dao.getUpcomingActivitiesForDateOnce(ownerKey, dk)
-            val updatedActs = mutableListOf<UpcomingActivityEntity>()
             upcoming.filter { it.activityId == activity.id && !it.isCompleted }.forEach { act ->
                 val linkedStart = act.linkedBlockId?.let { dao.getBlockById(ownerKey, it)?.startTime }
                 val formattedTitle = if (linkedStart != null) "${activity.title} ($linkedStart)" else activity.title
@@ -1543,10 +1812,10 @@ class WellnessRepository(
                     goalId = activity.goalId
                 )
                 dao.upsertUpcomingActivity(nextAct)
-                updatedActs += nextAct
+                allUpdatedUpcoming += nextAct
             }
-            syncManager.pushUpcomingActivities(updatedActs)
         }
+        return allUpdatedBlocks to allUpdatedUpcoming
     }
 
     suspend fun archiveGoalActivity(activityId: String) {
@@ -1568,6 +1837,59 @@ class WellnessRepository(
         overrideTitle: String? = null,
         overrideFillHex: Long? = null,
         overrideIcon: BlockIcon? = null
+    ): ScheduledActivity? = scheduleGoalActivityInternal(
+        activity = activity,
+        dateKey = dateKey,
+        startTime = startTime,
+        endTime = endTime,
+        overrideTitle = overrideTitle,
+        overrideFillHex = overrideFillHex,
+        overrideIcon = overrideIcon,
+        newGoalActivityEntity = null
+    )
+
+    /**
+     * Schedules [activity] onto today's Timeline starting at [startMins24] and immediately
+     * starts Focus Mode on the newly created block while preserving the activity's original
+     * name, icon, and Goal relationship (`activityId`, `goalId`, `scheduledActivityId`).
+     */
+    suspend fun startGoalActivityFocusSession(
+        activity: GoalActivity,
+        dateKey: String,
+        startMins24: Int,
+        nowEpochMillis: Long
+    ): ScheduleBlock? {
+        val safeStart = startMins24.coerceIn(0, 1439)
+        val safeDur = activity.defaultDurationMins.coerceIn(1, 240)
+        val safeEnd = (safeStart + safeDur).coerceAtMost(1440)
+        if (safeEnd <= safeStart) return null
+        var startedBlock: ScheduleBlock? = null
+        scheduleGoalActivityInternal(
+            activity = activity,
+            dateKey = dateKey,
+            startTime = minsToHHMM(safeStart),
+            endTime = minsToHHMM(safeEnd),
+            overrideTitle = activity.title,
+            overrideFillHex = activity.fillHex,
+            overrideIcon = activity.icon,
+            newGoalActivityEntity = null,
+            startFocusNowEpochMillis = nowEpochMillis,
+            onFirstBlockCreated = { startedBlock = it }
+        )
+        return startedBlock
+    }
+
+    private suspend fun scheduleGoalActivityInternal(
+        activity: GoalActivity,
+        dateKey: String,
+        startTime: String,
+        endTime: String,
+        overrideTitle: String? = null,
+        overrideFillHex: Long? = null,
+        overrideIcon: BlockIcon? = null,
+        newGoalActivityEntity: GoalActivityEntity? = null,
+        startFocusNowEpochMillis: Long? = null,
+        onFirstBlockCreated: ((ScheduleBlock) -> Unit)? = null
     ): ScheduledActivity? {
         val startM = toMins24(startTime)
         val endM = toMins24(endTime)
@@ -1601,7 +1923,21 @@ class WellnessRepository(
             scheduledActivityId = saId
         )
         val existingBlockCount = dao.countScheduleBlocksForDate(ownerKey, dateKey)
-        val blockEntities = newBlocks.mapIndexed { idx, b -> b.toEntity(dateKey, existingBlockCount + idx) }
+        val blockEntities = newBlocks.mapIndexed { idx, b ->
+            val entity = b.toEntity(dateKey, existingBlockCount + idx)
+            if (startFocusNowEpochMillis != null) {
+                entity.copy(
+                    executionStatus = BlockExecutionStatus.IN_PROGRESS.name,
+                    focusStartedAtMillis = startFocusNowEpochMillis,
+                    focusElapsedMs = 0L,
+                    isFocusPaused = false,
+                    startPromptSent = true,
+                    endPromptSent = false
+                )
+            } else {
+                entity
+            }
+        }
 
         val actCount = dao.countUpcomingActivitiesForDate(ownerKey, dateKey)
         val upcoming = UpcomingActivity(
@@ -1619,13 +1955,41 @@ class WellnessRepository(
         )
         val actEntity = upcoming.toEntity(dateKey, actCount)
 
+        pinCustomIcon(effectiveIcon)
+        newGoalActivityEntity?.let { goalDao.upsertGoalActivity(it) }
         goalDao.upsertScheduledActivity(saEntity)
         dao.insertScheduleBlocks(blockEntities)
         dao.upsertUpcomingActivity(actEntity)
 
+        // Shield all linked records in sync_outbox upfront before awaiting remote pushes.
+        newGoalActivityEntity?.let { gAct ->
+            syncManager.enqueuePendingChanges(
+                com.example.data.local.PendingSyncEntityType.GOAL_ACTIVITY,
+                listOf(gAct.id),
+                com.example.data.local.PendingSyncOperation.UPSERT
+            )
+        }
+        syncManager.enqueuePendingChanges(
+            com.example.data.local.PendingSyncEntityType.SCHEDULED_ACTIVITY,
+            listOf(saEntity.id),
+            com.example.data.local.PendingSyncOperation.UPSERT
+        )
+        syncManager.enqueuePendingChanges(
+            com.example.data.local.PendingSyncEntityType.SCHEDULE_BLOCK,
+            blockEntities.map { it.id },
+            com.example.data.local.PendingSyncOperation.UPSERT
+        )
+        syncManager.enqueuePendingChanges(
+            com.example.data.local.PendingSyncEntityType.UPCOMING_ACTIVITY,
+            listOf(actEntity.id),
+            com.example.data.local.PendingSyncOperation.UPSERT
+        )
+
+        newGoalActivityEntity?.let { syncManager.pushGoalActivities(listOf(it)) }
         syncManager.pushScheduledActivities(listOf(saEntity))
         syncManager.pushScheduleBlocks(blockEntities)
         syncManager.pushUpcomingActivities(listOf(actEntity))
+        onFirstBlockCreated?.invoke(blockEntities.first().toDomain())
         return saEntity.toDomain()
     }
 

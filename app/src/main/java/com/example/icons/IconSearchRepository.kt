@@ -418,14 +418,36 @@ class IconSearchRepository(
         return result.toList()
     }
 
-    suspend fun ensureVectorCached(fullIconId: String) {
+    suspend fun ensureVectorCached(fullIconId: String, pin: Boolean = false) {
         val cleanId = fullIconId.removePrefix("iconify:")
+        if (pin) IconVectorCache.pin(cleanId)
         if (IconVectorCache.contains(cleanId)) return
         val parts = cleanId.split(':')
         if (parts.size != 2) return
         val vectors = remoteDataSource.fetchVectors(parts[0], listOf(parts[1]))
         vectors.forEach { (id, rec) ->
-            IconVectorCache.putRaw(id, rec.width, rec.height, rec.body)
+            IconVectorCache.putRaw(id, rec.width, rec.height, rec.body, pin = pin)
+        }
+    }
+
+    suspend fun hydrateMissingVectors(fullIconIds: Collection<String>, pin: Boolean = true) {
+        if (fullIconIds.isEmpty()) return
+        val cleaned = fullIconIds
+            .map { it.removePrefix("iconify:").trim() }
+            .filter { it.contains(':') && !it.contains(' ') }
+            .distinct()
+        if (cleaned.isEmpty()) return
+        if (pin) cleaned.forEach { IconVectorCache.pin(it) }
+        val missing = cleaned.filter { !IconVectorCache.contains(it) }
+        if (missing.isEmpty()) return
+        missing.groupBy { it.substringBefore(':') }.forEach { (prefix, ids) ->
+            val names = ids.map { it.substringAfter(':') }.distinct()
+            names.chunked(VECTOR_BATCH_SIZE).forEach { chunk ->
+                val vectors = remoteDataSource.fetchVectors(prefix, chunk)
+                vectors.forEach { (id, rec) ->
+                    IconVectorCache.putRaw(id, rec.width, rec.height, rec.body, pin = pin)
+                }
+            }
         }
     }
 

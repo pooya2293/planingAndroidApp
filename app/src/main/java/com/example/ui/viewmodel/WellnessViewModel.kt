@@ -135,7 +135,10 @@ data class WellnessUiState(
     val activeEndPrompt: ActivityEndPromptState? = null,
     val hasUnclaimedLegacyData: Boolean = false,
     val manualSyncState: ManualSyncUiState = ManualSyncUiState(),
-    val activityEditorMode: ActivityEditorMode? = null
+    val activityEditorMode: ActivityEditorMode? = null,
+    val statsSelectedDateKey: String = LocalDate.now().toString(),
+    val statsBlocksByDate: Map<String, List<ScheduleBlock>> = emptyMap(),
+    val statsActivitiesByDate: Map<String, List<UpcomingActivity>> = emptyMap()
 )
 
 sealed interface ActivityEditorMode {
@@ -361,11 +364,30 @@ class WellnessViewModel(
         GoalTreeBundle(nodes, activities, scheduled)
     }
 
-    private val cloudSyncMetaFlow: Flow<Pair<Boolean, ManualSyncUiState>> = combine(
+    private val statsSelectedDateFlow = MutableStateFlow(initialToday)
+
+    private data class MetaAndStatsBundle(
+        val hasUnclaimedLegacyData: Boolean,
+        val manualSyncState: ManualSyncUiState,
+        val statsSelectedDate: LocalDate,
+        val blocksByDate: Map<String, List<ScheduleBlock>>,
+        val activitiesByDate: Map<String, List<UpcomingActivity>>
+    )
+
+    private val metaAndStatsFlow: Flow<MetaAndStatsBundle> = combine(
         repository.hasUnclaimedLegacyDataFlow,
-        repository.manualSyncUiStateFlow
-    ) { hasLegacy, manualSync ->
-        hasLegacy to manualSync
+        repository.manualSyncUiStateFlow,
+        statsSelectedDateFlow,
+        repository.allScheduleBlocksByDateFlow(),
+        repository.allUpcomingActivitiesByDateFlow()
+    ) { hasLegacy, manualSync, statsDate, blocksByDate, activitiesByDate ->
+        MetaAndStatsBundle(
+            hasUnclaimedLegacyData = hasLegacy,
+            manualSyncState = manualSync,
+            statsSelectedDate = statsDate,
+            blocksByDate = blocksByDate,
+            activitiesByDate = activitiesByDate
+        )
     }
 
     val uiState: StateFlow<WellnessUiState> = combine(
@@ -373,10 +395,10 @@ class WellnessViewModel(
         aiStateFlow,
         liveBundleFlow,
         goalTreeFlow,
-        cloudSyncMetaFlow
-    ) { core, ai, bundle, goalTree, cloudMeta ->
-        val hasUnclaimedLegacyData = cloudMeta.first
-        val manualSyncState = cloudMeta.second
+        metaAndStatsFlow
+    ) { core, ai, bundle, goalTree, meta ->
+        val hasUnclaimedLegacyData = meta.hasUnclaimedLegacyData
+        val manualSyncState = meta.manualSyncState
         val dateData = core.dateData
         val goals = core.goals
         val window = core.calendarPair.first
@@ -479,7 +501,10 @@ class WellnessViewModel(
             activeEndPrompt = decision.activeEndPrompt,
             hasUnclaimedLegacyData = hasUnclaimedLegacyData,
             manualSyncState = manualSyncState,
-            activityEditorMode = inter.activityEditorMode
+            activityEditorMode = inter.activityEditorMode,
+            statsSelectedDateKey = meta.statsSelectedDate.toString(),
+            statsBlocksByDate = meta.blocksByDate,
+            statsActivitiesByDate = meta.activitiesByDate
         )
     }.stateIn(
         scope = viewModelScope,
@@ -535,12 +560,37 @@ class WellnessViewModel(
 
     fun syncChangesToCloud() {
         viewModelScope.launch {
-            val result = repository.syncPendingChangesNow()
+            val result = repository.syncPendingChangesNow(showUiProgress = true)
             if (result.isSuccess) {
                 delay(1_800L)
                 repository.clearManualSyncSuccess()
             }
         }
+    }
+
+    fun onNetworkRestored() {
+        viewModelScope.launch {
+            repository.syncPendingChangesNow(showUiProgress = false)
+        }
+    }
+
+    fun selectStatsDate(dateKey: String) {
+        runCatching { LocalDate.parse(dateKey) }.getOrNull()?.let { date ->
+            statsSelectedDateFlow.value = date
+        }
+    }
+
+    fun shiftStatsWeek(deltaWeeks: Int) {
+        statsSelectedDateFlow.value = statsSelectedDateFlow.value.plusWeeks(deltaWeeks.toLong())
+    }
+
+    fun shiftStatsMonth(deltaMonths: Int) {
+        val current = statsSelectedDateFlow.value
+        statsSelectedDateFlow.value = com.example.ui.stats.StatsAnalyticsEngine.shiftJalaliMonth(current, deltaMonths)
+    }
+
+    fun jumpStatsToToday() {
+        statsSelectedDateFlow.value = todayDateFlow.value
     }
 
     private fun isDefaultPmClockMode(now: LocalDateTime): Boolean =
@@ -1259,14 +1309,15 @@ class WellnessViewModel(
         startTime: String,
         endTime: String,
         fillHex: Long,
-        icon: BlockIcon
+        icon: BlockIcon,
+        goalId: String? = null
     ) {
         val dk = selectedDateFlow.value
         if (interactionFlow.value.activityEditorMode != null) {
             interactionFlow.value = interactionFlow.value.copy(activityEditorMode = null)
         }
         viewModelScope.launch {
-            repository.addCustomActivity(dk, title, startTime, endTime, fillHex, icon)
+            repository.addCustomActivity(dk, title, startTime, endTime, fillHex, icon, goalId = goalId)
             showBanner("Added \"$title\" to schedule")
         }
     }
@@ -1277,7 +1328,9 @@ class WellnessViewModel(
         startTime: String,
         endTime: String,
         fillHex: Long,
-        icon: BlockIcon
+        icon: BlockIcon,
+        updateGoalLink: Boolean = false,
+        goalId: String? = null
     ) {
         val dk = selectedDateFlow.value
         viewModelScope.launch {
@@ -1294,7 +1347,17 @@ class WellnessViewModel(
                     activityEditorMode = null
                 )
             }
-            repository.updateUpcomingActivity(dk, activity, newTitle, startTime, endTime, fillHex, icon)
+            repository.updateUpcomingActivity(
+                dateKey = dk,
+                activity = activity,
+                newTitle = newTitle,
+                startTime = startTime,
+                endTime = endTime,
+                fillHex = fillHex,
+                icon = icon,
+                updateGoalLink = updateGoalLink,
+                goalId = goalId
+            )
             showBanner("Updated \"${newTitle.trim()}\"")
         }
     }
@@ -1934,6 +1997,36 @@ class WellnessViewModel(
                 durationMins = durationMins,
                 fillHex = fillHex,
                 icon = icon,
+                nowEpochMillis = nowEpochMillis
+            )
+            if (started != null) {
+                decisionStateFlow.value = decisionStateFlow.value.copy(
+                    activeStartPrompt = null,
+                    activeFocusBlockId = started.id,
+                    isFocusScreenVisible = true,
+                    activeEndPrompt = null,
+                    endPromptDeadlineEpochMillis = null
+                )
+            }
+        }
+    }
+
+    /**
+     * Schedules a [GoalActivity] from My Goals Play Mode onto today's Timeline and immediately
+     * launches Focus Mode while preserving its original name, icon, and Goal relationship.
+     */
+    fun startGoalActivityFocus(
+        activity: GoalActivity,
+        nowDateTime: LocalDateTime = clockSnapshotFlow.value.dateTime,
+        nowEpochMillis: Long = clockSnapshotFlow.value.epochMillis
+    ) {
+        val dk = todayDateFlow.value.toString()
+        val nowMins = nowDateTime.hour * 60 + nowDateTime.minute
+        viewModelScope.launch {
+            val started = repository.startGoalActivityFocusSession(
+                activity = activity,
+                dateKey = dk,
+                startMins24 = nowMins,
                 nowEpochMillis = nowEpochMillis
             )
             if (started != null) {

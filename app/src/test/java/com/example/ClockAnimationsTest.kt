@@ -1,7 +1,11 @@
 package com.example
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import com.example.data.model.BlockIcon
 import com.example.data.model.ClockPeriod
@@ -16,7 +20,9 @@ import com.example.ui.components.computeInstagramWaveArc
 import com.example.ui.components.computeTickingSecondPosition
 import com.example.ui.components.computeWedgeCompletionFraction
 import com.example.ui.components.instagramSpeedCurve
+import com.example.ui.screens.HomeDashboardScreen
 import com.example.ui.theme.SketchbookTheme
+import com.example.ui.viewmodel.WellnessUiState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -355,5 +361,118 @@ class ClockAnimationsTest {
         }
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("close_expanded_clock").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("clock_hands_overlay").assertIsDisplayed()
+    }
+
+    @Test
+    fun homeDashboardClock_hidesHandsOnPastDay_andRestoresWhenReturningToToday() {
+        var isToday by mutableStateOf(true)
+        var selectedDateKey by mutableStateOf("2026-12-19")
+        val amBlocks = listOf(
+            block("a1", ClockPeriod.AM, "08:00", "09:30", "Focus", BlockIcon.CODE)
+        )
+
+        composeTestRule.setContent {
+            SketchbookTheme {
+                HomeDashboardScreen(
+                    uiState = WellnessUiState(
+                        todayKey = "2026-12-19",
+                        selectedDateKey = selectedDateKey,
+                        isSelectedDateToday = isToday,
+                        nowHours24 = 9,
+                        nowMinutes = 15,
+                        nowSeconds = 0,
+                        nowMins24 = 9 * 60 + 15,
+                        isPmCoinSide = false,
+                        amBlocks = amBlocks,
+                        pmBlocks = emptyList()
+                    ),
+                    onOpenProfile = {},
+                    onToggleCoinFlip = {},
+                    onOpenExpandedClock = {},
+                    onSelectBlock = {},
+                    onDragBlockTo = {},
+                    onDropBlock = {},
+                    onAdjustDuration = {},
+                    onResetPreview = {},
+                    onDoneEditing = {},
+                    onUpdateCalories = {},
+                    onUpdateProtein = {},
+                    onAddQuickMeal = { _, _ -> },
+                    onUpdateWater = {},
+                    onUpdateCaffeine = {},
+                    onUpdateCigarettes = {},
+                    onUpdateExtraHabit = { _, _ -> },
+                    onQuickLog = {},
+                    onSaveQuickLogs = {},
+                    onToggleActivityCompleted = {},
+                    onAddCustomActivity = { _, _, _, _, _ -> },
+                    onUpdateActivity = { _, _, _, _, _, _ -> },
+                    onDeleteActivity = {},
+                    onAddClockBlock = { _, _, _, _, _, _ -> },
+                    onUpdateScheduleBlock = { _, _, _, _, _, _ -> },
+                    onReorderScheduleBlocks = { _, _ -> },
+                    onDeleteScheduleBlock = {},
+                    onUpdateGoalPercent = { _, _ -> }
+                )
+            }
+        }
+
+        // Current day displays active clock hands
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("clock_hands_overlay").assertIsDisplayed()
+
+        // Navigate to previous day -> clock hands must disappear completely
+        composeTestRule.runOnIdle {
+            selectedDateKey = "2026-12-18"
+            isToday = false
+        }
+        composeTestRule.waitForIdle()
+        assertEquals(0, composeTestRule.onAllNodesWithTag("clock_hands_overlay").fetchSemanticsNodes().size)
+
+        // Return to current day -> clock hands reappear
+        composeTestRule.runOnIdle {
+            selectedDateKey = "2026-12-19"
+            isToday = true
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("clock_hands_overlay").assertIsDisplayed()
+    }
+
+    @Test
+    fun expandedClockOverlay_hidesHandsOnPastDay() {
+        composeTestRule.setContent {
+            SketchbookTheme {
+                ExpandedClockOverlay(
+                    locationName = "Tehran, IR",
+                    expandedPeriod = ClockPeriod.AM,
+                    nowHours24 = 9,
+                    nowMinutes = 20,
+                    nowMins24 = 9 * 60 + 20,
+                    amBlocks = listOf(block("a1", ClockPeriod.AM, "09:10", "09:35", "Read", BlockIcon.BOOK)),
+                    pmBlocks = emptyList(),
+                    amWeather = emptyList(),
+                    pmWeather = emptyList(),
+                    selectedWeatherIndex = null,
+                    selectedBlock = null,
+                    scheduleImpact = ScheduleImpact(),
+                    bedtimeMins = 23 * 60,
+                    nowSecondsOverride = 12f,
+                    isCurrentDay = false,
+                    onTogglePeriod = {},
+                    onSelectWeatherSlot = {},
+                    onSelectBlock = {},
+                    onDragBlockTo = {},
+                    onDropBlock = {},
+                    onAdjustDuration = {},
+                    onResetPreview = {},
+                    onDoneEditing = {},
+                    onDismiss = {}
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("close_expanded_clock").assertIsDisplayed()
+        assertEquals(0, composeTestRule.onAllNodesWithTag("clock_hands_overlay").fetchSemanticsNodes().size)
     }
 }

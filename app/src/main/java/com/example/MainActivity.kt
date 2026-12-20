@@ -73,7 +73,7 @@ import com.example.ui.screens.GoalsMindMapScreen
 import com.example.ui.screens.HomeDashboardScreen
 import com.example.ui.screens.MonthlyCalendarPathScreen
 import com.example.ui.screens.ProfileScreen
-import com.example.ui.screens.StatsScreen
+import com.example.ui.stats.StatsScreen
 import com.example.ui.theme.CardWhite
 import com.example.ui.theme.InkNavy
 import com.example.ui.theme.LocalAutoThemeEnabled
@@ -399,6 +399,42 @@ private fun AuthenticatedSketchbookShell(
     }
 
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val customIconKeys = remember(
+        uiState.goalNodes,
+        uiState.goalActivities,
+        uiState.amBlocks,
+        uiState.pmBlocks,
+        uiState.upcomingActivities
+    ) {
+        buildList {
+            uiState.goalNodes.forEach { if (it.icon.isIconify) add(it.icon.key) }
+            uiState.goalActivities.forEach { if (it.icon.isIconify) add(it.icon.key) }
+            uiState.amBlocks.forEach { if (it.icon.isIconify) add(it.icon.key) }
+            uiState.pmBlocks.forEach { if (it.icon.isIconify) add(it.icon.key) }
+            uiState.upcomingActivities.forEach { if (it.icon.isIconify) add(it.icon.key) }
+        }.distinct().sorted()
+    }
+    val latestCustomIconKeys = androidx.compose.runtime.rememberUpdatedState(customIconKeys)
+    LaunchedEffect(customIconKeys) {
+        if (customIconKeys.isNotEmpty()) {
+            com.example.ui.components.SharedIconSearchProvider.hydrateMissingVectors(customIconKeys)
+        }
+    }
+    LaunchedEffect(context, viewModel, ownerKey) {
+        var wasOffline = false
+        var firstEmission = true
+        com.example.data.repository.NetworkConnectivityMonitor.observeIsOnline(context).collect { isOnline ->
+            if (isOnline && (wasOffline || firstEmission)) {
+                viewModel.onNetworkRestored()
+                val keys = latestCustomIconKeys.value
+                if (keys.isNotEmpty()) {
+                    com.example.ui.components.SharedIconSearchProvider.hydrateMissingVectors(keys)
+                }
+            }
+            wasOffline = !isOnline
+            firstEmission = false
+        }
+    }
     val authFeedback by authViewModel.feedback.collectAsStateWithLifecycle()
     val calendarListState = rememberLazyListState()
     val isPureWhiteCalendar = !uiState.isProfileOpen &&
@@ -524,6 +560,21 @@ private fun AuthenticatedSketchbookShell(
                     goalActivities = uiState.goalActivities,
                     onSaveNewActivity = viewModel::addCustomActivity,
                     onUpdateActivity = viewModel::updateUpcomingActivity,
+                    onSaveNewActivityWithGoal = { title, start, end, fillHex, icon, goalId ->
+                        viewModel.addCustomActivity(title, start, end, fillHex, icon, goalId = goalId)
+                    },
+                    onUpdateActivityWithGoal = { activity, newTitle, start, end, fillHex, icon, goalId ->
+                        viewModel.updateUpcomingActivity(
+                            activity = activity,
+                            newTitle = newTitle,
+                            startTime = start,
+                            endTime = end,
+                            fillHex = fillHex,
+                            icon = icon,
+                            updateGoalLink = true,
+                            goalId = goalId
+                        )
+                    },
                     onDeleteActivity = viewModel::deleteUpcomingActivity,
                     onCreateGoalActivity = { goalId, title, desc, status, fillHex, icon, durMins, onCreated ->
                         viewModel.createGoalActivity(goalId, title, desc, status, fillHex, icon, durMins, onCreated)
@@ -639,6 +690,10 @@ private fun AuthenticatedSketchbookShell(
                     DashboardTab.STATS -> StatsScreen(
                         uiState = uiState,
                         userAvatarModel = activeUser.avatarModel,
+                        onSelectStatsDate = viewModel::selectStatsDate,
+                        onShiftStatsWeek = viewModel::shiftStatsWeek,
+                        onShiftStatsMonth = viewModel::shiftStatsMonth,
+                        onJumpStatsToToday = viewModel::jumpStatsToToday,
                         onBackHome = { viewModel.selectTab(DashboardTab.HOME) },
                         onOpenProfile = viewModel::openProfile
                     )
@@ -662,7 +717,8 @@ private fun AuthenticatedSketchbookShell(
                         onQuickLog = viewModel::triggerQuickLog,
                         onUpdateGoalPercent = viewModel::updateGoalPercent,
                         onBackHome = { viewModel.selectTab(DashboardTab.HOME) },
-                        onOpenProfile = viewModel::openProfile
+                        onOpenProfile = viewModel::openProfile,
+                        onPlayGoalActivity = viewModel::startGoalActivityFocus
                     )
                 }
             }
@@ -711,7 +767,9 @@ private fun AuthenticatedSketchbookShell(
             statusBanner = uiState.statusBanner,
             canUndoBanner = uiState.canUndoBanner,
             onUndoScheduleAction = viewModel::undoLastScheduleAction,
-            nowSeconds = uiState.nowSeconds
+            nowSeconds = uiState.nowSeconds,
+            isCurrentDay = uiState.isSelectedDateToday &&
+                (uiState.selectedDateKey.isBlank() || uiState.selectedDateKey == uiState.todayKey)
         )
     }
 

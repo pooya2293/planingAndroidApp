@@ -79,7 +79,8 @@ fun ExpandedClockOverlay(
     statusBanner: String? = null,
     canUndoBanner: Boolean = false,
     onUndoScheduleAction: () -> Unit = {},
-    nowSeconds: Int = 0
+    nowSeconds: Int = 0,
+    isCurrentDay: Boolean = true
 ) {
     val displayConfig = buildClockDisplayConfig(
         facePeriod = expandedPeriod,
@@ -91,7 +92,8 @@ fun ExpandedClockOverlay(
         pmWeather = pmWeather,
         sleepBoundaryMins24 = sleepBoundaryMins24,
         nowMinutes = nowMinutes,
-        nowSeconds = nowSeconds
+        nowSeconds = nowSeconds,
+        isCurrentDay = isCurrentDay
     )
     val allWeather = amWeather + pmWeather
     val displayedWeather = displayConfig.weatherSlots
