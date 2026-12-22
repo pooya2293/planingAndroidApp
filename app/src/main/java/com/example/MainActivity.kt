@@ -96,16 +96,6 @@ import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     private var notificationIntentState by mutableStateOf<Intent?>(null)
-    private var activeSleepInteractionHook: (() -> Unit)? = null
-
-    internal fun setSleepInteractionHook(hook: (() -> Unit)?) {
-        activeSleepInteractionHook = hook
-    }
-
-    override fun onUserInteraction() {
-        super.onUserInteraction()
-        activeSleepInteractionHook?.invoke()
-    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -412,19 +402,16 @@ private fun AuthenticatedSketchbookShell(
             onSleepDetected = { record -> viewModel.onSleepRecordDetected(record) }
         )
         sleepMonitor.start()
-        val hostActivity = context as? MainActivity
-        hostActivity?.setSleepInteractionHook { sleepMonitor.recordUserInteraction() }
         val observer = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_RESUME -> sleepMonitor.recordAppResumed()
-                Lifecycle.Event.ON_PAUSE -> sleepMonitor.recordAppPaused()
-                else -> Unit
+            if (event == Lifecycle.Event.ON_RESUME) {
+                // Only refreshes cycle state and replays real OS lock/unlock events from UsageStatsManager.
+                // App open/close/touch events are NEVER treated as sleep/wake timestamps.
+                sleepMonitor.onAppForegrounded()
             }
         }
         sleepLifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             sleepLifecycleOwner.lifecycle.removeObserver(observer)
-            hostActivity?.setSleepInteractionHook(null)
             sleepMonitor.stop()
         }
     }
@@ -439,6 +426,12 @@ private fun AuthenticatedSketchbookShell(
     }
 
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    LaunchedEffect(context, uiState.metrics.sleepTrackingStartMins) {
+        com.example.data.sleep.SleepActivityMonitor.syncTrackingStartMins(
+            context = context.applicationContext,
+            newStartMins = uiState.metrics.sleepTrackingStartMins
+        )
+    }
     val customIconKeys = remember(
         uiState.goalNodes,
         uiState.goalActivities,
@@ -669,6 +662,7 @@ private fun AuthenticatedSketchbookShell(
                     onBackHome = viewModel::closeProfile,
                     onToggleWeeklyHoliday = viewModel::toggleWeeklyHoliday,
                     onUpdateStreakRequirement = viewModel::updateStreakDailyRequirement,
+                    onUpdateSleepTrackingStartMins = viewModel::updateSleepTrackingStartMins,
                     onImportLegacyData = viewModel::importLegacyDefaultData,
                     onDismissLegacyData = viewModel::dismissLegacyDefaultData,
                     autoThemeEnabled = LocalAutoThemeEnabled.current,

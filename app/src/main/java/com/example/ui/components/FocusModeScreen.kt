@@ -408,7 +408,7 @@ fun FocusModeScreen(
 
                     // Primary Countdown Timer Display
                     Text(
-                        text = formatHms(metrics.elapsedSeconds),
+                        text = formatHms(metrics.remainingSeconds),
                         style = MaterialTheme.typography.displaySmall.copy(
                             fontWeight = FontWeight.Bold,
                             fontSize = 40.sp,

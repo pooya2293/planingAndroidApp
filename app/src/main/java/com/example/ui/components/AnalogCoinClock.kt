@@ -33,8 +33,14 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.CenterFocusStrong
 import androidx.compose.material.icons.rounded._360
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.res.stringResource
+import com.example.R
+import com.example.data.sleep.formatMinutesOfDay
+import com.example.data.sleep.formatSleepDuration
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -788,6 +794,95 @@ fun HeroCoinClockSection(
             onResetPreview = onResetPreview,
             onDoneEditing = onDoneEditing
         )
+
+        // Compact Sleep Interval summary chip (strictly separate from Activity wedges).
+        // If the sleep interval lies on the opposite AM/PM clock face, tapping flips to it.
+        if (sleepIntervals.isNotEmpty() && selectedBlock == null) {
+            val activeHasArc = if (isPmSide) {
+                pmFaceConfig.visibleSleepArcs.isNotEmpty()
+            } else {
+                amFaceConfig.visibleSleepArcs.isNotEmpty()
+            }
+            val otherFaceLabel = if (isPmSide) {
+                stringResource(R.string.sleep_clock_chip_flip_am)
+            } else {
+                stringResource(R.string.sleep_clock_chip_flip_pm)
+            }
+            SleepIntervalChip(
+                sleepIntervals = sleepIntervals,
+                showFlipHint = !activeHasArc,
+                flipHintLabel = otherFaceLabel,
+                onClick = if (!activeHasArc) onToggleCoinFlip else null
+            )
+        }
+    }
+}
+
+@Composable
+internal fun SleepIntervalChip(
+    sleepIntervals: List<SleepClockArc>,
+    showFlipHint: Boolean = false,
+    flipHintLabel: String = "",
+    onClick: (() -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    if (sleepIntervals.isEmpty()) return
+    val sleepIndigo = Color(0xFF4A5BA8)
+    val summaryText = remember(sleepIntervals) {
+        val label = sleepIntervals.joinToString(" • ") { arc ->
+            val start = formatMinutesOfDay(arc.startMins24)
+            val end = if (arc.endMins24 >= 1440) "24:00" else formatMinutesOfDay(arc.endMins24)
+            val dur = formatSleepDuration(arc.spanMins)
+            "$start–$end ($dur)"
+        }
+        label
+    }
+    val clickMod = if (onClick != null) {
+        Modifier
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(999.dp))
+            .clickable(onClick = onClick)
+    } else {
+        Modifier
+    }
+    Box(
+        modifier = modifier
+            .then(clickMod)
+            .testTag("clock_sleep_interval_chip"),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            shape = RoundedCornerShape(999.dp),
+            color = sleepIndigo.copy(alpha = 0.12f),
+            border = BorderStroke(1.dp, sleepIndigo.copy(alpha = 0.36f))
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Bedtime,
+                    contentDescription = stringResource(R.string.sleep_clock_chip_label),
+                    tint = sleepIndigo,
+                    modifier = Modifier.size(14.dp)
+                )
+                Text(
+                    text = "${stringResource(R.string.sleep_clock_chip_label)} $summaryText",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = sleepIndigo,
+                    maxLines = 1
+                )
+                if (showFlipHint && flipHintLabel.isNotBlank()) {
+                    Text(
+                        text = "• $flipHintLabel",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = InkNavy,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -1774,15 +1869,15 @@ private fun DrawScope.drawSleepIntervalBand(
     val sweepDeg = if (rawSweep <= 0f) rawSweep + 360f else rawSweep
     if (sweepDeg < 0.8f) return
 
-    val bandOuter = rOuter - 2.5f * scale
-    val bandInner = rOuter * 0.79f
-    val bandThickness = (bandOuter - bandInner).coerceAtLeast(8f * scale)
+    val bandOuter = rOuter - 2.0f * scale
+    val bandInner = rOuter * 0.77f
+    val bandThickness = (bandOuter - bandInner).coerceAtLeast(10f * scale)
     val bandMidRadius = bandInner + bandThickness * 0.5f
     val sleepIndigo = Color(0xFF4A5BA8)
-    val sleepFillAlpha = if (arc.isUserEdited) 0.25f else 0.19f
-    val sleepStrokeAlpha = if (arc.isUserEdited) 0.68f else 0.52f
+    val sleepFillAlpha = if (arc.isUserEdited) 0.34f else 0.28f
+    val sleepStrokeAlpha = if (arc.isUserEdited) 0.88f else 0.76f
 
-    // Translucent soft indigo band fill
+    // Translucent indigo band fill clearly distinct from solid activity wedges
     drawArc(
         color = sleepIndigo.copy(alpha = sleepFillAlpha),
         startAngle = startDeg,
@@ -1793,8 +1888,8 @@ private fun DrawScope.drawSleepIntervalBand(
         style = Stroke(width = bandThickness, cap = StrokeCap.Butt)
     )
 
-    // Dashed inner rim accent to distinguish sleep from solid activity wedges
-    val dash = PathEffect.dashPathEffect(floatArrayOf(4.2f * scale, 3.2f * scale))
+    // Crisp dashed inner & outer rim borders to distinguish sleep from activity wedges
+    val dash = PathEffect.dashPathEffect(floatArrayOf(4.6f * scale, 2.8f * scale))
     drawArc(
         color = sleepIndigo.copy(alpha = sleepStrokeAlpha),
         startAngle = startDeg,
@@ -1802,35 +1897,46 @@ private fun DrawScope.drawSleepIntervalBand(
         useCenter = false,
         topLeft = Offset(cx - bandInner, cy - bandInner),
         size = Size(bandInner * 2f, bandInner * 2f),
-        style = Stroke(width = 1.4f * scale, pathEffect = dash)
+        style = Stroke(width = 1.6f * scale, pathEffect = dash)
     )
     drawArc(
-        color = sleepIndigo.copy(alpha = sleepStrokeAlpha * 0.85f),
+        color = sleepIndigo.copy(alpha = sleepStrokeAlpha * 0.9f),
         startAngle = startDeg,
         sweepAngle = sweepDeg,
         useCenter = false,
         topLeft = Offset(cx - bandOuter, cy - bandOuter),
         size = Size(bandOuter * 2f, bandOuter * 2f),
-        style = Stroke(width = 1.2f * scale, pathEffect = dash)
+        style = Stroke(width = 1.4f * scale, pathEffect = dash)
     )
 
-    // Tiny subtle crescent moon badge centered inside the sleep band when wide enough
-    if (sweepDeg >= 20f) {
+    // Solid radial start & end caps marking bedtime and wake-up boundaries on the dial
+    listOf(startDeg, startDeg + sweepDeg).forEach { deg ->
+        drawLine(
+            color = sleepIndigo.copy(alpha = sleepStrokeAlpha),
+            start = polar(cx, cy, bandInner - 1.5f * scale, deg),
+            end = polar(cx, cy, bandOuter + 1.5f * scale, deg),
+            strokeWidth = 2.0f * scale,
+            cap = StrokeCap.Round
+        )
+    }
+
+    // Subtle crescent moon badge centered inside the sleep band when wide enough
+    if (sweepDeg >= 16f) {
         val midDeg = startDeg + sweepDeg / 2f
         val badgeCenter = polar(cx, cy, bandMidRadius, midDeg)
-        val badgeR = (bandThickness * 0.34f).coerceIn(3.8f * scale, 6.2f * scale)
+        val badgeR = (bandThickness * 0.36f).coerceIn(4.4f * scale, 6.8f * scale)
         drawCircle(
-            color = CardWhite.copy(alpha = 0.88f),
+            color = CardWhite.copy(alpha = 0.94f),
             radius = badgeR,
             center = badgeCenter
         )
         drawCircle(
-            color = sleepIndigo.copy(alpha = 0.88f),
-            radius = badgeR * 0.60f,
+            color = sleepIndigo.copy(alpha = 0.95f),
+            radius = badgeR * 0.62f,
             center = Offset(badgeCenter.x - badgeR * 0.14f, badgeCenter.y)
         )
         drawCircle(
-            color = CardWhite.copy(alpha = 0.92f),
+            color = CardWhite.copy(alpha = 0.96f),
             radius = badgeR * 0.48f,
             center = Offset(badgeCenter.x + badgeR * 0.22f, badgeCenter.y - badgeR * 0.16f)
         )

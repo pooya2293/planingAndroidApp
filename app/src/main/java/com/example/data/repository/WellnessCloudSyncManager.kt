@@ -229,12 +229,14 @@ internal class WellnessCloudSyncManager(
         val existingNodes = goalDao.getAllGoalNodesOnce(ownerKey)
         val existingGoalActs = goalDao.getAllGoalActivitiesOnce(ownerKey)
         val existingScheduled = goalDao.getAllScheduledActivitiesOnce(ownerKey)
+        val existingSleepRecords = sleepDao.getAllSleepRecordsOnce(ownerKey)
         val hadOwnedLocalData = existingMetrics != null ||
             existingDays.isNotEmpty() ||
             existingBlocks.isNotEmpty() ||
             existingUpcoming.isNotEmpty() ||
             existingNodes.isNotEmpty() ||
-            existingGoalActs.isNotEmpty()
+            existingGoalActs.isNotEmpty() ||
+            existingSleepRecords.isNotEmpty()
 
         val metricsToSave = existingMetrics ?: defaultMetricsFactory().also { dao.upsertMetrics(it) }
         val dayMetricsToSave = if (existingDays.isNotEmpty()) existingDays else {
@@ -280,6 +282,9 @@ internal class WellnessCloudSyncManager(
         if (existingScheduled.isNotEmpty()) {
             pushScheduledActivities(existingScheduled)
         }
+        if (existingSleepRecords.isNotEmpty()) {
+            pushSleepRecords(existingSleepRecords)
+        }
         pushSettings(
             metrics = metricsToSave,
             defaultGoalTreeSeededOverride = true,
@@ -308,6 +313,7 @@ internal class WellnessCloudSyncManager(
         val sourceNodes = goalDao.getAllGoalNodesOnce(sourceOwnerKey)
         val sourceActivities = goalDao.getAllGoalActivitiesOnce(sourceOwnerKey)
         val sourceScheduled = goalDao.getAllScheduledActivitiesOnce(sourceOwnerKey)
+        val sourceSleepRecords = sleepDao.getAllSleepRecordsOnce(sourceOwnerKey)
         val hasSourceData = sourceMetrics != null ||
             sourceDays.isNotEmpty() ||
             sourceBlocks.isNotEmpty() ||
@@ -315,7 +321,8 @@ internal class WellnessCloudSyncManager(
             sourceGoals.isNotEmpty() ||
             sourceNodes.isNotEmpty() ||
             sourceActivities.isNotEmpty() ||
-            sourceScheduled.isNotEmpty()
+            sourceScheduled.isNotEmpty() ||
+            sourceSleepRecords.isNotEmpty()
         val localAccountId = sourceOwnerKey.removePrefix("local:")
         val localAccount = dao.getLocalAccountById(localAccountId)
 
@@ -389,6 +396,13 @@ internal class WellnessCloudSyncManager(
             )
         }
 
+        val sleepRecords = sourceSleepRecords.map {
+            it.copy(
+                id = normalizeId(it.id),
+                ownerKey = ownerKey
+            )
+        }
+
         val writes = listOf(
             remote.upsertDayMetrics(uid, days),
             remote.upsertScheduleBlocks(uid, blocks),
@@ -424,6 +438,11 @@ internal class WellnessCloudSyncManager(
         }
         if (activities.isNotEmpty()) goalDao.upsertGoalActivities(activities)
         if (scheduled.isNotEmpty()) goalDao.upsertScheduledActivities(scheduled)
+        if (sleepRecords.isNotEmpty()) {
+            sleepDao.upsertSleepRecords(sleepRecords)
+            // Keep sleep isolated: enqueue/push without blocking core account migration if rules aren't deployed yet.
+            pushSleepRecords(sleepRecords)
+        }
 
         dao.upsertLocalAccount(localAccount.copy(cloudMigrationPending = false, cloudMigrationStarted = false))
         Log.i(TAG, "Room-to-Firestore migration completed for UID=$uid")
@@ -555,10 +574,14 @@ internal class WellnessCloudSyncManager(
             RemoteSnapshotBatch(bundle.scheduledActivities, hasPendingWrites = false, isFromCache = bundle.isFromCache),
             pendingByType[PendingSyncEntityType.SCHEDULED_ACTIVITY].orEmpty()
         )
-        reconcileSleepRecords(
-            RemoteSnapshotBatch(bundle.sleepRecords, hasPendingWrites = false, isFromCache = bundle.isFromCache),
-            pendingByType[PendingSyncEntityType.SLEEP_RECORD].orEmpty()
-        )
+        if (!bundle.sleepRecordsUnavailable) {
+            reconcileSleepRecords(
+                RemoteSnapshotBatch(bundle.sleepRecords, hasPendingWrites = false, isFromCache = bundle.isFromCache),
+                pendingByType[PendingSyncEntityType.SLEEP_RECORD].orEmpty()
+            )
+        } else {
+            Log.w(TAG, "Skipping remote sleepRecords reconciliation because collection was unavailable; local records retained.")
+        }
     }
 
     private suspend fun reconcileSettings(
@@ -582,6 +605,7 @@ internal class WellnessCloudSyncManager(
                 streakDays = settings.streakDays,
                 earnedUsd = settings.earnedUsd,
                 bedtimeMins = settings.bedtimeMins,
+                sleepTrackingStartMins = settings.sleepTrackingStartMins.coerceIn(0, 1439),
                 locationName = settings.locationName,
                 activeQuickLogIdsCsv = "cig,caffeine,water",
                 habitCountsCsv = "",
@@ -592,6 +616,7 @@ internal class WellnessCloudSyncManager(
                 streakDays = settings.streakDays,
                 earnedUsd = settings.earnedUsd,
                 bedtimeMins = settings.bedtimeMins,
+                sleepTrackingStartMins = settings.sleepTrackingStartMins.coerceIn(0, 1439),
                 locationName = settings.locationName,
                 weeklyHolidaysCsv = settings.weeklyHolidaysCsv,
                 streakDailyRequirement = settings.streakDailyRequirement,

@@ -272,27 +272,42 @@ class FocusModeProgressTest {
             }
         }
 
-        // Immediately opens at 50% (00:15:00 elapsed, -15:00 remaining)
+        // Immediately opens at 50% (00:15:00 remaining, -15:00 remaining)
         composeTestRule.onNodeWithText("50%").assertIsDisplayed()
         composeTestRule.onNodeWithTag("focus_timer_text").assertTextContains("00:15:00")
         composeTestRule.onNodeWithText("-15:00").assertIsDisplayed()
 
-        // Advances in real time to 75% (00:22:30)
+        // 10:12 on a 10:00–10:30 block displays 00:18:00 remaining and ticks every second
+        composeTestRule.runOnIdle { currentNowMs = epochOf(2026, 12, 20, 10, 12, 0, zone) }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("focus_timer_text").assertTextContains("00:18:00")
+
+        composeTestRule.runOnIdle { currentNowMs = epochOf(2026, 12, 20, 10, 12, 1, zone) }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("focus_timer_text").assertTextContains("00:17:59")
+
+        // Advances in real time to 75% (00:07:30 remaining)
         composeTestRule.runOnIdle { currentNowMs = epochOf(2026, 12, 20, 10, 22, 30, zone) }
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithText("75%").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("focus_timer_text").assertTextContains("00:22:30")
+        composeTestRule.onNodeWithTag("focus_timer_text").assertTextContains("00:07:30")
 
-        // Before start clamps to 0%
+        // Before start clamps to 0% with full scheduled duration remaining
         composeTestRule.runOnIdle { currentNowMs = epochOf(2026, 12, 20, 9, 55, 0, zone) }
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithText("0%").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("focus_timer_text").assertTextContains("00:30:00")
+
+        // At exact end time displays 00:00:00
+        composeTestRule.runOnIdle { currentNowMs = epochOf(2026, 12, 20, 10, 30, 0, zone) }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("100%").assertIsDisplayed()
         composeTestRule.onNodeWithTag("focus_timer_text").assertTextContains("00:00:00")
 
-        // Past end clamps to 100%
+        // Past end clamps to 100% and 00:00:00 (never negative)
         composeTestRule.runOnIdle { currentNowMs = epochOf(2026, 12, 20, 10, 45, 0, zone) }
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithText("100%").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("focus_timer_text").assertTextContains("00:30:00")
+        composeTestRule.onNodeWithTag("focus_timer_text").assertTextContains("00:00:00")
     }
 }

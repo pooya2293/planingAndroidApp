@@ -55,7 +55,9 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -65,6 +67,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -75,8 +78,16 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.compose.SubcomposeAsyncImage
 import com.example.auth.ActiveAuthUser
+import com.example.data.sleep.SleepActivityMonitor
+import com.example.data.sleep.SleepDetectionEngine
+import com.example.data.sleep.SleepTrackingPhase
+import com.example.data.sleep.SleepUsageEventsReader
+import com.example.data.sleep.formatEpochToTimeLabel
 import com.example.auth.AuthMode
 import com.example.data.model.GoalItem
 import com.example.data.model.QuickLogKind
@@ -260,6 +271,7 @@ fun ProfileScreen(
     modifier: Modifier = Modifier,
     onToggleWeeklyHoliday: (DayOfWeek) -> Unit = {},
     onUpdateStreakRequirement: (Int) -> Unit = {},
+    onUpdateSleepTrackingStartMins: (Int) -> Unit = {},
     onImportLegacyData: () -> Unit = {},
     onDismissLegacyData: () -> Unit = {},
     autoThemeEnabled: Boolean = LocalAutoThemeEnabled.current,
@@ -850,6 +862,174 @@ fun ProfileScreen(
                     style = MaterialTheme.typography.bodyMedium,
                     color = InkMuted
                 )
+            }
+        }
+
+        // Configurable Sleep Tracking Start Time & OS Lock/Unlock Access Card
+        val settingsContext = LocalContext.current
+        val settingsLifecycleOwner = LocalLifecycleOwner.current
+        var sleepResumeTick by remember { mutableIntStateOf(0) }
+        DisposableEffect(settingsLifecycleOwner) {
+            val observer = LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_RESUME) {
+                    sleepResumeTick++
+                }
+            }
+            settingsLifecycleOwner.lifecycle.addObserver(observer)
+            onDispose { settingsLifecycleOwner.lifecycle.removeObserver(observer) }
+        }
+        val configuredStartMins = SleepDetectionEngine.normalizeStartMins(uiState.metrics.sleepTrackingStartMins)
+        val formattedStartTime = minsToHHMM(configuredStartMins)
+        val sleepTrackerStatus = remember(configuredStartMins, sleepResumeTick) {
+            runCatching { SleepActivityMonitor.loadStatusSummary(settingsContext) }.getOrNull()
+        }
+        val usageAccessGranted = remember(sleepResumeTick) {
+            SleepUsageEventsReader.hasUsageAccess(settingsContext)
+        }
+        Surface(
+            shape = RoundedCornerShape(26.dp),
+            color = CardWhite,
+            border = BorderStroke(1.dp, SoftBorderBlue),
+            shadowElevation = 6.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("sleep_tracking_settings_card")
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Bedtime,
+                            contentDescription = stringResource(R.string.sleep_settings_card_title),
+                            tint = InkNavy,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = stringResource(R.string.sleep_settings_card_title),
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = InkNavy
+                        )
+                    }
+                    Surface(
+                        shape = CircleShape,
+                        color = SurfaceContainer
+                    ) {
+                        Text(
+                            text = formattedStartTime,
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = InkNavy,
+                            modifier = Modifier
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                                .testTag("sleep_tracking_start_time_value")
+                        )
+                    }
+                }
+                Text(
+                    text = stringResource(R.string.sleep_settings_card_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = InkMuted
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val decreaseCd = stringResource(R.string.sleep_settings_decrease_cd)
+                    val increaseCd = stringResource(R.string.sleep_settings_increase_cd)
+                    OutlinedButton(
+                        onClick = {
+                            onUpdateSleepTrackingStartMins(
+                                SleepDetectionEngine.normalizeStartMins(configuredStartMins - 15)
+                            )
+                        },
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("sleep_tracking_start_minus_btn")
+                            .semantics { contentDescription = decreaseCd }
+                    ) {
+                        Icon(Icons.Rounded.Remove, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.size(4.dp))
+                        Text("15m")
+                    }
+                    Text(
+                        text = formattedStartTime,
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
+                        color = InkNavy
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            onUpdateSleepTrackingStartMins(
+                                SleepDetectionEngine.normalizeStartMins(configuredStartMins + 15)
+                            )
+                        },
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("sleep_tracking_start_plus_btn")
+                            .semantics { contentDescription = increaseCd }
+                    ) {
+                        Text("15m")
+                        Spacer(modifier = Modifier.size(4.dp))
+                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    }
+                }
+                if (sleepTrackerStatus != null) {
+                    val phaseText = when (sleepTrackerStatus.phase) {
+                        SleepTrackingPhase.WAITING_FOR_START ->
+                            stringResource(R.string.sleep_status_phase_waiting, formattedStartTime)
+                        SleepTrackingPhase.ACTIVE_NO_LOCK ->
+                            stringResource(R.string.sleep_status_phase_active_no_lock)
+                        SleepTrackingPhase.ACTIVE_LOCKED -> {
+                            val lockLabel = sleepTrackerStatus.activeLockEpochMs?.let { formatEpochToTimeLabel(it) } ?: formattedStartTime
+                            stringResource(R.string.sleep_status_phase_locked, lockLabel)
+                        }
+                        SleepTrackingPhase.COMPLETED_FOR_CYCLE ->
+                            stringResource(R.string.sleep_status_phase_completed, formattedStartTime)
+                    }
+                    Text(
+                        text = phaseText,
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = InkNavy,
+                        modifier = Modifier.testTag("sleep_tracking_phase_label")
+                    )
+                }
+                HorizontalDivider(color = SoftBorderBlue.copy(alpha = 0.6f))
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = if (usageAccessGranted) {
+                            stringResource(R.string.sleep_usage_access_enabled)
+                        } else {
+                            stringResource(R.string.sleep_usage_access_off)
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (usageAccessGranted) OnlineGreen else MatteTerracotta,
+                        modifier = Modifier.testTag("sleep_usage_access_status")
+                    )
+                    if (!usageAccessGranted) {
+                        OutlinedButton(
+                            onClick = { SleepUsageEventsReader.openUsageAccessSettings(settingsContext) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("sleep_enable_usage_access_btn")
+                        ) {
+                            Text(stringResource(R.string.sleep_usage_access_enable_btn))
+                        }
+                    }
+                }
             }
         }
 

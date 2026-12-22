@@ -32,10 +32,14 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.AutoGraph
+import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.CheckCircleOutline
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.TaskAlt
+import com.example.data.sleep.SleepRecord
+import com.example.data.sleep.formatEpochToTimeLabel
+import com.example.data.sleep.formatSleepDuration
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -100,6 +104,7 @@ fun StatsScreen(
     var reportPeriod by rememberSaveable { mutableStateOf(StatsReportPeriod.DAILY) }
     var sliceMode by rememberSaveable { mutableStateOf(StatsSliceMode.ACTIVITIES) }
     var chartType by rememberSaveable { mutableStateOf(StatsChartType.PERCENT_BAR) }
+    var showSleepSection by rememberSaveable { mutableStateOf(false) }
 
     val today = remember(uiState.todayKey) {
         runCatching { LocalDate.parse(uiState.todayKey) }.getOrDefault(LocalDate.now())
@@ -316,6 +321,12 @@ fun StatsScreen(
                 onSelectPeriod = { reportPeriod = it }
             )
 
+            // Top-level Overview / Sleep Report switcher (keeps Sleep strictly isolated & above the fold)
+            StatsSectionToggle(
+                showSleep = showSleepSection,
+                onSelectShowSleep = { showSleepSection = it }
+            )
+
             // 1. Horizontal Jalali Weekday Selector (shown in Daily mode)
             if (reportPeriod == StatsReportPeriod.DAILY) {
                 JalaliWeekdaySelectorCard(
@@ -324,13 +335,37 @@ fun StatsScreen(
                 )
             }
 
-            // 2. Minimalist Power BI-Style Activity / Goal Slicer Toggle
-            StatsSliceModeToggle(
-                selectedMode = sliceMode,
-                onSelectMode = { sliceMode = it }
-            )
+            if (showSleepSection) {
+                SleepReportSection(
+                    period = reportPeriod,
+                    selectedDate = selectedDate,
+                    today = today,
+                    weekDates = weekDays.map { it.date },
+                    monthDates = monthDates,
+                    periodLabel = if (reportPeriod == StatsReportPeriod.MONTHLY) monthRangeLabel else weekRangeLabel,
+                    sleepRecords = uiState.sleepRecords,
+                    onSelectDate = onSelectStatsDate,
+                    onSaveSleepRecord = onSaveSleepRecord,
+                    onDeleteSleepRecord = onDeleteSleepRecord
+                )
+            } else {
+                // Compact above-the-fold Sleep Summary Banner so Sleep duration is immediately visible
+                val selectedSleepRecord = remember(uiState.sleepRecords, selectedDate) {
+                    val key = selectedDate.toString()
+                    uiState.sleepRecords.firstOrNull { it.dateKey == key }
+                }
+                SleepOverviewBannerCard(
+                    record = selectedSleepRecord,
+                    onOpenSleepReport = { showSleepSection = true }
+                )
 
-            // 3. Dynamically Animated Dashboard Body (KPIs + Trend + Chart + Breakdown)
+                // 2. Minimalist Power BI-Style Activity / Goal Slicer Toggle
+                StatsSliceModeToggle(
+                    selectedMode = sliceMode,
+                    onSelectMode = { sliceMode = it }
+                )
+
+                // 3. Dynamically Animated Dashboard Body (KPIs + Trend + Chart + Breakdown)
             AnimatedContent(
                 targetState = Triple(reportPeriod, sliceMode, analytics),
                 transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(160)) },
@@ -437,22 +472,161 @@ fun StatsScreen(
                     }
                 }
             }
-
-            // 4. Dedicated Sleep Report (strictly separated from Activity/Goal analytics)
-            SleepReportSection(
-                period = reportPeriod,
-                selectedDate = selectedDate,
-                today = today,
-                weekDates = weekDays.map { it.date },
-                monthDates = monthDates,
-                periodLabel = if (reportPeriod == StatsReportPeriod.MONTHLY) monthRangeLabel else weekRangeLabel,
-                sleepRecords = uiState.sleepRecords,
-                onSelectDate = onSelectStatsDate,
-                onSaveSleepRecord = onSaveSleepRecord,
-                onDeleteSleepRecord = onDeleteSleepRecord
-            )
+            }
 
             Spacer(modifier = Modifier.height(12.dp))
+        }
+    }
+}
+
+@Composable
+private fun StatsSectionToggle(
+    showSleep: Boolean,
+    onSelectShowSleep: (Boolean) -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = CardWhite,
+        border = BorderStroke(1.dp, SoftBorderBlue),
+        shadowElevation = 2.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("stats_section_toggle")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            listOf(
+                Triple(false, R.string.stats_section_overview, "stats_section_overview_button"),
+                Triple(true, R.string.stats_section_sleep, "stats_section_sleep_button")
+            ).forEach { (isSleepTab, labelRes, tag) ->
+                val isSelected = showSleep == isSleepTab
+                val bg by animateColorAsState(
+                    targetValue = if (isSelected) {
+                        if (isSleepTab) Color(0xFF4A5BA8) else InkNavy
+                    } else Color.Transparent,
+                    animationSpec = tween(180),
+                    label = "stats_section_bg"
+                )
+                val fg = if (isSelected) OnInkNavy else InkNavy
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(bg)
+                        .clickable { onSelectShowSleep(isSleepTab) }
+                        .semantics { selected = isSelected }
+                        .testTag(tag),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (isSleepTab) {
+                            Icon(
+                                imageVector = Icons.Rounded.Bedtime,
+                                contentDescription = null,
+                                tint = fg,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoGraph,
+                                contentDescription = null,
+                                tint = fg,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                        Text(
+                            text = stringResource(labelRes),
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                            ),
+                            color = fg,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SleepOverviewBannerCard(
+    record: SleepRecord?,
+    onOpenSleepReport: () -> Unit
+) {
+    val sleepIndigo = Color(0xFF4A5BA8)
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = CardWhite,
+        border = BorderStroke(1.dp, sleepIndigo.copy(alpha = 0.28f)),
+        shadowElevation = 2.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .clickable(onClick = onOpenSleepReport)
+            .testTag("sleep_overview_banner_card")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(sleepIndigo.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Bedtime,
+                    contentDescription = stringResource(R.string.sleep_report_title),
+                    tint = sleepIndigo,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = if (record != null) {
+                        "${stringResource(R.string.sleep_clock_chip_label)}: ${formatSleepDuration(record.durationMinutes)}"
+                    } else {
+                        stringResource(R.string.sleep_report_title)
+                    },
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                    color = InkNavy,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = if (record != null) {
+                        "${formatEpochToTimeLabel(record.bedtimeEpochMs)} – ${formatEpochToTimeLabel(record.wakeEpochMs)}"
+                    } else {
+                        stringResource(R.string.sleep_overview_banner_empty)
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = InkMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Text(
+                text = stringResource(R.string.sleep_overview_banner_cta),
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                color = sleepIndigo,
+                maxLines = 1
+            )
         }
     }
 }

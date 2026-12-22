@@ -331,6 +331,7 @@ class WellnessRepository(
         habitCountsCsv = "",
         weeklyHolidaysCsv = WeekScheduleConfig.serializeHolidaysCsv(WeekScheduleConfig.DEFAULT_HOLIDAYS),
         streakDailyRequirement = 3,
+        sleepTrackingStartMins = 1320,
         ownerKey = ownerKey
     )
 
@@ -1201,6 +1202,14 @@ class WellnessRepository(
         val clamped = requirement.coerceIn(1, 12)
         val current = dao.getMetricsOnce(ownerKey) ?: return
         val updated = current.copy(streakDailyRequirement = clamped)
+        dao.upsertMetrics(updated)
+        syncManager.pushSettings(updated)
+    }
+
+    suspend fun updateSleepTrackingStartMins(startMins: Int) {
+        val normalized = ((startMins % 1440) + 1440) % 1440
+        val current = dao.getMetricsOnce(ownerKey) ?: defaultMetricsEntityForOwner()
+        val updated = current.copy(sleepTrackingStartMins = normalized)
         dao.upsertMetrics(updated)
         syncManager.pushSettings(updated)
     }
@@ -2121,6 +2130,7 @@ class WellnessRepository(
             weeklyHolidays = holidays,
             earnedUsd = g?.earnedUsd ?: 12.50,
             bedtimeMins = g?.bedtimeMins ?: 1440,
+            sleepTrackingStartMins = (g?.sleepTrackingStartMins ?: 1320).coerceIn(0, 1439),
             locationName = g?.locationName ?: "Tehran, IR"
         )
     }

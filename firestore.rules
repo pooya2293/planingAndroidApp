@@ -62,6 +62,7 @@ service cloud.firestore {
              data.streakDays is int && data.streakDays >= 0 && data.streakDays <= 100000 &&
              data.earnedUsd is number && data.earnedUsd >= 0 && data.earnedUsd <= 10000000 &&
              data.bedtimeMins is int && data.bedtimeMins >= 0 && data.bedtimeMins <= 1440 &&
+             (!('sleepTrackingStartMins' in data) || (data.sleepTrackingStartMins is int && data.sleepTrackingStartMins >= 0 && data.sleepTrackingStartMins <= 1439)) &&
              data.locationName is string && data.locationName.size() >= 1 && data.locationName.size() <= 120 &&
              data.weeklyHolidaysCsv is string && data.weeklyHolidaysCsv.size() <= 120 &&
              data.streakDailyRequirement is int && data.streakDailyRequirement >= 1 && data.streakDailyRequirement <= 12 &&
@@ -231,8 +232,8 @@ service cloud.firestore {
                            'createdAt', 'updatedAt'
                          ]) &&
                          incoming().keys().hasOnly([
-                           'userId', 'streakDays', 'earnedUsd', 'bedtimeMins', 'locationName',
-                           'weeklyHolidaysCsv', 'streakDailyRequirement', 'waterMaxLiters',
+                           'userId', 'streakDays', 'earnedUsd', 'bedtimeMins', 'sleepTrackingStartMins',
+                           'locationName', 'weeklyHolidaysCsv', 'streakDailyRequirement', 'waterMaxLiters',
                            'caffeineMax', 'cigMax', 'defaultGoalTreeSeeded', 'defaultScheduleSeeded',
                            'createdAt', 'updatedAt'
                          ]) &&
@@ -242,8 +243,8 @@ service cloud.firestore {
                          incoming().createdAt == existing().createdAt &&
                          isValidUserSettings(incoming()) &&
                          incoming().diff(existing()).affectedKeys().hasOnly([
-                           'streakDays', 'earnedUsd', 'bedtimeMins', 'locationName',
-                           'weeklyHolidaysCsv', 'streakDailyRequirement', 'waterMaxLiters',
+                           'streakDays', 'earnedUsd', 'bedtimeMins', 'sleepTrackingStartMins',
+                           'locationName', 'weeklyHolidaysCsv', 'streakDailyRequirement', 'waterMaxLiters',
                            'caffeineMax', 'cigMax', 'defaultGoalTreeSeeded', 'defaultScheduleSeeded',
                            'updatedAt'
                          ]);

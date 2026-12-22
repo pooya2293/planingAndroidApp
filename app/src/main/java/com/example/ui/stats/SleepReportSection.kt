@@ -65,6 +65,16 @@ import com.example.ui.theme.InkMuted
 import com.example.ui.theme.InkNavy
 import com.example.ui.theme.SoftBorderBlue
 import com.example.ui.theme.SurfaceContainer
+import com.example.data.sleep.SleepActivityMonitor
+import com.example.data.sleep.SleepTrackerStatus
+import com.example.data.sleep.SleepTrackingPhase
+import com.example.data.sleep.SleepUsageEventsReader
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import java.time.LocalDate
 import kotlin.math.max
 
@@ -87,7 +97,8 @@ internal fun SleepReportSection(
     onSelectDate: (String) -> Unit,
     onSaveSleepRecord: (dateKey: String, bedtimeEpochMs: Long, wakeEpochMs: Long) -> Unit,
     onDeleteSleepRecord: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    trackerStatusOverride: SleepTrackerStatus? = null
 ) {
     var editingDateKey by remember { mutableStateOf<String?>(null) }
     var showLimitationsInfo by remember { mutableStateOf(false) }
@@ -225,6 +236,31 @@ internal fun SleepReportSection(
                 period = StatsReportPeriod.WEEKLY,
                 report = periodReport,
                 onSelectDate = onSelectDate
+            )
+        }
+
+        // Honest live diagnostic status card showing daily cycle phase, alarm & Usage Access
+        val context = LocalContext.current
+        val lifecycleOwner = LocalLifecycleOwner.current
+        var resumeTick by remember { mutableIntStateOf(0) }
+        DisposableEffect(lifecycleOwner) {
+            val observer = LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_RESUME) {
+                    resumeTick++
+                }
+            }
+            lifecycleOwner.lifecycle.addObserver(observer)
+            onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        }
+        val trackerStatus = remember(trackerStatusOverride, sleepRecords.size, selectedDateKey, resumeTick) {
+            trackerStatusOverride ?: runCatching {
+                SleepActivityMonitor.loadStatusSummary(context)
+            }.getOrNull()
+        }
+        if (trackerStatus != null) {
+            SleepTrackerStatusCard(
+                status = trackerStatus,
+                onOpenUsageAccess = { SleepUsageEventsReader.openUsageAccessSettings(context) }
             )
         }
     }
@@ -529,7 +565,7 @@ private fun SleepPeriodSummaryCard(
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(10.dp))
                                     .clickable { onSelectDate(day.dateKey) }
-                                    .heightIn(min = 40.dp)
+                                    .heightIn(min = 48.dp)
                                     .padding(horizontal = 6.dp, vertical = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
@@ -658,6 +694,102 @@ private fun SleepTrendBarChart(
                     style = MaterialTheme.typography.labelSmall,
                     color = InkMuted
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SleepTrackerStatusCard(
+    status: SleepTrackerStatus,
+    onOpenUsageAccess: () -> Unit = {}
+) {
+    val startTimeLabel = formatMinutesOfDay(status.trackingStartMins)
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = CardWhite,
+        border = BorderStroke(1.dp, SoftBorderBlue),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("sleep_tracker_status_card")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Text(
+                text = stringResource(R.string.sleep_status_title),
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                color = InkNavy
+            )
+            Text(
+                text = stringResource(R.string.sleep_status_start_time, startTimeLabel),
+                style = MaterialTheme.typography.labelSmall,
+                color = InkMuted,
+                modifier = Modifier.testTag("sleep_status_start_time")
+            )
+            val phaseText = when (status.phase) {
+                SleepTrackingPhase.WAITING_FOR_START ->
+                    stringResource(R.string.sleep_status_phase_waiting, startTimeLabel)
+                SleepTrackingPhase.ACTIVE_NO_LOCK ->
+                    stringResource(R.string.sleep_status_phase_active_no_lock)
+                SleepTrackingPhase.ACTIVE_LOCKED -> {
+                    val lockText = status.activeLockEpochMs?.let { formatEpochToTimeLabel(it) } ?: startTimeLabel
+                    stringResource(R.string.sleep_status_phase_locked, lockText)
+                }
+                SleepTrackingPhase.COMPLETED_FOR_CYCLE ->
+                    stringResource(R.string.sleep_status_phase_completed, startTimeLabel)
+            }
+            Text(
+                text = phaseText,
+                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                color = if (status.phase == SleepTrackingPhase.ACTIVE_LOCKED) SleepIndigo else InkNavy,
+                modifier = Modifier.testTag("sleep_status_phase")
+            )
+            val alarmText = status.pendingAlarmEpochMs?.let { alarmMs ->
+                stringResource(R.string.sleep_status_next_alarm, formatEpochToTimeLabel(alarmMs))
+            } ?: stringResource(R.string.sleep_status_no_alarm)
+            Text(
+                text = alarmText,
+                style = MaterialTheme.typography.labelSmall,
+                color = InkMuted
+            )
+            if (status.rebootedDuringSleep) {
+                Text(
+                    text = stringResource(R.string.sleep_status_reboot_note),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = InkMuted
+                )
+            }
+            status.lastProcessedWakeDateKey?.let { wakeDate ->
+                Text(
+                    text = stringResource(R.string.sleep_status_last_detected, wakeDate),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = InkMuted
+                )
+            }
+            Text(
+                text = if (status.usageAccessGranted) {
+                    stringResource(R.string.sleep_usage_access_enabled)
+                } else {
+                    stringResource(R.string.sleep_usage_access_off)
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = if (status.usageAccessGranted) SleepIndigo else InkMuted,
+                modifier = Modifier.testTag("sleep_status_usage_access")
+            )
+            if (!status.usageAccessGranted) {
+                OutlinedButton(
+                    onClick = onOpenUsageAccess,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("sleep_status_enable_usage_access_btn")
+                ) {
+                    Text(stringResource(R.string.sleep_usage_access_enable_btn))
+                }
             }
         }
     }

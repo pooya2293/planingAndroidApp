@@ -1700,6 +1700,12 @@ class WellnessViewModel(
         }
     }
 
+    fun updateSleepTrackingStartMins(startMins: Int) {
+        viewModelScope.launch {
+            repository.updateSleepTrackingStartMins(startMins)
+        }
+    }
+
     private fun reconcileDecisionStateWithBlocks(blocks: List<ScheduleBlock>) {
         val dec = decisionStateFlow.value
         var next = dec

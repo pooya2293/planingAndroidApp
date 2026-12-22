@@ -250,6 +250,7 @@ data class DailyMetrics(
     val weeklyHolidays: Set<java.time.DayOfWeek> = setOf(java.time.DayOfWeek.FRIDAY),
     val earnedUsd: Double = 12.50,
     val bedtimeMins: Int = 1440,
+    val sleepTrackingStartMins: Int = 1320,
     val locationName: String = "Tehran, IR"
 )
 

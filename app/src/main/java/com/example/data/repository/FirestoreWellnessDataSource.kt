@@ -45,6 +45,7 @@ data class UserWellnessSettingsDoc(
     val streakDays: Int = 0,
     val earnedUsd: Double = 12.50,
     val bedtimeMins: Int = 1440,
+    val sleepTrackingStartMins: Int = 1320,
     val locationName: String = "Tehran, IR",
     val weeklyHolidaysCsv: String = "FRIDAY",
     val streakDailyRequirement: Int = 3,
@@ -221,7 +222,8 @@ data class RemoteWellnessInitialBundle(
     val goalActivities: List<GoalActivityEntity>,
     val scheduledActivities: List<ScheduledActivityEntity>,
     val isFromCache: Boolean,
-    val sleepRecords: List<SleepRecordEntity> = emptyList()
+    val sleepRecords: List<SleepRecordEntity> = emptyList(),
+    val sleepRecordsUnavailable: Boolean = false
 ) {
     val hasAnyRemoteData: Boolean
         get() = settings != null ||
@@ -370,7 +372,16 @@ class FirestoreWellnessRepository(
             val goalNodesSnap = subCol(uid, COL_GOAL_NODES).get().await()
             val goalActsSnap = subCol(uid, COL_GOAL_ACTIVITIES).get().await()
             val scheduledSnap = subCol(uid, COL_SCHEDULED_ACTIVITIES).get().await()
-            val sleepSnap = subCol(uid, COL_SLEEP_RECORDS).get().await()
+            var sleepRecordsUnavailable = false
+            val sleepSnap = try {
+                subCol(uid, COL_SLEEP_RECORDS).get().await()
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                sleepRecordsUnavailable = true
+                handleFirestoreError(e, OperationType.GET, "$path/$COL_SLEEP_RECORDS")
+                null
+            }
 
             recordKnownIds(uid, COL_SETTINGS, settingsSnap)
             recordKnownIds(uid, COL_DAY_METRICS, daySnap)
@@ -380,14 +391,16 @@ class FirestoreWellnessRepository(
             recordKnownIds(uid, COL_GOAL_NODES, goalNodesSnap)
             recordKnownIds(uid, COL_GOAL_ACTIVITIES, goalActsSnap)
             recordKnownIds(uid, COL_SCHEDULED_ACTIVITIES, scheduledSnap)
-            recordKnownIds(uid, COL_SLEEP_RECORDS, sleepSnap)
+            if (sleepSnap != null) {
+                recordKnownIds(uid, COL_SLEEP_RECORDS, sleepSnap)
+            }
 
             val settingsDoc = settingsSnap.documents.firstOrNull { it.id == "main" }
                 ?.toObject(UserWellnessSettingsDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                 ?: settingsSnap.documents.firstOrNull()
                     ?.toObject(UserWellnessSettingsDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
 
-            val isCached = listOf(
+            val isCached = listOfNotNull(
                 settingsSnap,
                 daySnap,
                 blocksSnap,
@@ -405,7 +418,7 @@ class FirestoreWellnessRepository(
                     "scheduleBlocks=${blocksSnap.size()}, upcomingActivities=${upcomingSnap.size()}, " +
                     "goals=${goalsSnap.size()}, goalNodes=${goalNodesSnap.size()}, " +
                     "goalActivities=${goalActsSnap.size()}, scheduledActivities=${scheduledSnap.size()}, " +
-                    "sleepRecords=${sleepSnap.size()}, fromCache=$isCached"
+                    "sleepRecords=${sleepSnap?.size() ?: "unavailable"}, fromCache=$isCached"
             )
 
             Result.success(
@@ -419,7 +432,8 @@ class FirestoreWellnessRepository(
                     goalActivities = goalActsSnap.documents.mapNotNull { it.toGoalActivityEntity(ownerKey) },
                     scheduledActivities = scheduledSnap.documents.mapNotNull { it.toScheduledActivityEntity(ownerKey) },
                     isFromCache = isCached,
-                    sleepRecords = sleepSnap.documents.mapNotNull { it.toSleepRecordEntity(ownerKey) }
+                    sleepRecords = sleepSnap?.documents?.mapNotNull { it.toSleepRecordEntity(ownerKey) }.orEmpty(),
+                    sleepRecordsUnavailable = sleepRecordsUnavailable
                 )
             )
         } catch (e: CancellationException) {
@@ -507,6 +521,7 @@ class FirestoreWellnessRepository(
             "streakDays" to metrics.streakDays.coerceIn(0, 100_000),
             "earnedUsd" to (metrics.earnedUsd.takeIf { it.isFinite() }?.coerceIn(0.0, 10_000_000.0) ?: 0.0),
             "bedtimeMins" to metrics.bedtimeMins.coerceIn(0, 1440),
+            "sleepTrackingStartMins" to metrics.sleepTrackingStartMins.coerceIn(0, 1439),
             "locationName" to metrics.locationName.ifBlank { "Tehran, IR" }.take(120),
             "weeklyHolidaysCsv" to metrics.weeklyHolidaysCsv.take(120),
             "streakDailyRequirement" to metrics.streakDailyRequirement.coerceIn(1, 12),

@@ -596,7 +596,7 @@ class SchedulingDecisionAndStreakTest {
 
         composeTestRule.onNodeWithTag("focus_mode_screen").assertIsDisplayed()
         composeTestRule.onNodeWithText("Focus Mode").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("focus_timer_text").assertTextContains("00:28:11")
+        composeTestRule.onNodeWithTag("focus_timer_text").assertTextContains("00:31:49")
         composeTestRule.onNodeWithTag("focus_pause_resume").assertIsDisplayed()
         composeTestRule.onNodeWithTag("ambient_sound_rain").performClick()
         composeTestRule.waitForIdle()

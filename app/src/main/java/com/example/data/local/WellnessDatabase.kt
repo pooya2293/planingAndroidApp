@@ -24,7 +24,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         PendingSyncChangeEntity::class,
         SleepRecordEntity::class
     ],
-    version = 11,
+    version = 12,
     exportSchema = false
 )
 abstract class WellnessDatabase : RoomDatabase() {
@@ -622,6 +622,14 @@ abstract class WellnessDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_11_12 = object : Migration(11, 12) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE `daily_metrics` ADD COLUMN `sleepTrackingStartMins` INTEGER NOT NULL DEFAULT 1320"
+                )
+            }
+        }
+
         fun getInstance(context: Context): WellnessDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -639,7 +647,8 @@ abstract class WellnessDatabase : RoomDatabase() {
                         MIGRATION_7_8,
                         MIGRATION_8_9,
                         MIGRATION_9_10,
-                        MIGRATION_10_11
+                        MIGRATION_10_11,
+                        MIGRATION_11_12
                     )
                     .build().also { INSTANCE = it }
             }

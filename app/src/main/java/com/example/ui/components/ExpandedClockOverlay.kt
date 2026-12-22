@@ -235,6 +235,21 @@ fun ExpandedClockOverlay(
                         onResetPreview = onResetPreview,
                         onDoneEditing = onDoneEditing
                     )
+
+                    if (sleepIntervals.isNotEmpty() && selectedBlock == null) {
+                        val activeHasArc = displayConfig.visibleSleepArcs.isNotEmpty()
+                        val otherFaceLabel = if (expandedPeriod == ClockPeriod.PM) {
+                            androidx.compose.ui.res.stringResource(com.example.R.string.sleep_clock_chip_flip_am)
+                        } else {
+                            androidx.compose.ui.res.stringResource(com.example.R.string.sleep_clock_chip_flip_pm)
+                        }
+                        SleepIntervalChip(
+                            sleepIntervals = sleepIntervals,
+                            showFlipHint = !activeHasArc,
+                            flipHintLabel = otherFaceLabel,
+                            onClick = if (!activeHasArc) onTogglePeriod else null
+                        )
+                    }
                 }
 
                 // Hourly Weather Strip
