@@ -23,6 +23,8 @@
         "streakDays": { "type": "integer" },
         "earnedUsd": { "type": "number" },
         "bedtimeMins": { "type": "integer" },
+        "sleepTrackingStartMins": { "type": "integer", "description": "Optional daily sleep tracking cycle start time in minutes from midnight (0-1439, default 1320)." },
+        "sleepConfirmMins": { "type": "integer", "description": "Optional minimum sleep confirmation time in minutes from midnight (0-1439, default 180)." },
         "locationName": { "type": "string" },
         "weeklyHolidaysCsv": { "type": "string" },
         "streakDailyRequirement": { "type": "integer" },
@@ -199,6 +201,32 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "activityId", "date", "startTime", "endTime", "createdAt", "updatedAt"]
+    },
+    "SleepRecordDoc": {
+      "title": "SleepRecordDoc",
+      "description": "User-scoped automatically detected or user-edited sleep interval isolated from regular activities.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "dateKey": { "type": "string" },
+        "bedtimeEpochMs": { "type": "integer" },
+        "wakeEpochMs": { "type": "integer" },
+        "durationMinutes": { "type": "integer" },
+        "source": {
+          "type": "string",
+          "enum": ["ALARM_AND_INTERACTION", "SCREEN_INACTIVITY_FALLBACK", "MISSED_ALARM_FALLBACK", "POST_REBOOT_ESTIMATE", "USER_EDITED"]
+        },
+        "confidence": { "type": "string", "enum": ["HIGH", "MEDIUM", "LOW"] },
+        "detectedAlarmEpochMs": { "type": "integer" },
+        "userEdited": { "type": "boolean" },
+        "updatedAtEpochMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "dateKey", "bedtimeEpochMs", "wakeEpochMs", "durationMinutes",
+        "source", "confidence", "userEdited", "updatedAtEpochMs", "createdAt", "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -237,6 +265,10 @@
     "/users/{userId}/scheduledActivities/{scheduledId}": {
       "schema": { "$ref": "#/entities/ScheduledActivityDoc" },
       "description": "Per-user scheduled GoalActivity instances."
+    },
+    "/users/{userId}/sleepRecords/{recordId}": {
+      "schema": { "$ref": "#/entities/SleepRecordDoc" },
+      "description": "Per-user sleep records isolated strictly from activities, goals, and productivity metrics."
     }
   }
 }

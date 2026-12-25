@@ -633,3 +633,187 @@ test("Legacy data import: owner can create and update all 8 user subcollections 
   );
 });
 
+test("Settings sleepTrackingStartMins and sleepConfirmMins: create, legacy doc update, read, and invalid bounds enforcement", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const aliceSettings = aliceDb.collection("users").doc(ALICE_UID).collection("settings").doc("main");
+  const bobSettings = bobDb.collection("users").doc(BOB_UID).collection("settings").doc("main");
+  const created = tsNow(-5000);
+
+  // Create settings WITH sleepTrackingStartMins (default 1320 = 22:00) and sleepConfirmMins (default 180 = 03:00)
+  await assertSucceeds(
+    aliceSettings.set({
+      userId: ALICE_UID,
+      streakDays: 3,
+      earnedUsd: 12.5,
+      bedtimeMins: 1440,
+      sleepTrackingStartMins: 1320,
+      sleepConfirmMins: 180,
+      locationName: "Tehran, IR",
+      weeklyHolidaysCsv: "FRIDAY",
+      streakDailyRequirement: 3,
+      waterMaxLiters: 2.5,
+      caffeineMax: 4,
+      cigMax: 5,
+      defaultGoalTreeSeeded: true,
+      defaultScheduleSeeded: true,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Update sleepTrackingStartMins (23:15 = 1395) and sleepConfirmMins (04:00 = 240)
+  await assertSucceeds(
+    aliceSettings.update({
+      sleepTrackingStartMins: 1395,
+      sleepConfirmMins: 240,
+      updatedAt: tsNow(-1000),
+    })
+  );
+
+  // Legacy settings doc WITHOUT sleepTrackingStartMins or sleepConfirmMins can be created and upgraded via update
+  await assertSucceeds(
+    bobSettings.set({
+      userId: BOB_UID,
+      streakDays: 0,
+      earnedUsd: 0,
+      bedtimeMins: 1440,
+      locationName: "Tehran, IR",
+      weeklyHolidaysCsv: "FRIDAY",
+      streakDailyRequirement: 3,
+      waterMaxLiters: 2.5,
+      caffeineMax: 4,
+      cigMax: 5,
+      defaultGoalTreeSeeded: true,
+      defaultScheduleSeeded: true,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(
+    bobSettings.update({
+      streakDays: 0,
+      earnedUsd: 0,
+      bedtimeMins: 1440,
+      sleepTrackingStartMins: 1320,
+      sleepConfirmMins: 180,
+      locationName: "Tehran, IR",
+      weeklyHolidaysCsv: "FRIDAY",
+      streakDailyRequirement: 3,
+      waterMaxLiters: 2.5,
+      caffeineMax: 4,
+      cigMax: 5,
+      defaultGoalTreeSeeded: true,
+      defaultScheduleSeeded: true,
+      updatedAt: tsNow(-1000),
+    })
+  );
+
+  // Read back succeeds for owner, fails for other user
+  await assertSucceeds(aliceSettings.get());
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("settings").doc("main").get());
+
+  // Out-of-range sleepTrackingStartMins and sleepConfirmMins rejected
+  await assertFails(
+    aliceSettings.update({
+      sleepTrackingStartMins: 1440,
+      updatedAt: tsNow(-500),
+    })
+  );
+  await assertFails(
+    aliceSettings.update({
+      sleepTrackingStartMins: -15,
+      updatedAt: tsNow(-500),
+    })
+  );
+  await assertFails(
+    aliceSettings.update({
+      sleepConfirmMins: 1440,
+      updatedAt: tsNow(-500),
+    })
+  );
+  await assertFails(
+    aliceSettings.update({
+      sleepConfirmMins: -15,
+      updatedAt: tsNow(-500),
+    })
+  );
+});
+
+test("SleepRecords: owner CRUD, list, and strict cross-user isolation succeed; invalid records fail", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const aliceSleep = aliceDb.collection("users").doc(ALICE_UID).collection("sleepRecords");
+  const created = tsNow(-5000);
+  const bedtime = 1766185200000;
+  const wake = bedtime + 8 * 60 * 60 * 1000;
+
+  // Unauthenticated cannot list or write
+  await assertFails(unauthDb.collection("users").doc(ALICE_UID).collection("sleepRecords").get());
+
+  // Empty list succeeds for owner, fails for other user
+  await assertSucceeds(aliceSleep.get());
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("sleepRecords").get());
+
+  // Valid create with optional detectedAlarmEpochMs omitted
+  await assertSucceeds(
+    aliceSleep.doc("sleep_2026-12-20").set({
+      userId: ALICE_UID,
+      dateKey: "2026-12-20",
+      bedtimeEpochMs: bedtime,
+      wakeEpochMs: wake,
+      durationMinutes: 480,
+      source: "SCREEN_INACTIVITY_FALLBACK",
+      confidence: "MEDIUM",
+      userEdited: false,
+      updatedAtEpochMs: wake,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Valid update with detectedAlarmEpochMs and user edit
+  await assertSucceeds(
+    aliceSleep.doc("sleep_2026-12-20").update({
+      source: "USER_EDITED",
+      confidence: "HIGH",
+      detectedAlarmEpochMs: wake,
+      userEdited: true,
+      updatedAtEpochMs: wake + 1000,
+      updatedAt: tsNow(-1000),
+    })
+  );
+
+  // Invalid wake < bedtime rejected
+  await assertFails(
+    aliceSleep.doc("sleep_2026-12-21").set({
+      userId: ALICE_UID,
+      dateKey: "2026-12-21",
+      bedtimeEpochMs: wake,
+      wakeEpochMs: bedtime,
+      durationMinutes: 0,
+      source: "USER_EDITED",
+      confidence: "HIGH",
+      userEdited: true,
+      updatedAtEpochMs: wake,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Cross-user read/update/delete denied
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("sleepRecords").doc("sleep_2026-12-20").get());
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("sleepRecords").doc("sleep_2026-12-20").update({
+      durationMinutes: 10,
+      updatedAt: tsNow(-500),
+    })
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("sleepRecords").doc("sleep_2026-12-20").delete()
+  );
+
+  // Owner delete succeeds
+  await assertSucceeds(aliceSleep.doc("sleep_2026-12-20").delete());
+});

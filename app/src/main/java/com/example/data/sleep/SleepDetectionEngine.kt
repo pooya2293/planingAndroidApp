@@ -8,12 +8,14 @@ import java.time.ZonedDateTime
 /**
  * Lifecycle phase of the daily automatic sleep tracking cycle.
  *
- * Cycle rule (default start time 22:00 / 10:00 PM):
- * - [WAITING_FOR_START]: before the configured start time or outside the overnight lock window.
- * - [ACTIVE_NO_LOCK]: past start time; waiting for a genuine OS lock/screen-off event.
- * - [ACTIVE_LOCKED]: phone is locked/screen-off during the active tracking window; waiting for unlock.
- * - [COMPLETED_FOR_CYCLE]: wake unlock completed this night's sleep session; stays deactivated
- *   for the rest of the morning/day until the next configured start time arrives.
+ * Cycle rule (default start 22:00 / 10:00 PM, default confirmation 03:00 AM):
+ * - [WAITING_FOR_START]: before the configured start time; sleep tracking is inactive.
+ * - [ACTIVE_NO_LOCK]: at or after start time; monitoring for a genuine OS lock event.
+ * - [ACTIVE_LOCKED]: phone is locked/screen-off with a potential sleep start timestamp.
+ *   Remains unconfirmed until the configured Minimum Sleep Confirmation Time is reached;
+ *   confirming never replaces [SleepTrackerState.lastLockEpochMs].
+ * - [COMPLETED_FOR_CYCLE]: first unlock after confirmation ended this night's sleep session;
+ *   remains deactivated for the rest of the day until the next configured start time arrives.
  */
 enum class SleepTrackingPhase {
     WAITING_FOR_START,
@@ -47,6 +49,7 @@ data class SleepSystemEvent(
 data class SleepCycleWindow(
     val cycleKey: String,
     val cycleStartEpochMs: Long,
+    val confirmationEpochMs: Long,
     val nextCycleStartEpochMs: Long
 )
 
@@ -56,12 +59,13 @@ data class SleepCycleWindow(
  */
 data class SleepTrackerState(
     val trackingStartMins: Int = SleepDetectionEngine.DEFAULT_SLEEP_TRACKING_START_MINS,
+    val confirmationMins: Int = SleepDetectionEngine.DEFAULT_SLEEP_CONFIRM_MINS,
     val phase: SleepTrackingPhase = SleepTrackingPhase.WAITING_FOR_START,
     val activeCycleKey: String? = null,
     val lastCompletedCycleKey: String? = null,
     val lastLockEpochMs: Long? = null,
+    val isConfirmedForCycle: Boolean = false,
     val lastUnlockEpochMs: Long? = null,
-    val preWindowLockEpochMs: Long? = null,
     val pendingAlarmEpochMs: Long? = null,
     val rebootedDuringSleep: Boolean = false,
     val lastBootEpochMs: Long? = null,
@@ -83,7 +87,9 @@ data class SleepReplayResult(
 
 data class SleepTrackerStatus(
     val trackingStartMins: Int,
+    val confirmationMins: Int = SleepDetectionEngine.DEFAULT_SLEEP_CONFIRM_MINS,
     val phase: SleepTrackingPhase,
+    val isConfirmedForCycle: Boolean = false,
     val activeCycleKey: String?,
     val activeLockEpochMs: Long?,
     val lastUnlockEpochMs: Long?,
@@ -98,15 +104,27 @@ data class SleepTrackerStatus(
 
 /**
  * Pure, deterministic state machine that estimates sleep strictly from genuine OS
- * phone lock/screen-off and unlock timestamps inside a configurable daily tracking cycle.
+ * phone lock/screen-off and unlock timestamps inside a configurable daily cycle:
+ *
+ * 1. Tracking only activates at [SleepTrackerState.trackingStartMins] (default 22:00).
+ *    Locks before this time NEVER start sleep tracking.
+ * 2. The last genuine lock event while tracking is recorded as potential sleep start
+ *    ([SleepTrackerState.lastLockEpochMs]). Duplicate lock events without an intervening
+ *    unlock (e.g. notification screen wake timeouts) preserve the original bedtime.
+ * 3. Unlocking before [SleepTrackerState.confirmationMins] (default 03:00 AM) clears the
+ *    potential sleep start without creating a sleep record and keeps monitoring active.
+ * 4. Once [SleepTrackerState.confirmationMins] is reached while still locked, sleep is
+ *    confirmed while preserving [SleepTrackerState.lastLockEpochMs] as bedtime.
+ * 5. The first unlock after confirmation emits the [SleepRecord] and deactivates tracking
+ *    until the next day's [SleepTrackerState.trackingStartMins].
  *
  * Opening or closing the app NEVER creates or modifies lock/unlock timestamps.
  */
 object SleepDetectionEngine {
     const val DEFAULT_SLEEP_TRACKING_START_MINS = 22 * 60 // 22:00 (10:00 PM)
-    const val MIN_SLEEP_DURATION_MS = 3L * 60L * 60L * 1000L // 3 hours
+    const val DEFAULT_SLEEP_CONFIRM_MINS = 3 * 60 // 03:00 (3:00 AM)
+    const val MIN_POST_CONFIRM_SLEEP_MS = 2L * 60L * 60L * 1000L // 2h guard for locks placed after confirm time
     const val MAX_SLEEP_DURATION_MS = 16L * 60L * 60L * 1000L // 16 hours
-    const val PRE_WINDOW_LOCK_LOOKBACK_MS = 3L * 60L * 60L * 1000L // 3 hours before start time
     const val LOCK_ACCEPTANCE_WINDOW_MS = 14L * 60L * 60L * 1000L // 14 hours from cycle start (e.g., 22:00–12:00)
     const val ALARM_EARLY_WAKE_TOLERANCE_MS = 15L * 60L * 1000L // 15 mins before alarm
     const val ALARM_ON_TIME_GRACE_MS = 45L * 60L * 1000L // 45 mins after alarm
@@ -115,21 +133,25 @@ object SleepDetectionEngine {
     fun normalizeStartMins(mins: Int): Int = ((mins % 1440) + 1440) % 1440
 
     /**
-     * Resolves the tracking cycle containing [epochMs] in [zoneId].
-     * Example (startMins = 22:00):
-     * - Dec 21 21:59 -> cycleKey "2026-12-20"
-     * - Dec 21 22:00 -> cycleKey "2026-12-21"
-     * - Dec 22 07:00 -> cycleKey "2026-12-21"
-     * - Dec 22 21:59 -> cycleKey "2026-12-21"
-     * - Dec 22 22:00 -> cycleKey "2026-12-22"
+     * Resolves the tracking cycle containing [epochMs] in [zoneId], including the first
+     * occurrence of [confirmMins] strictly after `cycleStartEpochMs`.
+     *
+     * Example (startMins = 22:00, confirmMins = 03:00):
+     * - Dec 22 21:59 -> cycleKey "2026-12-21", confirm Dec 22 03:00, nextStart Dec 22 22:00
+     * - Dec 22 22:00 -> cycleKey "2026-12-22", confirm Dec 23 03:00, nextStart Dec 23 22:00
+     * - Dec 23 02:00 -> cycleKey "2026-12-22", confirm Dec 23 03:00, nextStart Dec 23 22:00
+     * - Dec 23 07:00 -> cycleKey "2026-12-22", confirm Dec 23 03:00, nextStart Dec 23 22:00
      */
     fun cycleWindowForInstant(
         epochMs: Long,
         startMins: Int,
+        confirmMins: Int = DEFAULT_SLEEP_CONFIRM_MINS,
         zoneId: ZoneId = ZoneId.systemDefault()
     ): SleepCycleWindow {
-        val norm = normalizeStartMins(startMins)
-        val startTime = LocalTime.of(norm / 60, norm % 60)
+        val normStart = normalizeStartMins(startMins)
+        val normConfirm = normalizeStartMins(confirmMins)
+        val startTime = LocalTime.of(normStart / 60, normStart % 60)
+        val confirmTime = LocalTime.of(normConfirm / 60, normConfirm % 60)
         val zdt = Instant.ofEpochMilli(epochMs).atZone(zoneId)
         val todayStart = ZonedDateTime.of(zdt.toLocalDate(), startTime, zoneId)
         val startZdt = if (!zdt.isBefore(todayStart)) {
@@ -138,16 +160,28 @@ object SleepDetectionEngine {
             ZonedDateTime.of(zdt.toLocalDate().minusDays(1), startTime, zoneId)
         }
         val nextStartZdt = ZonedDateTime.of(startZdt.toLocalDate().plusDays(1), startTime, zoneId)
+
+        val sameDayConfirm = ZonedDateTime.of(startZdt.toLocalDate(), confirmTime, zoneId)
+        val confirmZdt = if (sameDayConfirm.isAfter(startZdt)) {
+            sameDayConfirm
+        } else {
+            ZonedDateTime.of(startZdt.toLocalDate().plusDays(1), confirmTime, zoneId)
+        }
+        val startMs = startZdt.toInstant().toEpochMilli()
+        val nextStartMs = nextStartZdt.toInstant().toEpochMilli()
+        val confirmMs = confirmZdt.toInstant().toEpochMilli().coerceIn(startMs, nextStartMs)
         return SleepCycleWindow(
             cycleKey = startZdt.toLocalDate().toString(),
-            cycleStartEpochMs = startZdt.toInstant().toEpochMilli(),
-            nextCycleStartEpochMs = nextStartZdt.toInstant().toEpochMilli()
+            cycleStartEpochMs = startMs,
+            confirmationEpochMs = confirmMs,
+            nextCycleStartEpochMs = nextStartMs
         )
     }
 
     /**
      * Advances or reactivates the tracking cycle at [nowEpochMs] when a new configured start time
-     * arrives or after a timezone change. Never re-opens a cycle already completed by an unlock.
+     * arrives, updates [SleepTrackerState.isConfirmedForCycle] once confirmation time passes,
+     * and NEVER re-opens a cycle already completed by an unlock.
      */
     fun advanceCycleIfNeeded(
         state: SleepTrackerState,
@@ -155,76 +189,55 @@ object SleepDetectionEngine {
         zoneId: ZoneId = ZoneId.systemDefault()
     ): SleepTrackerState {
         val startMins = normalizeStartMins(state.trackingStartMins)
-        val zoneChanged = state.lastZoneId != null && state.lastZoneId != zoneId.id
-        val window = cycleWindowForInstant(nowEpochMs, startMins, zoneId)
-        val base = state.copy(trackingStartMins = startMins, lastZoneId = zoneId.id)
+        val confirmMins = normalizeStartMins(state.confirmationMins)
+        val window = cycleWindowForInstant(nowEpochMs, startMins, confirmMins, zoneId)
+        val base = state.copy(
+            trackingStartMins = startMins,
+            confirmationMins = confirmMins,
+            lastZoneId = zoneId.id
+        )
 
         // Already completed for this cycle -> remain deactivated until next start time arrives.
         if (base.lastCompletedCycleKey == window.cycleKey) {
             return base.copy(
                 phase = SleepTrackingPhase.COMPLETED_FOR_CYCLE,
                 activeCycleKey = window.cycleKey,
-                lastLockEpochMs = null
+                lastLockEpochMs = null,
+                isConfirmedForCycle = false
             )
         }
 
-        // Preserve an active in-progress lock across midnight or minor cycle start edits.
+        // Preserve an active in-progress lock (never altering bedtime) while checking confirmation.
         if (base.phase == SleepTrackingPhase.ACTIVE_LOCKED && base.lastLockEpochMs != null) {
             val ageMs = nowEpochMs - base.lastLockEpochMs
             if (ageMs in 0L..MAX_SLEEP_DURATION_MS) {
-                return if (base.activeCycleKey == window.cycleKey) {
-                    base
-                } else {
-                    base.copy(activeCycleKey = window.cycleKey)
-                }
+                val lockWindow = cycleWindowForInstant(base.lastLockEpochMs, startMins, confirmMins, zoneId)
+                val confirmedNow = base.lastLockEpochMs < lockWindow.confirmationEpochMs &&
+                    nowEpochMs >= lockWindow.confirmationEpochMs
+                return base.copy(
+                    activeCycleKey = lockWindow.cycleKey,
+                    isConfirmedForCycle = base.isConfirmedForCycle || confirmedNow
+                )
             }
         }
 
-        // Still inside the same active cycle? Keep waiting/active state unless past lock acceptance.
+        val insideLockWindow = nowEpochMs in window.cycleStartEpochMs..(window.cycleStartEpochMs + LOCK_ACCEPTANCE_WINDOW_MS)
         if (base.activeCycleKey == window.cycleKey &&
             (base.phase == SleepTrackingPhase.ACTIVE_NO_LOCK || base.phase == SleepTrackingPhase.WAITING_FOR_START)
         ) {
-            val insideLockWindow = nowEpochMs in window.cycleStartEpochMs..(window.cycleStartEpochMs + LOCK_ACCEPTANCE_WINDOW_MS)
-            val promotedPreLock = promotePreWindowLockIfEligible(base, window, allowPostStartOnZoneChange = zoneChanged)
-            if (promotedPreLock != null) return promotedPreLock
             return base.copy(
-                phase = if (insideLockWindow) SleepTrackingPhase.ACTIVE_NO_LOCK else SleepTrackingPhase.WAITING_FOR_START
+                phase = if (insideLockWindow) SleepTrackingPhase.ACTIVE_NO_LOCK else SleepTrackingPhase.WAITING_FOR_START,
+                isConfirmedForCycle = false
             )
         }
 
-        // Entering a brand-new cycle! Promote a recent pre-window lock (e.g. locked at 21:30 and
-        // still locked at 22:00) so early bedtime isn't missed.
-        val promoted = promotePreWindowLockIfEligible(base, window, allowPostStartOnZoneChange = zoneChanged)
-        if (promoted != null) return promoted
-
-        val insideLockWindow = nowEpochMs in window.cycleStartEpochMs..(window.cycleStartEpochMs + LOCK_ACCEPTANCE_WINDOW_MS)
+        // Entering a brand-new cycle: start clean with NO pre-window lock promotion.
         return base.copy(
             phase = if (insideLockWindow) SleepTrackingPhase.ACTIVE_NO_LOCK else SleepTrackingPhase.WAITING_FOR_START,
             activeCycleKey = window.cycleKey,
             lastLockEpochMs = null,
+            isConfirmedForCycle = false,
             rebootedDuringSleep = false
-        )
-    }
-
-    private fun promotePreWindowLockIfEligible(
-        state: SleepTrackerState,
-        window: SleepCycleWindow,
-        allowPostStartOnZoneChange: Boolean = false
-    ): SleepTrackerState? {
-        val preLock = state.preWindowLockEpochMs ?: return null
-        val upperBound = if (allowPostStartOnZoneChange) {
-            window.cycleStartEpochMs + LOCK_ACCEPTANCE_WINDOW_MS
-        } else {
-            window.cycleStartEpochMs
-        }
-        val withinLookback = preLock >= window.cycleStartEpochMs - PRE_WINDOW_LOCK_LOOKBACK_MS &&
-            preLock <= upperBound
-        if (!withinLookback) return null
-        return state.copy(
-            phase = SleepTrackingPhase.ACTIVE_LOCKED,
-            activeCycleKey = window.cycleKey,
-            lastLockEpochMs = preLock,
-            preWindowLockEpochMs = null
         )
     }
 
@@ -233,13 +246,67 @@ object SleepDetectionEngine {
         newStartMins: Int,
         nowEpochMs: Long,
         zoneId: ZoneId = ZoneId.systemDefault()
+    ): SleepTrackerState = onTrackingSettingsChanged(
+        state = state,
+        newStartMins = newStartMins,
+        newConfirmMins = state.confirmationMins,
+        nowEpochMs = nowEpochMs,
+        zoneId = zoneId
+    )
+
+    fun onConfirmationTimeChanged(
+        state: SleepTrackerState,
+        newConfirmMins: Int,
+        nowEpochMs: Long,
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ): SleepTrackerState = onTrackingSettingsChanged(
+        state = state,
+        newStartMins = state.trackingStartMins,
+        newConfirmMins = newConfirmMins,
+        nowEpochMs = nowEpochMs,
+        zoneId = zoneId
+    )
+
+    fun onTrackingSettingsChanged(
+        state: SleepTrackerState,
+        newStartMins: Int,
+        newConfirmMins: Int,
+        nowEpochMs: Long,
+        zoneId: ZoneId = ZoneId.systemDefault()
     ): SleepTrackerState {
-        val updated = state.copy(trackingStartMins = normalizeStartMins(newStartMins))
+        val normStart = normalizeStartMins(newStartMins)
+        val normConfirm = normalizeStartMins(newConfirmMins)
+        val recomputeConfirmed = if (state.phase == SleepTrackingPhase.ACTIVE_LOCKED && state.lastLockEpochMs != null) {
+            val lockWindow = cycleWindowForInstant(state.lastLockEpochMs, normStart, normConfirm, zoneId)
+            state.lastLockEpochMs < lockWindow.confirmationEpochMs && nowEpochMs >= lockWindow.confirmationEpochMs
+        } else {
+            false
+        }
+        val updated = state.copy(
+            trackingStartMins = normStart,
+            confirmationMins = normConfirm,
+            isConfirmedForCycle = recomputeConfirmed
+        )
         return advanceCycleIfNeeded(updated, nowEpochMs, zoneId)
     }
 
     /**
+     * Evaluates whether the Minimum Sleep Confirmation Time has arrived for an active lock,
+     * setting [SleepTrackerState.isConfirmedForCycle] without altering bedtime.
+     */
+    fun onConfirmationTimeReached(
+        state: SleepTrackerState,
+        nowEpochMs: Long,
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ): SleepTrackerState = advanceCycleIfNeeded(state, nowEpochMs, zoneId)
+
+    /**
      * Handles a genuine OS phone lock / screen-off event (`KEYGUARD_SHOWN` or `ACTION_SCREEN_OFF`).
+     *
+     * Rules:
+     * - Locks before [trackingStartMins] or after the cycle is already completed are ignored.
+     * - If already in [SleepTrackingPhase.ACTIVE_LOCKED] without an intervening unlock, the
+     *   original [lastLockEpochMs] is preserved so notification wake timeouts never shift bedtime.
      */
     fun onPhoneLocked(
         state: SleepTrackerState,
@@ -248,7 +315,7 @@ object SleepDetectionEngine {
         zoneId: ZoneId = ZoneId.systemDefault()
     ): SleepTrackerState {
         val advanced = advanceCycleIfNeeded(state, lockEpochMs, zoneId)
-        val window = cycleWindowForInstant(lockEpochMs, advanced.trackingStartMins, zoneId)
+        val window = cycleWindowForInstant(lockEpochMs, advanced.trackingStartMins, advanced.confirmationMins, zoneId)
         val nextAlarm = selectPendingAlarm(
             existingAlarmMs = advanced.pendingAlarmEpochMs,
             reportedAlarmMs = reportedAlarmEpochMs,
@@ -257,47 +324,40 @@ object SleepDetectionEngine {
         )
         val processedTs = maxOf(advanced.lastProcessedEventEpochMs, lockEpochMs)
 
-        // If this cycle already completed (e.g., user woke at 7 AM and locks phone during the day),
-        // do NOT start another sleep session! Only retain preWindowLockEpochMs so if the user locks
-        // shortly before the next start time (e.g. 21:30 for 22:00) it can be promoted at 22:00.
+        // Completed for the day or before tracking starts -> strictly ignore.
         if (advanced.phase == SleepTrackingPhase.COMPLETED_FOR_CYCLE ||
             advanced.phase == SleepTrackingPhase.WAITING_FOR_START
         ) {
             return advanced.copy(
-                preWindowLockEpochMs = lockEpochMs,
+                pendingAlarmEpochMs = nextAlarm,
+                lastProcessedEventEpochMs = processedTs
+            )
+        }
+
+        // Already locked with no intervening unlock -> keep the original lock timestamp!
+        if (advanced.phase == SleepTrackingPhase.ACTIVE_LOCKED && advanced.lastLockEpochMs != null) {
+            return advanced.copy(
                 pendingAlarmEpochMs = nextAlarm,
                 lastProcessedEventEpochMs = processedTs
             )
         }
 
         val insideLockWindow = lockEpochMs in window.cycleStartEpochMs..(window.cycleStartEpochMs + LOCK_ACCEPTANCE_WINDOW_MS)
-        if (!insideLockWindow && advanced.phase != SleepTrackingPhase.ACTIVE_LOCKED) {
+        if (!insideLockWindow) {
             return advanced.copy(
                 phase = SleepTrackingPhase.WAITING_FOR_START,
-                preWindowLockEpochMs = lockEpochMs,
+                lastLockEpochMs = null,
+                isConfirmedForCycle = false,
                 pendingAlarmEpochMs = nextAlarm,
                 lastProcessedEventEpochMs = processedTs
             )
         }
 
-        // Preserve existing active lock if two consecutive LOCK events arrive back-to-back
-        // (e.g. SCREEN_NON_INTERACTIVE immediately followed by KEYGUARD_SHOWN within 60 seconds).
-        val existingLock = advanced.lastLockEpochMs
-        val effectiveLockMs = if (
-            advanced.phase == SleepTrackingPhase.ACTIVE_LOCKED &&
-            existingLock != null &&
-            lockEpochMs - existingLock in 0L..120_000L
-        ) {
-            existingLock
-        } else {
-            lockEpochMs
-        }
-
         return advanced.copy(
             phase = SleepTrackingPhase.ACTIVE_LOCKED,
             activeCycleKey = window.cycleKey,
-            lastLockEpochMs = effectiveLockMs,
-            preWindowLockEpochMs = null,
+            lastLockEpochMs = lockEpochMs,
+            isConfirmedForCycle = false,
             pendingAlarmEpochMs = nextAlarm,
             lastProcessedEventEpochMs = processedTs
         )
@@ -314,7 +374,7 @@ object SleepDetectionEngine {
         zoneId: ZoneId = ZoneId.systemDefault()
     ): SleepDetectionResult {
         val advanced = advanceCycleIfNeeded(state, unlockEpochMs, zoneId)
-        val window = cycleWindowForInstant(unlockEpochMs, advanced.trackingStartMins, zoneId)
+        val unlockWindow = cycleWindowForInstant(unlockEpochMs, advanced.trackingStartMins, advanced.confirmationMins, zoneId)
         val effectiveAlarmMs = selectPendingAlarm(
             existingAlarmMs = advanced.pendingAlarmEpochMs,
             reportedAlarmMs = reportedAlarmEpochMs,
@@ -326,7 +386,32 @@ object SleepDetectionEngine {
         val lockMs = advanced.lastLockEpochMs
         if (advanced.phase == SleepTrackingPhase.ACTIVE_LOCKED && lockMs != null && unlockEpochMs > lockMs) {
             val gapMs = unlockEpochMs - lockMs
-            if (gapMs in MIN_SLEEP_DURATION_MS..MAX_SLEEP_DURATION_MS) {
+            val lockWindow = cycleWindowForInstant(lockMs, advanced.trackingStartMins, advanced.confirmationMins, zoneId)
+
+            if (gapMs > MAX_SLEEP_DURATION_MS) {
+                // Stale lock (>16h, e.g., phone powered off for a day): discard without bogus sleep record.
+                val insideLockWindow = unlockEpochMs in unlockWindow.cycleStartEpochMs..(unlockWindow.cycleStartEpochMs + LOCK_ACCEPTANCE_WINDOW_MS)
+                return SleepDetectionResult(
+                    state = advanced.copy(
+                        phase = if (insideLockWindow) SleepTrackingPhase.ACTIVE_NO_LOCK else SleepTrackingPhase.COMPLETED_FOR_CYCLE,
+                        activeCycleKey = unlockWindow.cycleKey,
+                        lastLockEpochMs = null,
+                        isConfirmedForCycle = false,
+                        lastUnlockEpochMs = unlockEpochMs,
+                        pendingAlarmEpochMs = effectiveAlarmMs,
+                        rebootedDuringSleep = false,
+                        lastProcessedEventEpochMs = processedTs
+                    ),
+                    detectedRecord = null
+                )
+            }
+
+            val crossedConfirmation = lockMs < lockWindow.confirmationEpochMs &&
+                unlockEpochMs >= lockWindow.confirmationEpochMs
+            val postConfirmQualifies = lockMs >= lockWindow.confirmationEpochMs &&
+                gapMs >= MIN_POST_CONFIRM_SLEEP_MS
+
+            if (crossedConfirmation || postConfirmQualifies) {
                 val (source, confidence, usedAlarmMs) = classifyWakeSource(
                     bedtimeEpochMs = lockMs,
                     wakeEpochMs = unlockEpochMs,
@@ -338,6 +423,7 @@ object SleepDetectionEngine {
                     .toLocalDate()
                     .toString()
 
+                // Sleep start ALWAYS remains the original lock timestamp (never confirmationEpochMs).
                 val record = SleepRecord(
                     id = SleepRecord.deterministicIdForDate(wakeDateKey),
                     dateKey = wakeDateKey,
@@ -357,15 +443,15 @@ object SleepDetectionEngine {
                     effectiveAlarmMs?.takeIf { it > unlockEpochMs }
                 }
 
-                // End this sleep session and deactivate tracking until the next configured start time.
+                // End this sleep session and stop tracking for the rest of the day until next start time.
                 return SleepDetectionResult(
                     state = advanced.copy(
                         phase = SleepTrackingPhase.COMPLETED_FOR_CYCLE,
-                        activeCycleKey = window.cycleKey,
-                        lastCompletedCycleKey = window.cycleKey,
+                        activeCycleKey = lockWindow.cycleKey,
+                        lastCompletedCycleKey = lockWindow.cycleKey,
                         lastLockEpochMs = null,
+                        isConfirmedForCycle = false,
                         lastUnlockEpochMs = unlockEpochMs,
-                        preWindowLockEpochMs = null,
                         pendingAlarmEpochMs = remainingAlarm,
                         rebootedDuringSleep = false,
                         lastProcessedWakeDateKey = wakeDateKey,
@@ -375,32 +461,16 @@ object SleepDetectionEngine {
                 )
             }
 
-            if (gapMs > MAX_SLEEP_DURATION_MS) {
-                // Stale lock (>16h, e.g., phone powered off for a day): discard without bogus sleep record.
-                val insideLockWindow = unlockEpochMs in window.cycleStartEpochMs..(window.cycleStartEpochMs + LOCK_ACCEPTANCE_WINDOW_MS)
-                return SleepDetectionResult(
-                    state = advanced.copy(
-                        phase = if (insideLockWindow) SleepTrackingPhase.ACTIVE_NO_LOCK else SleepTrackingPhase.COMPLETED_FOR_CYCLE,
-                        activeCycleKey = window.cycleKey,
-                        lastLockEpochMs = null,
-                        lastUnlockEpochMs = unlockEpochMs,
-                        preWindowLockEpochMs = null,
-                        pendingAlarmEpochMs = effectiveAlarmMs,
-                        rebootedDuringSleep = false,
-                        lastProcessedEventEpochMs = processedTs
-                    ),
-                    detectedRecord = null
-                )
-            }
-
-            // Short unlock (<3h, e.g., briefly checking phone before falling asleep): keep tracking active.
+            // Unlocked before Minimum Sleep Confirmation Time (Scenario A / Scenario C) or brief
+            // post-confirmation check: discard potential lock, emit NO record, keep tracking active!
+            val insideLockWindow = unlockEpochMs in unlockWindow.cycleStartEpochMs..(unlockWindow.cycleStartEpochMs + LOCK_ACCEPTANCE_WINDOW_MS)
             return SleepDetectionResult(
                 state = advanced.copy(
-                    phase = SleepTrackingPhase.ACTIVE_NO_LOCK,
-                    activeCycleKey = window.cycleKey,
+                    phase = if (insideLockWindow) SleepTrackingPhase.ACTIVE_NO_LOCK else SleepTrackingPhase.WAITING_FOR_START,
+                    activeCycleKey = unlockWindow.cycleKey,
                     lastLockEpochMs = null,
+                    isConfirmedForCycle = false,
                     lastUnlockEpochMs = unlockEpochMs,
-                    preWindowLockEpochMs = null,
                     pendingAlarmEpochMs = effectiveAlarmMs,
                     rebootedDuringSleep = false,
                     lastProcessedEventEpochMs = processedTs
@@ -409,12 +479,10 @@ object SleepDetectionEngine {
             )
         }
 
-        // Unlock outside an active locked sleep session: clear any pre-window lock so it can't leak
-        // into the upcoming cycle, and do NOT emit any record.
+        // Unlock outside an active locked session: never emit a record.
         return SleepDetectionResult(
             state = advanced.copy(
                 lastUnlockEpochMs = unlockEpochMs,
-                preWindowLockEpochMs = null,
                 pendingAlarmEpochMs = effectiveAlarmMs,
                 lastProcessedEventEpochMs = processedTs
             ),
@@ -513,7 +581,9 @@ object SleepDetectionEngine {
     ): SleepTrackerStatus {
         return SleepTrackerStatus(
             trackingStartMins = normalizeStartMins(state.trackingStartMins),
+            confirmationMins = normalizeStartMins(state.confirmationMins),
             phase = state.phase,
+            isConfirmedForCycle = state.isConfirmedForCycle,
             activeCycleKey = state.activeCycleKey,
             activeLockEpochMs = state.lastLockEpochMs,
             lastUnlockEpochMs = state.lastUnlockEpochMs,

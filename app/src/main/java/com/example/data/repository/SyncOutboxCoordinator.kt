@@ -465,6 +465,7 @@ internal class SyncOutboxCoordinator(
                     remoteSettings.earnedUsd == localMetrics.earnedUsd &&
                     remoteSettings.bedtimeMins == localMetrics.bedtimeMins &&
                     remoteSettings.sleepTrackingStartMins == localMetrics.sleepTrackingStartMins &&
+                    remoteSettings.sleepConfirmMins == localMetrics.sleepConfirmMins &&
                     remoteSettings.locationName == localMetrics.locationName &&
                     remoteSettings.weeklyHolidaysCsv == localMetrics.weeklyHolidaysCsv &&
                     remoteSettings.streakDailyRequirement == localMetrics.streakDailyRequirement &&

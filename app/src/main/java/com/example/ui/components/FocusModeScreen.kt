@@ -48,6 +48,9 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -77,6 +80,7 @@ internal data class FocusTimingMetrics(
     val elapsedSeconds: Int,
     val remainingSeconds: Int,
     val progressFraction: Float,
+    val remainingFraction: Float,
     val percentInt: Int
 )
 
@@ -110,6 +114,14 @@ internal fun resolveScheduledBoundsEpochMillis(
     val endEpochMs = ZonedDateTime.of(endDate, endLocalTime, zoneId).toInstant().toEpochMilli()
     return startEpochMs to endEpochMs
 }
+
+/**
+ * Returns true for focus sessions started live on demand (manual focus or Tree-view Play),
+ * whose elapsed timer must start from 00:00 at [ScheduleBlock.focusStartedAtEpochMillis] rather
+ * than from the minute-truncated scheduled start time.
+ */
+internal fun isLiveStartFocusBlock(block: ScheduleBlock): Boolean =
+    block.isManualFocus || block.id.contains("goal-sched-play-")
 
 internal fun computeFocusTimingMetrics(
     block: ScheduleBlock,
@@ -155,6 +167,7 @@ internal fun computeFocusTimingMetrics(
             elapsedSeconds = 0,
             remainingSeconds = 0,
             progressFraction = if (done) 1f else 0f,
+            remainingFraction = if (done) 0f else 1f,
             percentInt = if (done) 100 else 0
         )
     }
@@ -162,7 +175,9 @@ internal fun computeFocusTimingMetrics(
     val totalSec = (durationMs / 1000L).toInt().coerceAtLeast(1)
     val elapsedMs: Long
     val rawFraction: Double
-    if (block.isManualFocus && (block.focusStartedAtEpochMillis != null || block.focusElapsedMs > 0L)) {
+    val usesElapsedSessionClock = isLiveStartFocusBlock(block) &&
+        (block.focusStartedAtEpochMillis != null || block.focusElapsedMs > 0L)
+    if (usesElapsedSessionClock) {
         val runningDelta = if (!block.isFocusPaused && block.focusStartedAtEpochMillis != null) {
             (nowEpochMillis - block.focusStartedAtEpochMillis).coerceAtLeast(0L)
         } else 0L
@@ -176,11 +191,13 @@ internal fun computeFocusTimingMetrics(
     val elapsedSec = (elapsedMs / 1000L).toInt().coerceIn(0, totalSec)
     val remainingSec = (totalSec - elapsedSec).coerceAtLeast(0)
     val fraction = rawFraction.toFloat().coerceIn(0f, 1f)
+    val remainingFraction = if (remainingSec == 0) 0f else (1.0 - rawFraction).toFloat().coerceIn(0f, 1f)
     return FocusTimingMetrics(
         totalSeconds = totalSec,
         elapsedSeconds = elapsedSec,
         remainingSeconds = remainingSec,
         progressFraction = fraction,
+        remainingFraction = remainingFraction,
         percentInt = (rawFraction * 100.0).toInt().coerceIn(0, 100)
     )
 }
@@ -345,10 +362,16 @@ fun FocusModeScreen(
 
                     Spacer(modifier = Modifier.height(14.dp))
 
-                    // Enlarged analog clock dial (without outer weather decoration) inside luminous circular progress ring
+                    // Enlarged analog clock dial (without outer weather decoration) inside luminous circular countdown ring
                     Box(
                         modifier = Modifier
                             .size(ringSize)
+                            .semantics {
+                                progressBarRangeInfo = ProgressBarRangeInfo(
+                                    current = metrics.remainingFraction,
+                                    range = 0f..1f
+                                )
+                            }
                             .testTag("focus_clock_ring"),
                         contentAlignment = Alignment.Center
                     ) {
@@ -365,7 +388,7 @@ fun FocusModeScreen(
                                 size = arcSize,
                                 style = Stroke(width = strokeW, cap = StrokeCap.Round)
                             )
-                            if (metrics.progressFraction > 0f) {
+                            if (metrics.remainingFraction > 0f) {
                                 drawArc(
                                     brush = Brush.sweepGradient(
                                         0.0f to ProgressLavenderStart,
@@ -373,7 +396,7 @@ fun FocusModeScreen(
                                         1.0f to ProgressLavenderStart
                                     ),
                                     startAngle = -90f,
-                                    sweepAngle = 360f * metrics.progressFraction,
+                                    sweepAngle = 360f * metrics.remainingFraction,
                                     useCenter = false,
                                     topLeft = Offset(pad, pad),
                                     size = arcSize,

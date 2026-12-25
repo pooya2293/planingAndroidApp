@@ -79,110 +79,121 @@ class SleepTrackingSystemTest {
         LocalDateTime.parse(dateTimeIso).atZone(targetZone).toInstant().toEpochMilli()
 
     // =========================================================================
-    // REQUIRED SCENARIOS (1–5) FOR OS LOCK/UNLOCK DAILY CYCLE
+    // REQUIRED SCENARIOS (A–D) + PRE-START & DUPLICATE LOCK GUARDS
     // =========================================================================
 
     @Test
-    fun scenario1a_lockedBefore10pmUnlockedAfter10pmShortGapEmitsNoRecord() {
-        val lockBefore10 = epoch("2026-12-20T21:30:00")
-        val unlockAfter10 = epoch("2026-12-20T22:30:00") // 1h < 3h minimum
-        val sleepLock = epoch("2026-12-20T23:00:00")
-        val morningWake = epoch("2026-12-21T07:00:00")
+    fun scenarioA_locked2300Unlocked0200BeforeConfirmationEmitsNoRecord() {
+        val lock2300 = epoch("2026-12-20T23:00:00")
+        val unlock0200 = epoch("2026-12-21T02:00:00")
 
-        var state = SleepTrackerState(trackingStartMins = 22 * 60)
-        // Lock before 22:00 while waiting for cycle start
-        state = SleepDetectionEngine.onPhoneLocked(state, lockBefore10, zoneId = zone)
-        assertEquals(lockBefore10, state.preWindowLockEpochMs)
-
-        // Unlock at 22:30 promotes the pre-window lock, sees 1h < 3h, emits NO record and stays ACTIVE_NO_LOCK
-        val shortResult = SleepDetectionEngine.onPhoneUnlocked(state, unlockAfter10, zoneId = zone)
-        assertNull(shortResult.detectedRecord)
-        assertEquals(SleepTrackingPhase.ACTIVE_NO_LOCK, shortResult.state.phase)
-        assertNull(shortResult.state.preWindowLockEpochMs)
-
-        // Subsequent real sleep lock at 23:00 -> unlock at 07:00 records 8h cleanly
-        val lockedState = SleepDetectionEngine.onPhoneLocked(shortResult.state, sleepLock, zoneId = zone)
-        val wakeResult = SleepDetectionEngine.onPhoneUnlocked(lockedState, morningWake, zoneId = zone)
-        val rec = wakeResult.detectedRecord
-        assertNotNull(rec)
-        assertEquals("2026-12-21", rec!!.dateKey)
-        assertEquals(sleepLock, rec.bedtimeEpochMs)
-        assertEquals(morningWake, rec.wakeEpochMs)
-        assertEquals(480, rec.durationMinutes)
-        assertEquals(SleepTrackingPhase.COMPLETED_FOR_CYCLE, wakeResult.state.phase)
-    }
-
-    @Test
-    fun scenario1b_lockedBefore10pmUnlockedNextMorningRecordsFullSleep() {
-        val lockBefore10 = epoch("2026-12-20T21:30:00")
-        val wakeNextMorning = epoch("2026-12-21T06:30:00") // 9h overnight
-
-        var state = SleepTrackerState(trackingStartMins = 22 * 60)
-        state = SleepDetectionEngine.onPhoneLocked(state, lockBefore10, zoneId = zone)
-        val result = SleepDetectionEngine.onPhoneUnlocked(state, wakeNextMorning, zoneId = zone)
-
-        val rec = result.detectedRecord
-        assertNotNull(rec)
-        assertEquals("2026-12-21", rec!!.dateKey)
-        assertEquals(lockBefore10, rec.bedtimeEpochMs)
-        assertEquals(wakeNextMorning, rec.wakeEpochMs)
-        assertEquals(540, rec.durationMinutes)
-        assertEquals(SleepTrackingPhase.COMPLETED_FOR_CYCLE, result.state.phase)
-    }
-
-    @Test
-    fun scenario2_locked11pmUnlocked7amRecordsOvernightAndCompletesCycle() {
-        val lock11pm = epoch("2026-12-19T23:00:00")
-        val alarm7am = epoch("2026-12-20T07:00:00")
-        val unlock7am = epoch("2026-12-20T07:00:00")
-
-        var state = SleepTrackerState(trackingStartMins = 22 * 60)
-        state = SleepDetectionEngine.onPhoneLocked(state, lock11pm, reportedAlarmEpochMs = alarm7am, zoneId = zone)
+        var state = SleepTrackerState(trackingStartMins = 22 * 60, confirmationMins = 3 * 60)
+        state = SleepDetectionEngine.onPhoneLocked(state, lock2300, zoneId = zone)
         assertEquals(SleepTrackingPhase.ACTIVE_LOCKED, state.phase)
-        assertEquals(lock11pm, state.lastLockEpochMs)
+        assertEquals(lock2300, state.lastLockEpochMs)
+        assertFalse(state.isConfirmedForCycle)
 
-        val result = SleepDetectionEngine.onPhoneUnlocked(state, unlock7am, reportedAlarmEpochMs = null, zoneId = zone)
+        val result = SleepDetectionEngine.onPhoneUnlocked(state, unlock0200, zoneId = zone)
+        assertNull(result.detectedRecord)
+        assertEquals(SleepTrackingPhase.ACTIVE_NO_LOCK, result.state.phase)
+        assertNull(result.state.lastLockEpochMs)
+        assertFalse(result.state.isConfirmedForCycle)
+    }
+
+    @Test
+    fun scenarioB_locked2300Confirmed0300Unlocked0700KeepsOriginalBedtime() {
+        val lock2300 = epoch("2026-12-20T23:00:00")
+        val confirm0300 = epoch("2026-12-21T03:00:00")
+        val alarm0700 = epoch("2026-12-21T07:00:00")
+        val unlock0700 = epoch("2026-12-21T07:00:00")
+
+        var state = SleepTrackerState(trackingStartMins = 22 * 60, confirmationMins = 3 * 60)
+        state = SleepDetectionEngine.onPhoneLocked(state, lock2300, reportedAlarmEpochMs = alarm0700, zoneId = zone)
+        assertEquals(SleepTrackingPhase.ACTIVE_LOCKED, state.phase)
+        assertEquals(lock2300, state.lastLockEpochMs)
+        assertFalse(state.isConfirmedForCycle)
+
+        // Reaching confirmation time confirms sleep WITHOUT replacing the 23:00 bedtime
+        state = SleepDetectionEngine.onConfirmationTimeReached(state, confirm0300, zoneId = zone)
+        assertTrue(state.isConfirmedForCycle)
+        assertEquals(lock2300, state.lastLockEpochMs)
+        assertEquals(SleepTrackingPhase.ACTIVE_LOCKED, state.phase)
+
+        val result = SleepDetectionEngine.onPhoneUnlocked(state, unlock0700, reportedAlarmEpochMs = null, zoneId = zone)
         val rec = result.detectedRecord
         assertNotNull(rec)
-        assertEquals("2026-12-20", rec!!.dateKey)
-        assertEquals(lock11pm, rec.bedtimeEpochMs)
-        assertEquals(unlock7am, rec.wakeEpochMs)
+        assertEquals("2026-12-21", rec!!.dateKey)
+        assertEquals(lock2300, rec.bedtimeEpochMs)
+        assertEquals(unlock0700, rec.wakeEpochMs)
         assertEquals(480, rec.durationMinutes)
         assertEquals(SleepDetectionSource.ALARM_AND_INTERACTION, rec.source)
         assertEquals(SleepConfidence.HIGH, rec.confidence)
         assertEquals(SleepTrackingPhase.COMPLETED_FOR_CYCLE, result.state.phase)
+        assertFalse(result.state.isConfirmedForCycle)
 
         // Verify midnight split on daily clock arcs
-        val prevArcs = computeSleepArcsForDate(listOf(rec), "2026-12-19", zone)
+        val prevArcs = computeSleepArcsForDate(listOf(rec), "2026-12-20", zone)
         assertEquals(1, prevArcs.size)
         assertEquals(23 * 60, prevArcs[0].startMins24)
         assertEquals(1440, prevArcs[0].endMins24)
 
-        val wakeArcs = computeSleepArcsForDate(listOf(rec), "2026-12-20", zone)
+        val wakeArcs = computeSleepArcsForDate(listOf(rec), "2026-12-21", zone)
         assertEquals(1, wakeArcs.size)
         assertEquals(0, wakeArcs[0].startMins24)
         assertEquals(7 * 60, wakeArcs[0].endMins24)
     }
 
     @Test
-    fun scenario3_multipleDaytimeLocksAndUnlocksCreateZeroRecordsUntilNextStartTime() {
+    fun scenarioC_locked2300Unlocked0100Relocked0105Unlocked0700RecordsFrom0105() {
+        val lock2300 = epoch("2026-12-20T23:00:00")
+        val unlock0100 = epoch("2026-12-21T01:00:00")
+        val relock0105 = epoch("2026-12-21T01:05:00")
+        val unlock0700 = epoch("2026-12-21T07:00:00")
+
+        var state = SleepTrackerState(trackingStartMins = 22 * 60, confirmationMins = 3 * 60)
+        state = SleepDetectionEngine.onPhoneLocked(state, lock2300, zoneId = zone)
+
+        val earlyWake = SleepDetectionEngine.onPhoneUnlocked(state, unlock0100, zoneId = zone)
+        assertNull(earlyWake.detectedRecord)
+        assertEquals(SleepTrackingPhase.ACTIVE_NO_LOCK, earlyWake.state.phase)
+        assertNull(earlyWake.state.lastLockEpochMs)
+
+        state = SleepDetectionEngine.onPhoneLocked(earlyWake.state, relock0105, zoneId = zone)
+        assertEquals(relock0105, state.lastLockEpochMs)
+        assertEquals(SleepTrackingPhase.ACTIVE_LOCKED, state.phase)
+
+        val morningResult = SleepDetectionEngine.onPhoneUnlocked(state, unlock0700, zoneId = zone)
+        val rec = morningResult.detectedRecord
+        assertNotNull(rec)
+        assertEquals("2026-12-21", rec!!.dateKey)
+        assertEquals(relock0105, rec.bedtimeEpochMs)
+        assertEquals(unlock0700, rec.wakeEpochMs)
+        assertEquals(355, rec.durationMinutes)
+        assertEquals(SleepTrackingPhase.COMPLETED_FOR_CYCLE, morningResult.state.phase)
+    }
+
+    @Test
+    fun scenarioD_locked2300Unlocked0700IgnoresLaterDaytimeLocksUntilNextStartTime() {
         val bedtime = epoch("2026-12-19T23:00:00")
         val wake = epoch("2026-12-20T07:00:00")
 
-        var state = SleepTrackerState(trackingStartMins = 22 * 60)
+        var state = SleepTrackerState(trackingStartMins = 22 * 60, confirmationMins = 3 * 60)
         state = SleepDetectionEngine.onPhoneLocked(state, bedtime, zoneId = zone)
         val wakeResult = SleepDetectionEngine.onPhoneUnlocked(state, wake, zoneId = zone)
         assertNotNull(wakeResult.detectedRecord)
+        assertEquals(wake, wakeResult.detectedRecord!!.wakeEpochMs)
         state = wakeResult.state
         assertEquals(SleepTrackingPhase.COMPLETED_FOR_CYCLE, state.phase)
 
-        // Daytime long lock #1: 09:00 -> 12:30 (3.5h)
-        state = SleepDetectionEngine.onPhoneLocked(state, epoch("2026-12-20T09:00:00"), zoneId = zone)
-        val day1 = SleepDetectionEngine.onPhoneUnlocked(state, epoch("2026-12-20T12:30:00"), zoneId = zone)
+        // Later lock at 08:00 -> unlock at 11:00 is ignored and does not extend sleep
+        state = SleepDetectionEngine.onPhoneLocked(state, epoch("2026-12-20T08:00:00"), zoneId = zone)
+        assertEquals(SleepTrackingPhase.COMPLETED_FOR_CYCLE, state.phase)
+        assertNull(state.lastLockEpochMs)
+        val day1 = SleepDetectionEngine.onPhoneUnlocked(state, epoch("2026-12-20T11:00:00"), zoneId = zone)
         assertNull(day1.detectedRecord)
         assertEquals(SleepTrackingPhase.COMPLETED_FOR_CYCLE, day1.state.phase)
 
-        // Daytime long lock #2: 14:00 -> 17:30 (3.5h)
+        // Daytime long lock 14:00 -> 17:30 is also ignored
         state = SleepDetectionEngine.onPhoneLocked(day1.state, epoch("2026-12-20T14:00:00"), zoneId = zone)
         val day2 = SleepDetectionEngine.onPhoneUnlocked(state, epoch("2026-12-20T17:30:00"), zoneId = zone)
         assertNull(day2.detectedRecord)
@@ -196,19 +207,81 @@ class SleepTrackingSystemTest {
         )
         assertEquals(SleepTrackingPhase.ACTIVE_NO_LOCK, reactivated.phase)
         assertEquals("2026-12-20", reactivated.activeCycleKey)
+        assertFalse(reactivated.isConfirmedForCycle)
     }
 
     @Test
-    fun scenario4_appClosedOvernightRecoversRealLockUnlockEventsAndIgnoresAppOpenTime() {
+    fun preStartLockBefore2200IsStrictlyIgnoredAndNeverPromoted() {
+        val lock2130 = epoch("2026-12-20T21:30:00")
+        val start2200 = epoch("2026-12-20T22:00:00")
+        val unlock0700 = epoch("2026-12-21T07:00:00")
+
+        var state = SleepTrackerState(trackingStartMins = 22 * 60, confirmationMins = 3 * 60)
+        state = SleepDetectionEngine.onPhoneLocked(state, lock2130, zoneId = zone)
+        assertEquals(SleepTrackingPhase.WAITING_FOR_START, state.phase)
+        assertNull(state.lastLockEpochMs)
+
+        state = SleepDetectionEngine.advanceCycleIfNeeded(state, start2200, zoneId = zone)
+        assertEquals(SleepTrackingPhase.ACTIVE_NO_LOCK, state.phase)
+        assertNull(state.lastLockEpochMs)
+
+        val result = SleepDetectionEngine.onPhoneUnlocked(state, unlock0700, zoneId = zone)
+        assertNull(result.detectedRecord)
+        assertEquals(SleepTrackingPhase.ACTIVE_NO_LOCK, result.state.phase)
+    }
+
+    @Test
+    fun duplicateLockWithoutUnlockPreservesOriginalBedtime() {
+        val lock2300 = epoch("2026-12-20T23:00:00")
+        val notifScreenOff0330 = epoch("2026-12-21T03:30:00")
+        val unlock0700 = epoch("2026-12-21T07:00:00")
+
+        var state = SleepTrackerState(trackingStartMins = 22 * 60, confirmationMins = 3 * 60)
+        state = SleepDetectionEngine.onPhoneLocked(state, lock2300, zoneId = zone)
+        state = SleepDetectionEngine.onPhoneLocked(state, notifScreenOff0330, zoneId = zone)
+
+        assertEquals(lock2300, state.lastLockEpochMs)
+        assertTrue(state.isConfirmedForCycle)
+        assertEquals(SleepTrackingPhase.ACTIVE_LOCKED, state.phase)
+
+        val result = SleepDetectionEngine.onPhoneUnlocked(state, unlock0700, zoneId = zone)
+        val rec = result.detectedRecord
+        assertNotNull(rec)
+        assertEquals(lock2300, rec!!.bedtimeEpochMs)
+        assertEquals(unlock0700, rec.wakeEpochMs)
+        assertEquals(480, rec.durationMinutes)
+    }
+
+    @Test
+    fun postConfirmLateLockRequiresMinimumTwoHourDuration() {
+        val lock0400 = epoch("2026-12-21T04:00:00")
+        val shortUnlock0415 = epoch("2026-12-21T04:15:00")
+        val validUnlock1000 = epoch("2026-12-21T10:00:00")
+
+        var state = SleepTrackerState(trackingStartMins = 22 * 60, confirmationMins = 3 * 60)
+        state = SleepDetectionEngine.onPhoneLocked(state, lock0400, zoneId = zone)
+        val shortRes = SleepDetectionEngine.onPhoneUnlocked(state, shortUnlock0415, zoneId = zone)
+        assertNull(shortRes.detectedRecord)
+        assertEquals(SleepTrackingPhase.ACTIVE_NO_LOCK, shortRes.state.phase)
+
+        val relocked = SleepDetectionEngine.onPhoneLocked(shortRes.state, lock0400, zoneId = zone)
+        val validRes = SleepDetectionEngine.onPhoneUnlocked(relocked, validUnlock1000, zoneId = zone)
+        assertNotNull(validRes.detectedRecord)
+        assertEquals(lock0400, validRes.detectedRecord!!.bedtimeEpochMs)
+        assertEquals(validUnlock1000, validRes.detectedRecord!!.wakeEpochMs)
+        assertEquals(360, validRes.detectedRecord!!.durationMinutes)
+    }
+
+    @Test
+    fun appClosedOvernightRecoversRealLockUnlockEventsAndIgnoresAppOpenTime() {
         val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
-        val initialState = SleepTrackerState(trackingStartMins = 22 * 60)
+        val initialState = SleepTrackerState(trackingStartMins = 22 * 60, confirmationMins = 3 * 60)
         SleepTrackerStateStore.save(ctx, initialState, commitSync = true)
 
         val lock11pm = epoch("2026-12-19T23:00:00")
         val unlock7am = epoch("2026-12-20T07:00:00")
         val appOpen930am = epoch("2026-12-20T09:30:00")
 
-        // Replay OS events gathered while app was completely killed overnight
         val replay = SleepDetectionEngine.replaySystemEvents(
             state = initialState,
             events = listOf(
@@ -221,7 +294,7 @@ class SleepTrackingSystemTest {
         assertEquals(1, replay.detectedRecords.size)
         val rec = replay.detectedRecords.single()
         assertEquals(lock11pm, rec.bedtimeEpochMs)
-        assertEquals(unlock7am, rec.wakeEpochMs) // NOT 09:30 app open time!
+        assertEquals(unlock7am, rec.wakeEpochMs)
         assertEquals(480, rec.durationMinutes)
 
         // Replaying the same events again is idempotent (0 duplicates)
@@ -244,31 +317,33 @@ class SleepTrackingSystemTest {
                 ctx,
                 SleepTrackerState(
                     trackingStartMins = 22 * 60,
+                    confirmationMins = 3 * 60,
                     phase = SleepTrackingPhase.ACTIVE_LOCKED,
                     activeCycleKey = "2026-12-19",
-                    lastLockEpochMs = lock11pm
+                    lastLockEpochMs = lock11pm,
+                    isConfirmedForCycle = true
                 ),
                 commitSync = true
             )
             monitor.onAppForegrounded(nowEpochMs = appOpen930am)
             assertTrue(detectedOnOpen.isEmpty())
             val stateAfterOpen = SleepTrackerStateStore.load(ctx)
-            // Lock anchor untouched; app open did NOT finalize sleep at 09:30!
             assertEquals(lock11pm, stateAfterOpen.lastLockEpochMs)
             assertEquals(SleepTrackingPhase.ACTIVE_LOCKED, stateAfterOpen.phase)
+            assertTrue(stateAfterOpen.isConfirmedForCycle)
         } finally {
             monitor.stop()
         }
     }
 
     @Test
-    fun scenario5_deviceRestartDuringActiveTrackingPreservesLockAnchor() {
+    fun deviceRestartDuringActiveTrackingPreservesLockAnchorAndConfirmation() {
         val bedtime = epoch("2026-12-19T23:00:00")
-        val rebootTime = epoch("2026-12-20T02:30:00")
+        val rebootTime = epoch("2026-12-20T03:30:00")
         val wake = epoch("2026-12-20T07:00:00")
 
         var state = SleepDetectionEngine.onPhoneLocked(
-            SleepTrackerState(trackingStartMins = 22 * 60),
+            SleepTrackerState(trackingStartMins = 22 * 60, confirmationMins = 3 * 60),
             bedtime,
             reportedAlarmEpochMs = epoch("2026-12-20T07:00:00"),
             zoneId = zone
@@ -281,6 +356,7 @@ class SleepTrackingSystemTest {
         )
         assertTrue(state.rebootedDuringSleep)
         assertEquals(bedtime, state.lastLockEpochMs)
+        assertTrue(state.isConfirmedForCycle)
         assertEquals(SleepTrackingPhase.ACTIVE_LOCKED, state.phase)
 
         val result = SleepDetectionEngine.onPhoneUnlocked(state, wake, reportedAlarmEpochMs = null, zoneId = zone)
@@ -296,28 +372,81 @@ class SleepTrackingSystemTest {
     }
 
     // =========================================================================
-    // EDGE CASES: CUSTOM START TIME, TIMEZONE, ALARM, SHORT GAP
+    // EDGE CASES: CUSTOM CONFIRM TIME, TIMEZONE, ALARM, SHORT GAP
     // =========================================================================
 
     @Test
-    fun customStartTimeAndTimezoneChangePreserveDurationAndAssignNewZoneWakeDate() {
+    fun customStartAndConfirmationTimeEnforceConfiguredThreshold() {
+        val start2300 = 23 * 60
+        val confirm0400 = 4 * 60
+        val lock2315 = epoch("2026-12-19T23:15:00")
+        val unlock0345 = epoch("2026-12-20T03:45:00")
+        val relock0350 = epoch("2026-12-20T03:50:00")
+        val unlock0615 = epoch("2026-12-20T06:15:00")
+
+        var state = SleepTrackerState(trackingStartMins = start2300, confirmationMins = confirm0400)
+        state = SleepDetectionEngine.onPhoneLocked(state, lock2315, zoneId = zone)
+
+        // Unlocking at 03:45 is BEFORE custom 04:00 confirmation -> no record
+        val beforeConfirm = SleepDetectionEngine.onPhoneUnlocked(state, unlock0345, zoneId = zone)
+        assertNull(beforeConfirm.detectedRecord)
+        assertEquals(SleepTrackingPhase.ACTIVE_NO_LOCK, beforeConfirm.state.phase)
+
+        // Relock at 03:50 and unlock at 06:15 crosses 04:00 -> records 03:50–06:15 (145m)
+        val relocked = SleepDetectionEngine.onPhoneLocked(beforeConfirm.state, relock0350, zoneId = zone)
+        val afterConfirm = SleepDetectionEngine.onPhoneUnlocked(relocked, unlock0615, zoneId = zone)
+        val rec = afterConfirm.detectedRecord
+        assertNotNull(rec)
+        assertEquals(relock0350, rec!!.bedtimeEpochMs)
+        assertEquals(unlock0615, rec.wakeEpochMs)
+        assertEquals(145, rec.durationMinutes)
+    }
+
+    @Test
+    fun timezoneChangePreservesElapsedDurationAndAssignsNewZoneWakeDate() {
         val la = ZoneId.of("America/Los_Angeles")
         val ny = ZoneId.of("America/New_York")
 
-        // Custom start time: 23:00
         val start2300 = 23 * 60
-        var state = SleepTrackerState(trackingStartMins = start2300)
-        val lockAt2245 = epoch("2026-12-19T22:45:00", la)
-        state = SleepDetectionEngine.onPhoneLocked(state, lockAt2245, zoneId = la)
-        assertEquals(lockAt2245, state.preWindowLockEpochMs)
+        val confirm0300 = 3 * 60
+        var state = SleepTrackerState(trackingStartMins = start2300, confirmationMins = confirm0300)
+        val lockInLa = epoch("2026-12-19T23:15:00", la)
+        state = SleepDetectionEngine.onPhoneLocked(state, lockInLa, zoneId = la)
+        assertEquals(lockInLa, state.lastLockEpochMs)
 
-        // User wakes up after flying LA -> NY (9h real elapsed duration = 540 mins)
-        val wakeInNy = lockAt2245 + 9L * 60L * 60L * 1000L // 2026-12-20T10:45 EST
+        // User wakes up after flying LA -> NY (9h elapsed = 540 mins, 2026-12-20T11:15 EST)
+        val wakeInNy = lockInLa + 9L * 60L * 60L * 1000L
         val result = SleepDetectionEngine.onPhoneUnlocked(state, wakeInNy, zoneId = ny)
         val rec = result.detectedRecord
         assertNotNull(rec)
         assertEquals("2026-12-20", rec!!.dateKey)
         assertEquals(540, rec.durationMinutes)
+    }
+
+    @Test
+    fun confirmationAlarmPersistsConfirmedFlagWithoutChangingBedtime() {
+        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val lockMs = epoch("2026-12-20T23:00:00", ZoneId.systemDefault())
+        val confirmMs = epoch("2026-12-21T03:00:00", ZoneId.systemDefault())
+
+        SleepTrackerStateStore.save(
+            ctx,
+            SleepTrackerState(
+                trackingStartMins = 22 * 60,
+                confirmationMins = 3 * 60,
+                phase = SleepTrackingPhase.ACTIVE_LOCKED,
+                activeCycleKey = "2026-12-20",
+                lastLockEpochMs = lockMs,
+                isConfirmedForCycle = false
+            ),
+            commitSync = true
+        )
+
+        SleepActivityMonitor.handleConfirmationAlarm(ctx, nowEpochMs = confirmMs)
+        val saved = SleepTrackerStateStore.load(ctx)
+        assertTrue(saved.isConfirmedForCycle)
+        assertEquals(lockMs, saved.lastLockEpochMs)
+        assertEquals(SleepTrackingPhase.ACTIVE_LOCKED, saved.phase)
     }
 
     @Test
@@ -515,11 +644,14 @@ class SleepTrackingSystemTest {
                 remoteDataSource = NoOpFirestoreWellnessDataSource
             )
 
-            // Verify default Sleep Tracking Start Time is 22:00 (1320 mins) and updates persist
+            // Verify defaults: start 22:00 (1320 mins), confirm 03:00 (180 mins), and updates persist
             repoA.ensureSeeded("2026-12-20")
             assertEquals(1320, db.wellnessDao().getMetricsOnce("google:userA")?.sleepTrackingStartMins)
+            assertEquals(180, db.wellnessDao().getMetricsOnce("google:userA")?.sleepConfirmMins)
             repoA.updateSleepTrackingStartMins(23 * 60 + 15)
+            repoA.updateSleepConfirmMins(4 * 60)
             assertEquals(23 * 60 + 15, db.wellnessDao().getMetricsOnce("google:userA")?.sleepTrackingStartMins)
+            assertEquals(4 * 60, db.wellnessDao().getMetricsOnce("google:userA")?.sleepConfirmMins)
 
             val autoRec = SleepRecord(
                 id = "sleep_2026-12-20",
@@ -563,6 +695,37 @@ class SleepTrackingSystemTest {
         } finally {
             db.close()
         }
+    }
+
+    @Test
+    fun backgroundPersist_savesRecordAndEnqueuesSyncOutbox() = runBlocking {
+        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val db = WellnessDatabase.getInstance(ctx)
+        val ownerKey = "google:bgUser"
+        val rec = SleepRecord(
+            id = "sleep_2026-12-22",
+            dateKey = "2026-12-22",
+            bedtimeEpochMs = epoch("2026-12-21T23:00:00"),
+            wakeEpochMs = epoch("2026-12-22T07:00:00"),
+            durationMinutes = 480,
+            source = SleepDetectionSource.SCREEN_INACTIVITY_FALLBACK,
+            confidence = SleepConfidence.MEDIUM
+        )
+
+        val saved = SleepActivityMonitor.persistDetectedRecordIfNeeded(ctx, ownerKey, rec)
+        assertTrue(saved)
+
+        val stored = db.sleepRecordDao().getSleepRecordByDateKey(ownerKey, "2026-12-22")
+        assertNotNull(stored)
+        assertEquals(480, stored!!.durationMinutes)
+        assertEquals(rec.bedtimeEpochMs, stored.bedtimeEpochMs)
+
+        val pending = db.syncOutboxDao().getPendingChangesOnce(ownerKey)
+        assertTrue(pending.any {
+            it.entityType == PendingSyncEntityType.SLEEP_RECORD &&
+                it.entityId == "sleep_2026-12-22" &&
+                it.operation == PendingSyncOperation.UPSERT
+        })
     }
 
     @Test
@@ -673,12 +836,18 @@ class SleepTrackingSystemTest {
     }
 
     @Test
-    fun ui_profileScreenShowsSleepTrackingStartTimeCardWithDefault2200AndSteppers() {
+    fun ui_profileScreenShowsSleepStartAndConfirmationTimeSteppers() {
         var updatedStartMins: Int? = null
+        var updatedConfirmMins: Int? = null
         composeRule.setContent {
             SketchbookTheme {
                 ProfileScreen(
-                    uiState = WellnessUiState(metrics = DailyMetrics(sleepTrackingStartMins = 1320)),
+                    uiState = WellnessUiState(
+                        metrics = DailyMetrics(
+                            sleepTrackingStartMins = 1320,
+                            sleepConfirmMins = 180
+                        )
+                    ),
                     activeUser = ActiveAuthUser(
                         mode = AuthMode.LOCAL,
                         sessionKey = "local:acc1",
@@ -697,7 +866,8 @@ class SleepTrackingSystemTest {
                     onSignOut = {},
                     onOpenAiDrawer = {},
                     onBackHome = {},
-                    onUpdateSleepTrackingStartMins = { updatedStartMins = it }
+                    onUpdateSleepTrackingStartMins = { updatedStartMins = it },
+                    onUpdateSleepConfirmMins = { updatedConfirmMins = it }
                 )
             }
         }
@@ -708,6 +878,13 @@ class SleepTrackingSystemTest {
         assertEquals(1335, updatedStartMins)
         composeRule.onNodeWithTag("sleep_tracking_start_minus_btn").performScrollTo().performClick()
         assertEquals(1305, updatedStartMins)
+
+        composeRule.onNodeWithTag("sleep_confirm_time_value").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("sleep_confirm_plus_btn").performScrollTo().performClick()
+        assertEquals(195, updatedConfirmMins)
+        composeRule.onNodeWithTag("sleep_confirm_minus_btn").performScrollTo().performClick()
+        assertEquals(165, updatedConfirmMins)
+
         composeRule.onNodeWithTag("sleep_usage_access_status").performScrollTo().assertIsDisplayed()
     }
 
@@ -751,6 +928,7 @@ class SleepTrackingSystemTest {
         composeRule.onNodeWithTag("sleep_trend_bar_chart").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("sleep_tracker_status_card").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("sleep_status_start_time").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("sleep_status_confirm_time").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("sleep_info_toggle_button").performScrollTo().performClick()
         composeRule.onNodeWithTag("sleep_limitations_card").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("sleep_review_edit_button").performScrollTo().performClick()

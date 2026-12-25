@@ -1706,6 +1706,12 @@ class WellnessViewModel(
         }
     }
 
+    fun updateSleepConfirmMins(confirmMins: Int) {
+        viewModelScope.launch {
+            repository.updateSleepConfirmMins(confirmMins)
+        }
+    }
+
     private fun reconcileDecisionStateWithBlocks(blocks: List<ScheduleBlock>) {
         val dec = decisionStateFlow.value
         var next = dec
@@ -2100,19 +2106,25 @@ class WellnessViewModel(
      */
     fun startGoalActivityFocus(
         activity: GoalActivity,
-        nowDateTime: LocalDateTime = clockSnapshotFlow.value.dateTime,
-        nowEpochMillis: Long = clockSnapshotFlow.value.epochMillis
+        nowDateTime: LocalDateTime? = null,
+        nowEpochMillis: Long? = null
     ) {
+        val hasExplicitTime = nowDateTime != null || nowEpochMillis != null
+        val startDt = nowDateTime ?: LocalDateTime.now()
+        val startMs = nowEpochMillis ?: System.currentTimeMillis()
         val dk = todayDateFlow.value.toString()
-        val nowMins = nowDateTime.hour * 60 + nowDateTime.minute
+        val nowMins = startDt.hour * 60 + startDt.minute
         viewModelScope.launch {
             val started = repository.startGoalActivityFocusSession(
                 activity = activity,
                 dateKey = dk,
                 startMins24 = nowMins,
-                nowEpochMillis = nowEpochMillis
+                nowEpochMillis = startMs
             )
             if (started != null) {
+                if (!hasExplicitTime) {
+                    clockSnapshotFlow.value = ClockTickSnapshot(startDt, startMs)
+                }
                 decisionStateFlow.value = decisionStateFlow.value.copy(
                     activeStartPrompt = null,
                     activeFocusBlockId = started.id,

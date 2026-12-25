@@ -332,6 +332,7 @@ class WellnessRepository(
         weeklyHolidaysCsv = WeekScheduleConfig.serializeHolidaysCsv(WeekScheduleConfig.DEFAULT_HOLIDAYS),
         streakDailyRequirement = 3,
         sleepTrackingStartMins = 1320,
+        sleepConfirmMins = 180,
         ownerKey = ownerKey
     )
 
@@ -1214,6 +1215,14 @@ class WellnessRepository(
         syncManager.pushSettings(updated)
     }
 
+    suspend fun updateSleepConfirmMins(confirmMins: Int) {
+        val normalized = ((confirmMins % 1440) + 1440) % 1440
+        val current = dao.getMetricsOnce(ownerKey) ?: defaultMetricsEntityForOwner()
+        val updated = current.copy(sleepConfirmMins = normalized)
+        dao.upsertMetrics(updated)
+        syncManager.pushSettings(updated)
+    }
+
     suspend fun markStartPromptSent(blockId: String) {
         val entity = dao.getBlockById(ownerKey, blockId) ?: return
         if (!entity.startPromptSent) {
@@ -2009,7 +2018,11 @@ class WellnessRepository(
 
         val scheduleKey = UUID.randomUUID().toString()
         val saId = "sa-$scheduleKey"
-        val baseId = "${dateKey}_goal-sched-$scheduleKey"
+        val baseId = if (startFocusNowEpochMillis != null) {
+            "${dateKey}_goal-sched-play-$scheduleKey"
+        } else {
+            "${dateKey}_goal-sched-$scheduleKey"
+        }
         val saEntity = ScheduledActivityEntity(
             id = saId,
             activityId = activity.id,
@@ -2131,6 +2144,7 @@ class WellnessRepository(
             earnedUsd = g?.earnedUsd ?: 12.50,
             bedtimeMins = g?.bedtimeMins ?: 1440,
             sleepTrackingStartMins = (g?.sleepTrackingStartMins ?: 1320).coerceIn(0, 1439),
+            sleepConfirmMins = (g?.sleepConfirmMins ?: 180).coerceIn(0, 1439),
             locationName = g?.locationName ?: "Tehran, IR"
         )
     }

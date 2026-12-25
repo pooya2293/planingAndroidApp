@@ -426,10 +426,11 @@ private fun AuthenticatedSketchbookShell(
     }
 
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    LaunchedEffect(context, uiState.metrics.sleepTrackingStartMins) {
-        com.example.data.sleep.SleepActivityMonitor.syncTrackingStartMins(
+    LaunchedEffect(context, uiState.metrics.sleepTrackingStartMins, uiState.metrics.sleepConfirmMins) {
+        com.example.data.sleep.SleepActivityMonitor.syncTrackingSettings(
             context = context.applicationContext,
-            newStartMins = uiState.metrics.sleepTrackingStartMins
+            newStartMins = uiState.metrics.sleepTrackingStartMins,
+            newConfirmMins = uiState.metrics.sleepConfirmMins
         )
     }
     val customIconKeys = remember(
@@ -663,6 +664,7 @@ private fun AuthenticatedSketchbookShell(
                     onToggleWeeklyHoliday = viewModel::toggleWeeklyHoliday,
                     onUpdateStreakRequirement = viewModel::updateStreakDailyRequirement,
                     onUpdateSleepTrackingStartMins = viewModel::updateSleepTrackingStartMins,
+                    onUpdateSleepConfirmMins = viewModel::updateSleepConfirmMins,
                     onImportLegacyData = viewModel::importLegacyDefaultData,
                     onDismissLegacyData = viewModel::dismissLegacyDefaultData,
                     autoThemeEnabled = LocalAutoThemeEnabled.current,

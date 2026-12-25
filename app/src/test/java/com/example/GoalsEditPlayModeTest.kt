@@ -293,11 +293,14 @@ class GoalsEditPlayModeTest {
                     assertEquals(goal.id, started.goalId)
                     assertEquals(gAct.id, started.activityId)
                     assertNotNull(started.scheduledActivityId)
+                    assertTrue("Expected live-start Play session ID marker", started.id.contains("goal-sched-play-"))
                     assertEquals(BlockExecutionStatus.IN_PROGRESS, started.effectiveStatus)
                     assertEquals(nowMs, started.focusStartedAtEpochMillis)
+                    assertEquals(0L, started.focusElapsedMs)
                     assertEquals("14:15", started.start)
                     assertEquals("14:40", started.end)
                     assertFalse(started.isCompleted)
+                    assertFalse(started.isManualFocus)
 
                     // Confirm Timeline UpcomingActivity and ScheduledActivity records match and carry Goal link
                     val upcoming = repo.upcomingActivitiesForDateFlow(today).first().first { it.activityId == gAct.id }

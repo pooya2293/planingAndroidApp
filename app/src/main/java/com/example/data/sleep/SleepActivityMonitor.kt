@@ -7,6 +7,9 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
 import android.util.Log
+import com.example.data.local.PendingSyncChangeEntity
+import com.example.data.local.PendingSyncEntityType
+import com.example.data.local.PendingSyncOperation
 import com.example.data.local.SleepRecordEntity
 import com.example.data.local.WellnessDatabase
 import kotlinx.coroutines.CoroutineScope
@@ -17,17 +20,19 @@ import java.time.ZoneId
 
 /**
  * Persists [SleepTrackerState] in SharedPreferences so detection state and the user's
- * configured Sleep Tracking Start Time survive process termination and device reboots.
+ * configured Sleep Tracking Start Time & Minimum Sleep Confirmation Time survive process
+ * termination and device reboots.
  */
 object SleepTrackerStateStore {
     private const val PREFS_NAME = "sleep_tracker_state_prefs"
     private const val KEY_TRACKING_START_MINS = "tracking_start_mins"
+    private const val KEY_CONFIRM_MINS = "confirmation_mins"
     private const val KEY_PHASE = "tracking_phase"
     private const val KEY_ACTIVE_CYCLE = "active_cycle_key"
     private const val KEY_LAST_COMPLETED_CYCLE = "last_completed_cycle_key"
     private const val KEY_LAST_LOCK = "last_lock_epoch_ms"
+    private const val KEY_IS_CONFIRMED = "is_confirmed_for_cycle"
     private const val KEY_LAST_UNLOCK = "last_unlock_epoch_ms"
-    private const val KEY_PRE_WINDOW_LOCK = "pre_window_lock_epoch_ms"
     private const val KEY_PENDING_ALARM = "pending_alarm_epoch_ms"
     private const val KEY_REBOOTED_DURING_SLEEP = "rebooted_during_sleep"
     private const val KEY_LAST_BOOT = "last_boot_epoch_ms"
@@ -43,12 +48,15 @@ object SleepTrackerStateStore {
             trackingStartMins = SleepDetectionEngine.normalizeStartMins(
                 prefs.getInt(KEY_TRACKING_START_MINS, SleepDetectionEngine.DEFAULT_SLEEP_TRACKING_START_MINS)
             ),
+            confirmationMins = SleepDetectionEngine.normalizeStartMins(
+                prefs.getInt(KEY_CONFIRM_MINS, SleepDetectionEngine.DEFAULT_SLEEP_CONFIRM_MINS)
+            ),
             phase = SleepTrackingPhase.fromNameOrDefault(prefs.getString(KEY_PHASE, null)),
             activeCycleKey = prefs.getString(KEY_ACTIVE_CYCLE, null),
             lastCompletedCycleKey = prefs.getString(KEY_LAST_COMPLETED_CYCLE, null),
             lastLockEpochMs = prefs.getLong(KEY_LAST_LOCK, UNSET).takeIf { it > 0L },
+            isConfirmedForCycle = prefs.getBoolean(KEY_IS_CONFIRMED, false),
             lastUnlockEpochMs = prefs.getLong(KEY_LAST_UNLOCK, UNSET).takeIf { it > 0L },
-            preWindowLockEpochMs = prefs.getLong(KEY_PRE_WINDOW_LOCK, UNSET).takeIf { it > 0L },
             pendingAlarmEpochMs = prefs.getLong(KEY_PENDING_ALARM, UNSET).takeIf { it > 0L },
             rebootedDuringSleep = prefs.getBoolean(KEY_REBOOTED_DURING_SLEEP, false),
             lastBootEpochMs = prefs.getLong(KEY_LAST_BOOT, UNSET).takeIf { it > 0L },
@@ -63,6 +71,7 @@ object SleepTrackerStateStore {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val editor = prefs.edit().apply {
             putInt(KEY_TRACKING_START_MINS, SleepDetectionEngine.normalizeStartMins(state.trackingStartMins))
+            putInt(KEY_CONFIRM_MINS, SleepDetectionEngine.normalizeStartMins(state.confirmationMins))
             putString(KEY_PHASE, state.phase.name)
 
             if (state.activeCycleKey != null) putString(KEY_ACTIVE_CYCLE, state.activeCycleKey)
@@ -74,11 +83,10 @@ object SleepTrackerStateStore {
             if (state.lastLockEpochMs != null) putLong(KEY_LAST_LOCK, state.lastLockEpochMs)
             else remove(KEY_LAST_LOCK)
 
+            putBoolean(KEY_IS_CONFIRMED, state.isConfirmedForCycle)
+
             if (state.lastUnlockEpochMs != null) putLong(KEY_LAST_UNLOCK, state.lastUnlockEpochMs)
             else remove(KEY_LAST_UNLOCK)
-
-            if (state.preWindowLockEpochMs != null) putLong(KEY_PRE_WINDOW_LOCK, state.preWindowLockEpochMs)
-            else remove(KEY_PRE_WINDOW_LOCK)
 
             if (state.pendingAlarmEpochMs != null) putLong(KEY_PENDING_ALARM, state.pendingAlarmEpochMs)
             else remove(KEY_PENDING_ALARM)
@@ -155,11 +163,8 @@ class SleepActivityMonitor(
         }
 
         val nowMs = System.currentTimeMillis()
-        // Keep the daily cycle alarm scheduled at the user's configured start time (default 22:00)
-        SleepCycleScheduler.scheduleNextCycleStart(appContext, nowEpochMs = nowMs)
-        // Refresh alarm snapshot without creating any fake lock/unlock event
+        SleepCycleScheduler.scheduleAll(appContext, nowEpochMs = nowMs)
         handleAlarmChanged(nowMs)
-        // Sync genuine OS lock/unlock history from UsageStatsManager if Usage Access is granted
         syncFromUsageEventsAsync(nowMs)
     }
 
@@ -184,17 +189,6 @@ class SleepActivityMonitor(
         syncFromUsageEventsAsync(nowEpochMs)
     }
 
-    /**
-     * Called when the user changes Sleep Tracking Start Time in Settings.
-     */
-    fun updateTrackingStartMins(newStartMins: Int, nowEpochMs: Long = System.currentTimeMillis()) {
-        val current = SleepTrackerStateStore.load(appContext)
-        val updated = SleepDetectionEngine.onTrackingStartTimeChanged(current, newStartMins, nowEpochMs)
-        SleepTrackerStateStore.save(appContext, updated, commitSync = true)
-        SleepCycleScheduler.scheduleNextCycleStart(appContext, startMinsOverride = updated.trackingStartMins, nowEpochMs = nowEpochMs)
-        Log.i(TAG, "Updated sleep tracking start time: ${updated.trackingStartMins}m, phase=${updated.phase}")
-    }
-
     fun handlePhoneLocked(lockEpochMs: Long = System.currentTimeMillis(), zoneId: ZoneId = ZoneId.systemDefault()) {
         val nextAlarmMs = readNextSystemAlarmEpochMs(appContext)
         val current = SleepTrackerStateStore.load(appContext)
@@ -205,7 +199,7 @@ class SleepActivityMonitor(
             zoneId = zoneId
         )
         SleepTrackerStateStore.save(appContext, updated, commitSync = true)
-        Log.d(TAG, "OS LOCK recorded: phase=${updated.phase}, lock=${updated.lastLockEpochMs}, pre=${updated.preWindowLockEpochMs}")
+        Log.d(TAG, "OS LOCK recorded: phase=${updated.phase}, lock=${updated.lastLockEpochMs}, confirmed=${updated.isConfirmedForCycle}")
     }
 
     fun handlePhoneUnlocked(unlockEpochMs: Long = System.currentTimeMillis(), zoneId: ZoneId = ZoneId.systemDefault()) {
@@ -314,37 +308,57 @@ class SleepActivityMonitor(
             Log.i(TAG, "Cycle start alarm processed: cycle=${advanced.activeCycleKey}, phase=${advanced.phase}")
         }
 
+        fun handleConfirmationAlarm(context: Context, nowEpochMs: Long = System.currentTimeMillis()) {
+            val appCtx = context.applicationContext
+            val current = SleepTrackerStateStore.load(appCtx)
+            val updated = SleepDetectionEngine.onConfirmationTimeReached(current, nowEpochMs)
+            SleepTrackerStateStore.save(appCtx, updated, commitSync = true)
+            Log.i(TAG, "Confirmation alarm processed: cycle=${updated.activeCycleKey}, phase=${updated.phase}, confirmed=${updated.isConfirmedForCycle}")
+        }
+
         /**
-         * Syncs the user's configured Sleep Tracking Start Time into [SleepTrackerStateStore]
-         * and reschedules the daily cycle-start alarm without requiring an active monitor instance.
+         * Syncs the user's configured Sleep Tracking Start Time and Minimum Sleep Confirmation
+         * Time into [SleepTrackerStateStore] and reschedules both daily alarms.
          */
+        fun syncTrackingSettings(
+            context: Context,
+            newStartMins: Int,
+            newConfirmMins: Int,
+            nowEpochMs: Long = System.currentTimeMillis()
+        ) {
+            val appCtx = context.applicationContext
+            val current = SleepTrackerStateStore.load(appCtx)
+            val normStart = SleepDetectionEngine.normalizeStartMins(newStartMins)
+            val normConfirm = SleepDetectionEngine.normalizeStartMins(newConfirmMins)
+            val updated = if (current.trackingStartMins == normStart && current.confirmationMins == normConfirm) {
+                SleepDetectionEngine.advanceCycleIfNeeded(current, nowEpochMs)
+            } else {
+                SleepDetectionEngine.onTrackingSettingsChanged(current, normStart, normConfirm, nowEpochMs)
+            }
+            if (updated != current) {
+                SleepTrackerStateStore.save(appCtx, updated, commitSync = true)
+            }
+            SleepCycleScheduler.scheduleAll(
+                context = appCtx,
+                startMinsOverride = updated.trackingStartMins,
+                confirmMinsOverride = updated.confirmationMins,
+                nowEpochMs = nowEpochMs
+            )
+        }
+
         fun syncTrackingStartMins(
             context: Context,
             newStartMins: Int,
             nowEpochMs: Long = System.currentTimeMillis()
         ) {
-            val appCtx = context.applicationContext
-            val current = SleepTrackerStateStore.load(appCtx)
-            val normalized = SleepDetectionEngine.normalizeStartMins(newStartMins)
-            val updated = if (current.trackingStartMins == normalized) {
-                SleepDetectionEngine.advanceCycleIfNeeded(current, nowEpochMs)
-            } else {
-                SleepDetectionEngine.onTrackingStartTimeChanged(current, normalized, nowEpochMs)
-            }
-            if (updated != current) {
-                SleepTrackerStateStore.save(appCtx, updated, commitSync = true)
-            }
-            SleepCycleScheduler.scheduleNextCycleStart(
-                context = appCtx,
-                startMinsOverride = updated.trackingStartMins,
-                nowEpochMs = nowEpochMs
-            )
+            val current = SleepTrackerStateStore.load(context.applicationContext)
+            syncTrackingSettings(context, newStartMins, current.confirmationMins, nowEpochMs)
         }
 
         /**
          * Called from [com.example.notifications.BootCompletedReceiver] to preserve pre-reboot
-         * lock anchor, handle timezone changes, replay any UsageStats events, and reschedule
-         * the daily cycle-start alarm.
+         * lock anchor, handle timezone changes, replay AND persist any UsageStats events, and
+         * reschedule both daily sleep alarms.
          */
         fun handleBootCompleted(context: Context, nowEpochMs: Long = System.currentTimeMillis()) {
             val appCtx = context.applicationContext
@@ -356,9 +370,33 @@ class SleepActivityMonitor(
                 reportedAlarmEpochMs = nextAlarmMs
             )
             SleepTrackerStateStore.save(appCtx, updated, commitSync = true)
-            replayUsageEventsNow(appCtx, nowEpochMs)
-            SleepCycleScheduler.scheduleNextCycleStart(appCtx, startMinsOverride = updated.trackingStartMins, nowEpochMs = nowEpochMs)
-            Log.d(TAG, "BOOT/TIME update saved: phase=${updated.phase}, lock=${updated.lastLockEpochMs}, rebooted=${updated.rebootedDuringSleep}")
+            val ownerKey = resolveActiveOwnerKeyBlocking(appCtx)
+            if (ownerKey != null) {
+                syncUsageEventsAndPersist(appCtx, ownerKey, nowEpochMs)
+            } else {
+                // Keep events unprocessed until an authenticated owner session is available.
+                Log.d(TAG, "Skipping UsageStats replay on boot because no active owner session exists yet.")
+            }
+            SleepCycleScheduler.scheduleAll(
+                context = appCtx,
+                startMinsOverride = updated.trackingStartMins,
+                confirmMinsOverride = updated.confirmationMins,
+                nowEpochMs = nowEpochMs
+            )
+            Log.d(TAG, "BOOT/TIME update saved: phase=${updated.phase}, lock=${updated.lastLockEpochMs}, confirmed=${updated.isConfirmedForCycle}, rebooted=${updated.rebootedDuringSleep}")
+        }
+
+        private fun resolveActiveOwnerKeyBlocking(appCtx: Context): String? {
+            return runCatching {
+                kotlinx.coroutines.runBlocking {
+                    val session = WellnessDatabase.getInstance(appCtx).wellnessDao().getAuthSessionOnce()
+                    when (session?.mode) {
+                        "GOOGLE" -> session.activeGoogleUid?.let { "google:$it" }
+                        "LOCAL" -> session.activeLocalAccountId?.let { "local:$it" }
+                        else -> null
+                    }
+                }
+            }.getOrNull()
         }
 
         fun loadStatusSummary(context: Context): SleepTrackerStatus {
@@ -380,14 +418,16 @@ class SleepActivityMonitor(
         }
 
         /**
-         * Persists a detected sleep record directly into Room for the given ownerKey if desired.
+         * Persists a detected sleep record directly into Room for the given ownerKey and enqueues
+         * it in `sync_outbox` so background-detected records upload reliably to Firebase.
          */
         suspend fun persistDetectedRecordIfNeeded(
             context: Context,
             ownerKey: String,
             detected: SleepRecord
         ): Boolean {
-            val dao = WellnessDatabase.getInstance(context.applicationContext).sleepRecordDao()
+            val db = WellnessDatabase.getInstance(context.applicationContext)
+            val dao = db.sleepRecordDao()
             val existingEntity = dao.getSleepRecordByDateKey(ownerKey, detected.dateKey)
             val existing = existingEntity?.let {
                 SleepRecord(
@@ -406,6 +446,7 @@ class SleepActivityMonitor(
             if (!SleepDetectionEngine.shouldReplaceExisting(existing, detected)) {
                 return false
             }
+            val nowMs = System.currentTimeMillis()
             dao.upsertSleepRecord(
                 SleepRecordEntity(
                     id = detected.id,
@@ -419,6 +460,17 @@ class SleepActivityMonitor(
                     isUserEdited = false,
                     updatedAtEpochMs = detected.updatedAtEpochMs,
                     ownerKey = ownerKey
+                )
+            )
+            db.syncOutboxDao().upsertPendingChanges(
+                listOf(
+                    PendingSyncChangeEntity(
+                        entityType = PendingSyncEntityType.SLEEP_RECORD,
+                        entityId = detected.id,
+                        operation = PendingSyncOperation.UPSERT,
+                        updatedAtMillis = nowMs,
+                        ownerKey = ownerKey
+                    )
                 )
             )
             return true

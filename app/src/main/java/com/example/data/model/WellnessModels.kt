@@ -251,6 +251,7 @@ data class DailyMetrics(
     val earnedUsd: Double = 12.50,
     val bedtimeMins: Int = 1440,
     val sleepTrackingStartMins: Int = 1320,
+    val sleepConfirmMins: Int = 180,
     val locationName: String = "Tehran, IR"
 )
 

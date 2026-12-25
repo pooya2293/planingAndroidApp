@@ -19,21 +19,23 @@ import java.time.ZonedDateTime
 
 /**
  * Triggers daily sleep tracking cycle activation at the user's configured
- * Sleep Tracking Start Time (default 22:00 / 10:00 PM), even if the app UI is closed.
- *
- * Also schedules the next day's alarm automatically and replays any OS lock/unlock
- * events available through [SleepUsageEventsReader].
+ * Sleep Tracking Start Time (default 22:00 / 10:00 PM) and confirmation check at
+ * Minimum Sleep Confirmation Time (default 03:00 AM), even if the app UI is closed.
  */
 class SleepCycleAlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != ACTION_SLEEP_CYCLE_START) return
+        val action = intent.action ?: return
+        if (action != ACTION_SLEEP_CYCLE_START && action != ACTION_SLEEP_CONFIRM) return
         val pendingResult = goAsync()
         val appCtx = context.applicationContext
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
                 val nowMs = System.currentTimeMillis()
-                SleepActivityMonitor.handleCycleStartAlarm(appCtx, nowMs)
-                // Persist any detected sleep records for the active owner
+                if (action == ACTION_SLEEP_CONFIRM) {
+                    SleepActivityMonitor.handleConfirmationAlarm(appCtx, nowMs)
+                } else {
+                    SleepActivityMonitor.handleCycleStartAlarm(appCtx, nowMs)
+                }
                 val session = WellnessDatabase.getInstance(appCtx).wellnessDao().getAuthSessionOnce()
                 val ownerKey = when (session?.mode) {
                     "GOOGLE" -> session.activeGoogleUid?.let { "google:$it" }
@@ -44,9 +46,9 @@ class SleepCycleAlarmReceiver : BroadcastReceiver() {
                     SleepActivityMonitor.syncUsageEventsAndPersist(appCtx, ownerKey, nowMs)
                 }
             } catch (e: Exception) {
-                Log.w(TAG, "Error handling sleep cycle start alarm", e)
+                Log.w(TAG, "Error handling sleep alarm action=$action", e)
             } finally {
-                SleepCycleScheduler.scheduleNextCycleStart(appCtx)
+                SleepCycleScheduler.scheduleAll(appCtx)
                 pendingResult.finish()
             }
         }
@@ -54,16 +56,18 @@ class SleepCycleAlarmReceiver : BroadcastReceiver() {
 
     companion object {
         const val ACTION_SLEEP_CYCLE_START = "com.example.action.SLEEP_CYCLE_START"
+        const val ACTION_SLEEP_CONFIRM = "com.example.action.SLEEP_CONFIRM"
         private const val TAG = "SleepCycleAlarmReceiver"
     }
 }
 
 /**
- * Schedules a lightweight, battery-friendly AlarmManager wakeup for the next occurrence of
- * the user's configured Sleep Tracking Start Time (default 22:00).
+ * Schedules lightweight, battery-friendly AlarmManager wakeups for the next occurrence of
+ * both the Sleep Tracking Start Time (default 22:00) and Minimum Sleep Confirmation Time (default 03:00).
  */
 object SleepCycleScheduler {
     private const val REQUEST_CODE_CYCLE_START = 92_410
+    private const val REQUEST_CODE_CONFIRM = 92_411
     private const val TAG = "SleepCycleScheduler"
 
     fun computeNextStartEpochMs(
@@ -83,36 +87,63 @@ object SleepCycleScheduler {
         return nextTarget.toInstant().toEpochMilli()
     }
 
+    fun scheduleAll(
+        context: Context,
+        startMinsOverride: Int? = null,
+        confirmMinsOverride: Int? = null,
+        nowEpochMs: Long = System.currentTimeMillis()
+    ) {
+        val appCtx = context.applicationContext
+        val stored = SleepTrackerStateStore.load(appCtx)
+        val startMins = startMinsOverride ?: stored.trackingStartMins
+        val confirmMins = confirmMinsOverride ?: stored.confirmationMins
+        scheduleAlarm(
+            appCtx = appCtx,
+            action = SleepCycleAlarmReceiver.ACTION_SLEEP_CYCLE_START,
+            requestCode = REQUEST_CODE_CYCLE_START,
+            triggerMs = computeNextStartEpochMs(nowEpochMs, startMins)
+        )
+        scheduleAlarm(
+            appCtx = appCtx,
+            action = SleepCycleAlarmReceiver.ACTION_SLEEP_CONFIRM,
+            requestCode = REQUEST_CODE_CONFIRM,
+            triggerMs = computeNextStartEpochMs(nowEpochMs, confirmMins)
+        )
+    }
+
     fun scheduleNextCycleStart(
         context: Context,
         startMinsOverride: Int? = null,
         nowEpochMs: Long = System.currentTimeMillis()
     ) {
-        val appCtx = context.applicationContext
-        val startMins = startMinsOverride ?: SleepTrackerStateStore.load(appCtx).trackingStartMins
-        val triggerMs = computeNextStartEpochMs(nowEpochMs, startMins)
+        scheduleAll(context = context, startMinsOverride = startMinsOverride, nowEpochMs = nowEpochMs)
+    }
 
+    private fun scheduleAlarm(
+        appCtx: Context,
+        action: String,
+        requestCode: Int,
+        triggerMs: Long
+    ) {
         runCatching {
             val am = appCtx.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
             val intent = Intent(appCtx, SleepCycleAlarmReceiver::class.java).apply {
-                action = SleepCycleAlarmReceiver.ACTION_SLEEP_CYCLE_START
+                this.action = action
             }
             val pendingIntent = PendingIntent.getBroadcast(
                 appCtx,
-                REQUEST_CODE_CYCLE_START,
+                requestCode,
                 intent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
-            // Use setAndAllowWhileIdle (zero exact-alarm permission required) so the cycle rolls
-            // over reliably in Doze without crashing if SCHEDULE_EXACT_ALARM isn't granted.
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerMs, pendingIntent)
             } else {
                 am.set(AlarmManager.RTC_WAKEUP, triggerMs, pendingIntent)
             }
-            Log.d(TAG, "Scheduled next sleep cycle start for startMins=$startMins at $triggerMs")
+            Log.d(TAG, "Scheduled sleep alarm action=$action at $triggerMs")
         }.onFailure { err ->
-            Log.w(TAG, "Unable to schedule sleep cycle start alarm", err)
+            Log.w(TAG, "Unable to schedule sleep alarm action=$action", err)
         }
     }
 }

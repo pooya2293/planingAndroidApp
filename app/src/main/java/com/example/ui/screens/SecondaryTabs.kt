@@ -272,6 +272,7 @@ fun ProfileScreen(
     onToggleWeeklyHoliday: (DayOfWeek) -> Unit = {},
     onUpdateStreakRequirement: (Int) -> Unit = {},
     onUpdateSleepTrackingStartMins: (Int) -> Unit = {},
+    onUpdateSleepConfirmMins: (Int) -> Unit = {},
     onImportLegacyData: () -> Unit = {},
     onDismissLegacyData: () -> Unit = {},
     autoThemeEnabled: Boolean = LocalAutoThemeEnabled.current,
@@ -879,8 +880,10 @@ fun ProfileScreen(
             onDispose { settingsLifecycleOwner.lifecycle.removeObserver(observer) }
         }
         val configuredStartMins = SleepDetectionEngine.normalizeStartMins(uiState.metrics.sleepTrackingStartMins)
+        val configuredConfirmMins = SleepDetectionEngine.normalizeStartMins(uiState.metrics.sleepConfirmMins)
         val formattedStartTime = minsToHHMM(configuredStartMins)
-        val sleepTrackerStatus = remember(configuredStartMins, sleepResumeTick) {
+        val formattedConfirmTime = minsToHHMM(configuredConfirmMins)
+        val sleepTrackerStatus = remember(configuredStartMins, configuredConfirmMins, sleepResumeTick) {
             runCatching { SleepActivityMonitor.loadStatusSummary(settingsContext) }.getOrNull()
         }
         val usageAccessGranted = remember(sleepResumeTick) {
@@ -983,6 +986,80 @@ fun ProfileScreen(
                         Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                     }
                 }
+                HorizontalDivider(color = SoftBorderBlue.copy(alpha = 0.6f))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = stringResource(R.string.sleep_confirm_settings_title),
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = InkNavy,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Surface(
+                        shape = CircleShape,
+                        color = SurfaceContainer
+                    ) {
+                        Text(
+                            text = formattedConfirmTime,
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = InkNavy,
+                            modifier = Modifier
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                                .testTag("sleep_confirm_time_value")
+                        )
+                    }
+                }
+                Text(
+                    text = stringResource(R.string.sleep_confirm_settings_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = InkMuted
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val decreaseConfirmCd = stringResource(R.string.sleep_confirm_decrease_cd)
+                    val increaseConfirmCd = stringResource(R.string.sleep_confirm_increase_cd)
+                    OutlinedButton(
+                        onClick = {
+                            onUpdateSleepConfirmMins(
+                                SleepDetectionEngine.normalizeStartMins(configuredConfirmMins - 15)
+                            )
+                        },
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("sleep_confirm_minus_btn")
+                            .semantics { contentDescription = decreaseConfirmCd }
+                    ) {
+                        Icon(Icons.Rounded.Remove, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.size(4.dp))
+                        Text("15m")
+                    }
+                    Text(
+                        text = formattedConfirmTime,
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
+                        color = InkNavy
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            onUpdateSleepConfirmMins(
+                                SleepDetectionEngine.normalizeStartMins(configuredConfirmMins + 15)
+                            )
+                        },
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("sleep_confirm_plus_btn")
+                            .semantics { contentDescription = increaseConfirmCd }
+                    ) {
+                        Text("15m")
+                        Spacer(modifier = Modifier.size(4.dp))
+                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    }
+                }
                 if (sleepTrackerStatus != null) {
                     val phaseText = when (sleepTrackerStatus.phase) {
                         SleepTrackingPhase.WAITING_FOR_START ->
@@ -991,7 +1068,11 @@ fun ProfileScreen(
                             stringResource(R.string.sleep_status_phase_active_no_lock)
                         SleepTrackingPhase.ACTIVE_LOCKED -> {
                             val lockLabel = sleepTrackerStatus.activeLockEpochMs?.let { formatEpochToTimeLabel(it) } ?: formattedStartTime
-                            stringResource(R.string.sleep_status_phase_locked, lockLabel)
+                            if (sleepTrackerStatus.isConfirmedForCycle) {
+                                stringResource(R.string.sleep_status_phase_locked_confirmed, lockLabel)
+                            } else {
+                                stringResource(R.string.sleep_status_phase_locked, lockLabel, formattedConfirmTime)
+                            }
                         }
                         SleepTrackingPhase.COMPLETED_FOR_CYCLE ->
                             stringResource(R.string.sleep_status_phase_completed, formattedStartTime)

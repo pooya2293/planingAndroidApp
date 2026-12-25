@@ -46,6 +46,7 @@ data class UserWellnessSettingsDoc(
     val earnedUsd: Double = 12.50,
     val bedtimeMins: Int = 1440,
     val sleepTrackingStartMins: Int = 1320,
+    val sleepConfirmMins: Int = 180,
     val locationName: String = "Tehran, IR",
     val weeklyHolidaysCsv: String = "FRIDAY",
     val streakDailyRequirement: Int = 3,
@@ -522,6 +523,7 @@ class FirestoreWellnessRepository(
             "earnedUsd" to (metrics.earnedUsd.takeIf { it.isFinite() }?.coerceIn(0.0, 10_000_000.0) ?: 0.0),
             "bedtimeMins" to metrics.bedtimeMins.coerceIn(0, 1440),
             "sleepTrackingStartMins" to metrics.sleepTrackingStartMins.coerceIn(0, 1439),
+            "sleepConfirmMins" to metrics.sleepConfirmMins.coerceIn(0, 1439),
             "locationName" to metrics.locationName.ifBlank { "Tehran, IR" }.take(120),
             "weeklyHolidaysCsv" to metrics.weeklyHolidaysCsv.take(120),
             "streakDailyRequirement" to metrics.streakDailyRequirement.coerceIn(1, 12),
@@ -694,10 +696,12 @@ class FirestoreWellnessRepository(
         if (records.isEmpty()) return Result.success(Unit)
         val entries = records.map { r ->
             val docId = sanitizeFirestoreDocId(r.id)
+            val safeBedtime = r.bedtimeEpochMs.coerceAtLeast(0L)
+            val safeWake = r.wakeEpochMs.coerceAtLeast(safeBedtime)
             val fields = mutableMapOf<String, Any?>(
                 "dateKey" to normalizeDateKey(r.dateKey),
-                "bedtimeEpochMs" to r.bedtimeEpochMs.coerceAtLeast(0L),
-                "wakeEpochMs" to r.wakeEpochMs.coerceAtLeast(0L),
+                "bedtimeEpochMs" to safeBedtime,
+                "wakeEpochMs" to safeWake,
                 "durationMinutes" to r.durationMinutes.coerceIn(0, 1440),
                 "source" to normalizeSleepSource(r.source),
                 "confidence" to normalizeSleepConfidence(r.confidence),

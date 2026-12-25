@@ -27,6 +27,7 @@ data class DailyMetricsEntity(
     val weeklyHolidaysCsv: String = "FRIDAY",
     val streakDailyRequirement: Int = 3,
     val sleepTrackingStartMins: Int = 1320,
+    val sleepConfirmMins: Int = 180,
     val ownerKey: String = "default"
 )
 

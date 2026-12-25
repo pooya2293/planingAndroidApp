@@ -705,6 +705,7 @@ private fun SleepTrackerStatusCard(
     onOpenUsageAccess: () -> Unit = {}
 ) {
     val startTimeLabel = formatMinutesOfDay(status.trackingStartMins)
+    val confirmTimeLabel = formatMinutesOfDay(status.confirmationMins)
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = CardWhite,
@@ -730,6 +731,12 @@ private fun SleepTrackerStatusCard(
                 color = InkMuted,
                 modifier = Modifier.testTag("sleep_status_start_time")
             )
+            Text(
+                text = stringResource(R.string.sleep_status_confirm_time, confirmTimeLabel),
+                style = MaterialTheme.typography.labelSmall,
+                color = InkMuted,
+                modifier = Modifier.testTag("sleep_status_confirm_time")
+            )
             val phaseText = when (status.phase) {
                 SleepTrackingPhase.WAITING_FOR_START ->
                     stringResource(R.string.sleep_status_phase_waiting, startTimeLabel)
@@ -737,7 +744,11 @@ private fun SleepTrackerStatusCard(
                     stringResource(R.string.sleep_status_phase_active_no_lock)
                 SleepTrackingPhase.ACTIVE_LOCKED -> {
                     val lockText = status.activeLockEpochMs?.let { formatEpochToTimeLabel(it) } ?: startTimeLabel
-                    stringResource(R.string.sleep_status_phase_locked, lockText)
+                    if (status.isConfirmedForCycle) {
+                        stringResource(R.string.sleep_status_phase_locked_confirmed, lockText)
+                    } else {
+                        stringResource(R.string.sleep_status_phase_locked, lockText, confirmTimeLabel)
+                    }
                 }
                 SleepTrackingPhase.COMPLETED_FOR_CYCLE ->
                     stringResource(R.string.sleep_status_phase_completed, startTimeLabel)

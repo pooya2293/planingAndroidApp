@@ -119,9 +119,11 @@
     <string name="sleep_overview_banner_empty">No sleep recorded yet for this day</string>
     <string name="sleep_status_title">Automatic Tracking Status</string>
     <string name="sleep_status_start_time">Daily start time: %1$s</string>
+    <string name="sleep_status_confirm_time">Minimum confirmation time: %1$s</string>
     <string name="sleep_status_phase_waiting">Waiting for %1$s to start tracking</string>
     <string name="sleep_status_phase_active_no_lock">Active • Waiting for phone lock</string>
-    <string name="sleep_status_phase_locked">Locked since %1$s • Waiting for wake unlock</string>
+    <string name="sleep_status_phase_locked">Locked since %1$s • Waiting until %2$s to confirm</string>
+    <string name="sleep_status_phase_locked_confirmed">Sleep confirmed (started %1$s) • Waiting for wake unlock</string>
     <string name="sleep_status_phase_completed">Completed for today • Reactivates at %1$s</string>
     <string name="sleep_status_next_alarm">Next alarm: %1$s</string>
     <string name="sleep_status_no_alarm">No system alarm detected</string>
@@ -134,5 +136,9 @@
     <string name="sleep_settings_card_desc">Monitoring activates once per day at this time using real OS lock/unlock events, stops after wake-up, and ignores daytime locks. App opens and closes are never used as sleep.</string>
     <string name="sleep_settings_decrease_cd">Decrease sleep tracking start time by 15 minutes</string>
     <string name="sleep_settings_increase_cd">Increase sleep tracking start time by 15 minutes</string>
+    <string name="sleep_confirm_settings_title">Minimum Sleep Confirmation Time</string>
+    <string name="sleep_confirm_settings_desc">Earliest time an overnight lock can be confirmed as sleep. Unlocking before this time discards it; your bedtime always stays the original lock time.</string>
+    <string name="sleep_confirm_decrease_cd">Decrease minimum sleep confirmation time by 15 minutes</string>
+    <string name="sleep_confirm_increase_cd">Increase minimum sleep confirmation time by 15 minutes</string>
     <string name="sleep_settings_usage_title">Background lock/unlock access</string>
 </resources>
