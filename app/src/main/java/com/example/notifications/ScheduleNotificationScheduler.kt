@@ -121,7 +121,7 @@ object ScheduleNotificationScheduler {
                     }
                 }
 
-                if (status == BlockExecutionStatus.IN_PROGRESS && !blk.isCompleted && !blk.endPromptSent) {
+                if (status == BlockExecutionStatus.IN_PROGRESS && !blk.isCompleted && !blk.isFocusPaused && !blk.endPromptSent) {
                     val warningAt = endMillis - END_WARNING_LEAD_MS
                     val triggerAt = maxOf(nowMillis, warningAt)
                     specs += ScheduledAlarmSpec(
@@ -223,8 +223,11 @@ object ScheduleNotificationScheduler {
         val repo = WellnessRepository(
             dao = db.wellnessDao(),
             goalDao = db.goalTreeDao(),
+            syncOutboxDao = db.syncOutboxDao(),
             ownerKey = activeOwnerKey,
-            remoteDataSource = remoteDataSource
+            remoteDataSource = remoteDataSource,
+            database = db,
+            focusClock = com.example.data.focus.SystemFocusTimeClock(appCtx)
         )
         val nowMillis = System.currentTimeMillis()
         val zoneId = ZoneId.systemDefault()
@@ -236,6 +239,7 @@ object ScheduleNotificationScheduler {
             val block = repo.getBlockOnce(blockId)
             if (block == null ||
                 block.isCompleted ||
+                block.isFocusPaused ||
                 block.effectiveStatus != BlockExecutionStatus.IN_PROGRESS ||
                 !block.endPromptSent
             ) {
@@ -274,6 +278,7 @@ object ScheduleNotificationScheduler {
             for (blk in list) {
                 if (blk.effectiveStatus == BlockExecutionStatus.IN_PROGRESS &&
                     !blk.isCompleted &&
+                    !blk.isFocusPaused &&
                     blk.endPromptSent &&
                     getEndPromptDeadline(appCtx, dk, blk.id) == null
                 ) {

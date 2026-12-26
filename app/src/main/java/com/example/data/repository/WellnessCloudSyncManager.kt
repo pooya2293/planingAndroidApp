@@ -788,8 +788,14 @@ internal class WellnessCloudSyncManager(
             }
             if (toDelete.isNotEmpty()) goalDao.deleteScheduledActivitiesByIds(toDelete, ownerKey)
         }
+        val pendingSlotKeys = current
+            .filter { outboxCoordinator.isPendingId(it.id, pendingIds) }
+            .map { Triple(it.activityId, it.date, it.startTime to it.endTime) }
+            .toSet()
         val toUpsert = batch.items.filter { item ->
-            !outboxCoordinator.isPendingId(item.id, pendingIds) && currentById[item.id] != item
+            !outboxCoordinator.isPendingId(item.id, pendingIds) &&
+                Triple(item.activityId, item.date, item.startTime to item.endTime) !in pendingSlotKeys &&
+                currentById[item.id] != item
         }
         if (toUpsert.isNotEmpty()) {
             goalDao.upsertScheduledActivities(toUpsert)

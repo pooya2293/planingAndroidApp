@@ -44,6 +44,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -57,6 +58,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.data.focus.FocusIntervalKind
+import com.example.data.focus.FocusSession
+import com.example.data.focus.FocusSessionEngine
+import com.example.data.focus.FocusSessionStatus
+import com.example.data.focus.FocusTimelineSegment
 import com.example.data.model.ScheduleBlock
 import com.example.data.model.WeatherSlot
 import com.example.ui.theme.CardWhite
@@ -81,7 +87,14 @@ internal data class FocusTimingMetrics(
     val remainingSeconds: Int,
     val progressFraction: Float,
     val remainingFraction: Float,
-    val percentInt: Int
+    val percentInt: Int,
+    val isPaused: Boolean = false,
+    val isCompleted: Boolean = false,
+    val totalPausedSeconds: Int = 0,
+    val wallElapsedSeconds: Int = 0,
+    val firstStartWallMs: Long? = null,
+    val displayEndWallMs: Long? = null,
+    val timelineSegments: List<FocusTimelineSegment> = emptyList()
 )
 
 internal fun resolveScheduledBoundsEpochMillis(
@@ -130,8 +143,35 @@ internal fun computeFocusTimingMetrics(
     @Suppress("UNUSED_PARAMETER") nowSeconds: Int,
     nowEpochMillis: Long,
     scheduledDateKey: String? = null,
-    zoneId: ZoneId = ZoneId.systemDefault()
+    zoneId: ZoneId = ZoneId.systemDefault(),
+    focusSession: FocusSession? = null,
+    nowElapsedRealtimeMs: Long? = null,
+    currentBootCount: Int? = null
 ): FocusTimingMetrics {
+    if (focusSession != null && focusSession.blockId == block.id && focusSession.status != FocusSessionStatus.NOT_STARTED) {
+        val sm = FocusSessionEngine.computeMetrics(
+            session = focusSession,
+            nowWallMs = nowEpochMillis,
+            nowElapsedRealtimeMs = nowElapsedRealtimeMs,
+            currentBootCount = currentBootCount
+        )
+        return FocusTimingMetrics(
+            totalSeconds = sm.totalSeconds,
+            elapsedSeconds = sm.elapsedSeconds,
+            remainingSeconds = sm.remainingSeconds,
+            progressFraction = sm.progressFraction,
+            remainingFraction = sm.remainingFraction,
+            percentInt = sm.percentInt,
+            isPaused = sm.status == FocusSessionStatus.PAUSED,
+            isCompleted = sm.status == FocusSessionStatus.COMPLETED,
+            totalPausedSeconds = sm.pausedSeconds,
+            wallElapsedSeconds = sm.wallElapsedSeconds,
+            firstStartWallMs = sm.firstStartWallMs,
+            displayEndWallMs = sm.displayEndWallMs,
+            timelineSegments = sm.timelineSegments
+        )
+    }
+
     val explicitDateKey = block.dateKey?.takeIf { it.isNotBlank() }
         ?: scheduledDateKey?.takeIf { it.isNotBlank() }
     val explicitDate = explicitDateKey?.let { key ->
@@ -168,15 +208,19 @@ internal fun computeFocusTimingMetrics(
             remainingSeconds = 0,
             progressFraction = if (done) 1f else 0f,
             remainingFraction = if (done) 0f else 1f,
-            percentInt = if (done) 100 else 0
+            percentInt = if (done) 100 else 0,
+            isPaused = block.isFocusPaused,
+            isCompleted = block.isCompleted
         )
     }
 
     val totalSec = (durationMs / 1000L).toInt().coerceAtLeast(1)
     val elapsedMs: Long
     val rawFraction: Double
-    val usesElapsedSessionClock = isLiveStartFocusBlock(block) &&
-        (block.focusStartedAtEpochMillis != null || block.focusElapsedMs > 0L)
+    val usesElapsedSessionClock =
+        block.isFocusPaused ||
+            block.focusElapsedMs > 0L ||
+            (isLiveStartFocusBlock(block) && block.focusStartedAtEpochMillis != null)
     if (usesElapsedSessionClock) {
         val runningDelta = if (!block.isFocusPaused && block.focusStartedAtEpochMillis != null) {
             (nowEpochMillis - block.focusStartedAtEpochMillis).coerceAtLeast(0L)
@@ -198,7 +242,9 @@ internal fun computeFocusTimingMetrics(
         remainingSeconds = remainingSec,
         progressFraction = fraction,
         remainingFraction = remainingFraction,
-        percentInt = (rawFraction * 100.0).toInt().coerceIn(0, 100)
+        percentInt = (rawFraction * 100.0).toInt().coerceIn(0, 100),
+        isPaused = block.isFocusPaused,
+        isCompleted = block.isCompleted
     )
 }
 
@@ -242,7 +288,10 @@ fun FocusModeScreen(
     onMinimize: () -> Unit,
     nowSecondsOverride: Float? = null,
     scheduledDateKey: String? = null,
-    zoneId: ZoneId = ZoneId.systemDefault()
+    zoneId: ZoneId = ZoneId.systemDefault(),
+    focusSession: FocusSession? = null,
+    nowElapsedRealtimeMs: Long? = null,
+    currentBootCount: Int? = null
 ) {
     val metrics = computeFocusTimingMetrics(
         block = block,
@@ -251,8 +300,20 @@ fun FocusModeScreen(
         nowSeconds = nowSeconds,
         nowEpochMillis = nowEpochMillis,
         scheduledDateKey = scheduledDateKey,
-        zoneId = zoneId
+        zoneId = zoneId,
+        focusSession = focusSession,
+        nowElapsedRealtimeMs = nowElapsedRealtimeMs,
+        currentBootCount = currentBootCount
     )
+    val isPaused = metrics.isPaused
+    val isCompleted = metrics.isCompleted
+    val headerRangeText = if (metrics.firstStartWallMs != null && metrics.displayEndWallMs != null) {
+        val startStr = formatWallClockTime(metrics.firstStartWallMs, zoneId)
+        val endStr = formatWallClockTime(metrics.displayEndWallMs, zoneId)
+        "Start: $startStr  •  End: $endStr"
+    } else {
+        "${block.start} – ${block.end}"
+    }
     val facePeriod = resolveClockFacePeriodForBlock(
         block = block,
         nowHours24 = nowHours24,
@@ -321,21 +382,38 @@ fun FocusModeScreen(
                         .padding(horizontal = 22.dp, vertical = 14.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    // Focus Mode Top Pill
+                    // Focus Mode Top Pill (switches cleanly to Paused indicator when paused)
                     Surface(
                         shape = CircleShape,
-                        color = CardWhite,
-                        border = BorderStroke(1.dp, SoftBorderBlue),
-                        shadowElevation = 5.dp
+                        color = if (isPaused) SurfaceContainer else CardWhite,
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = if (isPaused) InkNavy.copy(alpha = 0.45f) else SoftBorderBlue
+                        ),
+                        shadowElevation = 5.dp,
+                        modifier = Modifier.testTag("focus_status_pill")
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            SketchBlockIconView(icon = block.icon, size = 16.dp, tint = InkNavy)
+                            if (isPaused) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Pause,
+                                    contentDescription = null,
+                                    tint = InkNavy,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            } else {
+                                SketchBlockIconView(icon = block.icon, size = 16.dp, tint = InkNavy)
+                            }
                             Text(
-                                text = "Focus Mode",
+                                text = when {
+                                    isCompleted -> "Completed"
+                                    isPaused -> "Paused"
+                                    else -> "Focus Mode"
+                                },
                                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                                 color = InkNavy
                             )
@@ -355,9 +433,10 @@ fun FocusModeScreen(
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "${block.start} – ${block.end}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = InkMuted
+                        text = headerRangeText,
+                        style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                        color = InkMuted,
+                        modifier = Modifier.testTag("focus_start_end_text")
                     )
 
                     Spacer(modifier = Modifier.height(14.dp))
@@ -389,19 +468,37 @@ fun FocusModeScreen(
                                 style = Stroke(width = strokeW, cap = StrokeCap.Round)
                             )
                             if (metrics.remainingFraction > 0f) {
-                                drawArc(
-                                    brush = Brush.sweepGradient(
-                                        0.0f to ProgressLavenderStart,
-                                        0.5f to ProgressBlueEnd,
-                                        1.0f to ProgressLavenderStart
-                                    ),
-                                    startAngle = -90f,
-                                    sweepAngle = 360f * metrics.remainingFraction,
-                                    useCenter = false,
-                                    topLeft = Offset(pad, pad),
-                                    size = arcSize,
-                                    style = Stroke(width = strokeW, cap = StrokeCap.Round)
-                                )
+                                if (isPaused) {
+                                    drawArc(
+                                        color = InkMuted.copy(alpha = 0.55f),
+                                        startAngle = -90f,
+                                        sweepAngle = 360f * metrics.remainingFraction,
+                                        useCenter = false,
+                                        topLeft = Offset(pad, pad),
+                                        size = arcSize,
+                                        style = Stroke(
+                                            width = strokeW,
+                                            cap = StrokeCap.Round,
+                                            pathEffect = PathEffect.dashPathEffect(
+                                                floatArrayOf(10.dp.toPx(), 7.dp.toPx())
+                                            )
+                                        )
+                                    )
+                                } else {
+                                    drawArc(
+                                        brush = Brush.sweepGradient(
+                                            0.0f to ProgressLavenderStart,
+                                            0.5f to ProgressBlueEnd,
+                                            1.0f to ProgressLavenderStart
+                                        ),
+                                        startAngle = -90f,
+                                        sweepAngle = 360f * metrics.remainingFraction,
+                                        useCenter = false,
+                                        topLeft = Offset(pad, pad),
+                                        size = arcSize,
+                                        style = Stroke(width = strokeW, cap = StrokeCap.Round)
+                                    )
+                                }
                             }
                         }
 
@@ -429,7 +526,7 @@ fun FocusModeScreen(
 
                     Spacer(modifier = Modifier.height(12.dp))
 
-                    // Primary Countdown Timer Display
+                    // Primary Countdown Timer Display (frozen and softened while paused)
                     Text(
                         text = formatHms(metrics.remainingSeconds),
                         style = MaterialTheme.typography.displaySmall.copy(
@@ -437,7 +534,7 @@ fun FocusModeScreen(
                             fontSize = 40.sp,
                             fontFeatureSettings = "tnum"
                         ),
-                        color = InkNavy,
+                        color = if (isPaused) InkNavy.copy(alpha = 0.68f) else InkNavy,
                         modifier = Modifier.testTag("focus_timer_text")
                     )
 
@@ -465,9 +562,14 @@ fun FocusModeScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "Session Progress",
+                                    text = when {
+                                        isCompleted -> "Session Completed"
+                                        isPaused -> "Session Paused"
+                                        else -> "Session Progress"
+                                    },
                                     style = MaterialTheme.typography.labelLarge,
-                                    color = InkMuted
+                                    color = if (isPaused) InkNavy else InkMuted,
+                                    fontWeight = if (isPaused) FontWeight.SemiBold else FontWeight.Normal
                                 )
                                 Text(
                                     text = "${metrics.percentInt}%",
@@ -476,32 +578,40 @@ fun FocusModeScreen(
                                 )
                             }
 
-                            // Gradient Bar with circular thumb
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(16.dp),
-                                contentAlignment = Alignment.CenterStart
-                            ) {
+                            if (metrics.timelineSegments.isNotEmpty()) {
+                                FocusSegmentedTimelineBar(
+                                    segments = metrics.timelineSegments,
+                                    isPaused = isPaused,
+                                    totalPausedSeconds = metrics.totalPausedSeconds
+                                )
+                            } else {
+                                // Default gradient bar when no session interval history exists yet
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(6.dp)
-                                        .clip(CircleShape)
-                                        .background(SurfaceContainer)
-                                )
-                                if (metrics.progressFraction > 0f) {
+                                        .height(16.dp),
+                                    contentAlignment = Alignment.CenterStart
+                                ) {
                                     Box(
                                         modifier = Modifier
-                                            .fillMaxWidth(metrics.progressFraction.coerceIn(0f, 1f))
+                                            .fillMaxWidth()
                                             .height(6.dp)
                                             .clip(CircleShape)
-                                            .background(
-                                                Brush.horizontalGradient(
-                                                    listOf(InkNavy, ProgressBlueEnd)
-                                                )
-                                            )
+                                            .background(SurfaceContainer)
                                     )
+                                    if (metrics.progressFraction > 0f) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth(metrics.progressFraction.coerceIn(0f, 1f))
+                                                .height(6.dp)
+                                                .clip(CircleShape)
+                                                .background(
+                                                    Brush.horizontalGradient(
+                                                        listOf(InkNavy, ProgressBlueEnd)
+                                                    )
+                                                )
+                                        )
+                                    }
                                 }
                             }
 
@@ -540,8 +650,8 @@ fun FocusModeScreen(
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Icon(
-                                            imageVector = if (block.isFocusPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
-                                            contentDescription = if (block.isFocusPaused) "Resume Focus" else "Pause Focus",
+                                            imageVector = if (isPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
+                                            contentDescription = if (isPaused) "Resume Focus" else "Pause Focus",
                                             tint = OnInkNavy,
                                             modifier = Modifier.size(26.dp)
                                         )

@@ -22,9 +22,11 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         LocalAccountEntity::class,
         AuthSessionEntity::class,
         PendingSyncChangeEntity::class,
-        SleepRecordEntity::class
+        SleepRecordEntity::class,
+        FocusSessionEntity::class,
+        FocusIntervalEntity::class
     ],
-    version = 13,
+    version = 15,
     exportSchema = false
 )
 abstract class WellnessDatabase : RoomDatabase() {
@@ -32,6 +34,7 @@ abstract class WellnessDatabase : RoomDatabase() {
     abstract fun goalTreeDao(): GoalTreeDao
     abstract fun syncOutboxDao(): SyncOutboxDao
     abstract fun sleepRecordDao(): SleepRecordDao
+    abstract fun focusSessionDao(): FocusSessionDao
 
     companion object {
         @Volatile
@@ -638,6 +641,86 @@ abstract class WellnessDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_13_14 = object : Migration(13, 14) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // Remove only exact duplicate scheduling slots before adding the unique index,
+                // keeping the earliest canonical row for every (ownerKey, activityId, date, startTime, endTime).
+                db.execSQL(
+                    """
+                    DELETE FROM `scheduled_activities`
+                    WHERE rowid NOT IN (
+                        SELECT MIN(rowid)
+                        FROM `scheduled_activities`
+                        GROUP BY `ownerKey`, `activityId`, `date`, `startTime`, `endTime`
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE UNIQUE INDEX IF NOT EXISTS
+                        `index_scheduled_activities_ownerKey_activityId_date_startTime_endTime`
+                    ON `scheduled_activities` (`ownerKey`, `activityId`, `date`, `startTime`, `endTime`)
+                    """.trimIndent()
+                )
+            }
+        }
+
+        val MIGRATION_14_15 = object : Migration(14, 15) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `focus_sessions` (
+                        `sessionId` TEXT NOT NULL,
+                        `blockId` TEXT NOT NULL,
+                        `dateKey` TEXT NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `plannedDurationMs` INTEGER NOT NULL,
+                        `initialFocusMs` INTEGER NOT NULL,
+                        `accumulatedFocusMs` INTEGER NOT NULL,
+                        `totalPausedMs` INTEGER NOT NULL,
+                        `firstStartWallMs` INTEGER,
+                        `endWallMs` INTEGER,
+                        `activeSegmentStartWallMs` INTEGER,
+                        `activeSegmentStartElapsedRealtimeMs` INTEGER,
+                        `activeSegmentBootCount` INTEGER,
+                        `lastUpdatedWallMs` INTEGER NOT NULL,
+                        `ownerKey` TEXT NOT NULL,
+                        PRIMARY KEY(`ownerKey`, `sessionId`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_focus_sessions_ownerKey_blockId` ON `focus_sessions` (`ownerKey`, `blockId`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_focus_sessions_ownerKey_dateKey` ON `focus_sessions` (`ownerKey`, `dateKey`)"
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `focus_intervals` (
+                        `id` TEXT NOT NULL,
+                        `sessionId` TEXT NOT NULL,
+                        `blockId` TEXT NOT NULL,
+                        `kind` TEXT NOT NULL,
+                        `startWallMs` INTEGER NOT NULL,
+                        `endWallMs` INTEGER,
+                        `startElapsedRealtimeMs` INTEGER,
+                        `endElapsedRealtimeMs` INTEGER,
+                        `sequenceOrder` INTEGER NOT NULL,
+                        `ownerKey` TEXT NOT NULL,
+                        PRIMARY KEY(`ownerKey`, `id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_focus_intervals_ownerKey_sessionId` ON `focus_intervals` (`ownerKey`, `sessionId`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_focus_intervals_ownerKey_blockId` ON `focus_intervals` (`ownerKey`, `blockId`)"
+                )
+            }
+        }
+
         fun getInstance(context: Context): WellnessDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -657,7 +740,9 @@ abstract class WellnessDatabase : RoomDatabase() {
                         MIGRATION_9_10,
                         MIGRATION_10_11,
                         MIGRATION_11_12,
-                        MIGRATION_12_13
+                        MIGRATION_12_13,
+                        MIGRATION_13_14,
+                        MIGRATION_14_15
                     )
                     .build().also { INSTANCE = it }
             }

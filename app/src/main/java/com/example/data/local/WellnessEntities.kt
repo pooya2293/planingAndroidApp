@@ -155,7 +155,15 @@ data class GoalActivityEntity(
 @Entity(
     tableName = "scheduled_activities",
     primaryKeys = ["ownerKey", "id"],
-    indices = [Index(value = ["activityId"]), Index(value = ["date"]), Index(value = ["ownerKey"])]
+    indices = [
+        Index(value = ["activityId"]),
+        Index(value = ["date"]),
+        Index(value = ["ownerKey"]),
+        Index(
+            value = ["ownerKey", "activityId", "date", "startTime", "endTime"],
+            unique = true
+        )
+    ]
 )
 data class ScheduledActivityEntity(
     val id: String,

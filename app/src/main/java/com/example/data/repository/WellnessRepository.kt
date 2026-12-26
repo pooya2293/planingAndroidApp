@@ -1,16 +1,30 @@
 package com.example.data.repository
 
+import androidx.room.withTransaction
 import com.example.calendar.DaySummary
+import com.example.data.focus.FocusInterval
+import com.example.data.focus.FocusIntervalKind
+import com.example.data.focus.FocusSession
+import com.example.data.focus.FocusSessionEngine
+import com.example.data.focus.FocusSessionStatus
+import com.example.data.focus.FocusTimeClock
+import com.example.data.focus.SystemFocusTimeClock
 import com.example.data.local.DailyMetricsEntity
 import com.example.data.local.DayMetricsEntity
+import com.example.data.local.FocusIntervalEntity
+import com.example.data.local.FocusSessionDao
+import com.example.data.local.FocusSessionEntity
 import com.example.data.local.GoalActivityEntity
 import com.example.data.local.GoalEntity
 import com.example.data.local.GoalNodeEntity
 import com.example.data.local.GoalSeedStateEntity
 import com.example.data.local.GoalTreeDao
+import com.example.data.local.InMemoryFocusSessionDao
 import com.example.data.local.InMemoryGoalTreeDao
 import com.example.data.local.InMemorySleepRecordDao
 import com.example.data.local.InMemorySyncOutboxDao
+import com.example.data.local.PendingSyncEntityType
+import com.example.data.local.PendingSyncOperation
 import com.example.data.local.ScheduleBlockEntity
 import com.example.data.local.ScheduledActivityEntity
 import com.example.data.local.SleepRecordDao
@@ -18,6 +32,7 @@ import com.example.data.local.SleepRecordEntity
 import com.example.data.local.SyncOutboxDao
 import com.example.data.local.UpcomingActivityEntity
 import com.example.data.local.WellnessDao
+import com.example.data.local.WellnessDatabase
 import com.example.data.sleep.SleepConfidence
 import com.example.data.sleep.SleepDetectionEngine
 import com.example.data.sleep.SleepDetectionSource
@@ -42,11 +57,18 @@ import com.example.data.model.toMins24
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.security.MessageDigest
 import java.time.DayOfWeek
+import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneId
+import java.time.ZonedDateTime
 import java.util.UUID
 import kotlin.math.roundToInt
 
@@ -54,6 +76,14 @@ sealed class GoalMutationResult {
     data class Success(val id: String, val message: String) : GoalMutationResult()
     data class Error(val message: String) : GoalMutationResult()
 }
+
+data class GoalActivityFocusSessionResult(
+    val block: ScheduleBlock,
+    val scheduledActivity: ScheduledActivityEntity,
+    val blockEntities: List<ScheduleBlockEntity>,
+    val upcomingActivity: UpcomingActivityEntity?,
+    val reusedExisting: Boolean
+)
 
 class WellnessRepository(
     private val dao: WellnessDao,
@@ -69,12 +99,17 @@ class WellnessRepository(
     private val legacyLocalOwnerKey: String? = null,
     private val onSyncError: (String) -> Unit = {},
     private val syncOutboxDao: SyncOutboxDao = InMemorySyncOutboxDao(),
-    private val sleepDao: SleepRecordDao = InMemorySleepRecordDao()
+    private val sleepDao: SleepRecordDao = InMemorySleepRecordDao(),
+    private val database: WellnessDatabase? = null,
+    private val focusSessionDao: FocusSessionDao = database?.focusSessionDao() ?: InMemoryFocusSessionDao(),
+    private val focusClock: FocusTimeClock = SystemFocusTimeClock()
 ) {
     val currentOwnerKey: String get() = ownerKey
 
     private var seededGoalTreeThisInstance = false
     private val goalSeedMutex = Mutex()
+    private val scheduleMutex = Mutex()
+    private val focusSessionMutex = Mutex()
     private val syncManager = WellnessCloudSyncManager(
         dao = dao,
         goalDao = goalDao,
@@ -559,11 +594,33 @@ class WellnessRepository(
             if (maxEnd > minStart) {
                 val startStr = minsToHHMM(minStart)
                 val endStr = minsToHHMM(maxEnd)
-                goalDao.updateScheduledActivityTime(saId, ownerKey, startStr, endStr)
-                goalDao.getScheduledActivityById(saId, ownerKey)?.let { updatedRemote += it }
+                if (updateScheduledActivityTimeSafely(saId, startStr, endStr)) {
+                    goalDao.getScheduledActivityById(saId, ownerKey)?.let { updatedRemote += it }
+                }
             }
         }
         syncManager.pushScheduledActivities(updatedRemote)
+    }
+
+    private suspend fun updateScheduledActivityTimeSafely(
+        saId: String,
+        startTime: String,
+        endTime: String
+    ): Boolean {
+        val existing = goalDao.getScheduledActivityById(saId, ownerKey) ?: return false
+        if (existing.startTime == startTime && existing.endTime == endTime) return false
+        val colliding = goalDao.getScheduledActivityBySlot(
+            ownerKey = ownerKey,
+            activityId = existing.activityId,
+            date = existing.date,
+            startTime = startTime,
+            endTime = endTime
+        )
+        if (colliding != null && colliding.id != saId) {
+            return false
+        }
+        goalDao.updateScheduledActivityTime(saId, ownerKey, startTime, endTime)
+        return true
     }
 
     suspend fun addCustomActivity(
@@ -781,7 +838,7 @@ class WellnessRepository(
         if (finalActivityId != null && finalScheduledActivityId != null) {
             val existingSa = goalDao.getScheduledActivityById(finalScheduledActivityId, ownerKey)
             val saEntity = if (existingSa != null && existingSa.activityId == finalActivityId) {
-                goalDao.updateScheduledActivityTime(finalScheduledActivityId, ownerKey, startTime, endTime)
+                updateScheduledActivityTimeSafely(finalScheduledActivityId, startTime, endTime)
                 goalDao.getScheduledActivityById(finalScheduledActivityId, ownerKey)
             } else {
                 ScheduledActivityEntity(
@@ -1037,9 +1094,10 @@ class WellnessRepository(
         }
         val saId = existing?.scheduledActivityId ?: block.scheduledActivityId
         if (saId != null) {
-            goalDao.updateScheduledActivityTime(saId, ownerKey, startTime, endTime)
-            goalDao.getScheduledActivityById(saId, ownerKey)?.let {
-                syncManager.pushScheduledActivities(listOf(it))
+            if (updateScheduledActivityTimeSafely(saId, startTime, endTime)) {
+                goalDao.getScheduledActivityById(saId, ownerKey)?.let {
+                    syncManager.pushScheduledActivities(listOf(it))
+                }
             }
         }
     }
@@ -1241,20 +1299,269 @@ class WellnessRepository(
         }
     }
 
-    suspend fun startFocusSession(blockId: String, nowEpochMillis: Long): ScheduleBlock? {
-        val entity = dao.getBlockById(ownerKey, blockId) ?: return null
-        val updated = entity.copy(
-            isCompleted = false,
-            executionStatus = BlockExecutionStatus.IN_PROGRESS.name,
-            focusStartedAtMillis = nowEpochMillis,
-            focusElapsedMs = 0L,
-            isFocusPaused = false,
-            startPromptSent = true,
-            endPromptSent = false
+    fun currentFocusElapsedRealtimeMs(): Long = focusClock.elapsedRealtimeMs()
+
+    fun currentFocusBootCount(): Int? = focusClock.bootCount()
+
+    @kotlinx.coroutines.ExperimentalCoroutinesApi
+    fun observeFocusSessionForBlock(blockId: String): Flow<FocusSession?> =
+        focusSessionDao.observeSessionForBlock(ownerKey, blockId).flatMapLatest { entity ->
+            if (entity == null) {
+                flowOf(null)
+            } else {
+                focusSessionDao.observeIntervalsForSession(ownerKey, entity.sessionId).map { intervals ->
+                    entity.toDomain(intervals)
+                }
+            }
+        }
+
+    suspend fun getFocusSessionForBlockOnce(blockId: String): FocusSession? {
+        val entity = focusSessionDao.getSessionForBlockOnce(ownerKey, blockId) ?: return null
+        val intervals = focusSessionDao.getIntervalsForSessionOnce(ownerKey, entity.sessionId)
+        return entity.toDomain(intervals)
+    }
+
+    private fun computePlannedBoundsEpochMillis(
+        entity: ScheduleBlockEntity,
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ): Pair<Long, Long> {
+        val baseDate = runCatching { LocalDate.parse(entity.dateKey) }.getOrElse { LocalDate.now(zoneId) }
+        val startMinsRaw = toMins24(entity.startTime).coerceIn(0, 1440)
+        val endMinsRaw = toMins24(entity.endTime).coerceIn(0, 1440)
+        val startDate = if (startMinsRaw >= 1440) baseDate.plusDays(1) else baseDate
+        val startTime = if (startMinsRaw >= 1440) LocalTime.MIDNIGHT else LocalTime.of(startMinsRaw / 60, startMinsRaw % 60)
+        val crossesMidnight = endMinsRaw < startMinsRaw
+        val endDate = when {
+            endMinsRaw >= 1440 -> baseDate.plusDays(1)
+            crossesMidnight -> startDate.plusDays(1)
+            else -> startDate
+        }
+        val endTime = if (endMinsRaw >= 1440) LocalTime.MIDNIGHT else LocalTime.of(endMinsRaw / 60, endMinsRaw % 60)
+        val startMs = ZonedDateTime.of(startDate, startTime, zoneId).toInstant().toEpochMilli()
+        val endMs = ZonedDateTime.of(endDate, endTime, zoneId).toInstant().toEpochMilli()
+        return startMs to endMs
+    }
+
+    private fun isLiveStartEntity(entity: ScheduleBlockEntity): Boolean =
+        entity.isManualFocus || entity.id.contains("goal-sched-play-")
+
+    private fun computePlannedDurationMs(entity: ScheduleBlockEntity): Long {
+        val (startMs, endMs) = computePlannedBoundsEpochMillis(entity)
+        return (endMs - startMs).coerceAtLeast(0L)
+    }
+
+    private fun computeInitialFocusMs(entity: ScheduleBlockEntity, nowWallMs: Long, plannedDurationMs: Long): Long {
+        if (isLiveStartEntity(entity) || plannedDurationMs <= 0L) return 0L
+        val (startMs, _) = computePlannedBoundsEpochMillis(entity)
+        return (nowWallMs - startMs).coerceIn(0L, plannedDurationMs)
+    }
+
+    private fun FocusSessionEntity.toDomain(intervals: List<FocusIntervalEntity>): FocusSession =
+        FocusSession(
+            sessionId = sessionId,
+            blockId = blockId,
+            dateKey = dateKey,
+            status = FocusSessionStatus.fromKey(status),
+            plannedDurationMs = plannedDurationMs,
+            initialFocusMs = initialFocusMs,
+            accumulatedFocusMs = accumulatedFocusMs,
+            totalPausedMs = totalPausedMs,
+            firstStartWallMs = firstStartWallMs,
+            endWallMs = endWallMs,
+            activeSegmentStartWallMs = activeSegmentStartWallMs,
+            activeSegmentStartElapsedRealtimeMs = activeSegmentStartElapsedRealtimeMs,
+            activeSegmentBootCount = activeSegmentBootCount,
+            lastUpdatedWallMs = lastUpdatedWallMs,
+            intervals = intervals.map {
+                FocusInterval(
+                    id = it.id,
+                    sessionId = it.sessionId,
+                    blockId = it.blockId,
+                    kind = FocusIntervalKind.fromKey(it.kind),
+                    startWallMs = it.startWallMs,
+                    endWallMs = it.endWallMs,
+                    startElapsedRealtimeMs = it.startElapsedRealtimeMs,
+                    endElapsedRealtimeMs = it.endElapsedRealtimeMs,
+                    sequenceOrder = it.sequenceOrder
+                )
+            }
         )
-        dao.insertScheduleBlocks(listOf(updated))
+
+    private suspend fun createOrKeepFocusSessionInternal(
+        entity: ScheduleBlockEntity,
+        nowWallMs: Long,
+        nowElapsedMs: Long,
+        bootCount: Int?,
+        resetIfCompleted: Boolean = false
+    ): FocusSessionEntity {
+        val existing = focusSessionDao.getSessionForBlockOnce(ownerKey, entity.id)
+        if (existing != null) {
+            val status = FocusSessionStatus.fromKey(existing.status)
+            if (status == FocusSessionStatus.RUNNING || status == FocusSessionStatus.PAUSED) {
+                return existing
+            }
+            if ((status == FocusSessionStatus.COMPLETED || status == FocusSessionStatus.CANCELLED) && !resetIfCompleted) {
+                return existing
+            }
+        }
+        val plannedMs = computePlannedDurationMs(entity)
+        val initialMs = computeInitialFocusMs(entity, nowWallMs, plannedMs)
+        val sessionId = existing?.sessionId ?: FocusSessionEngine.sessionIdForBlock(entity.id)
+        if (resetIfCompleted && existing != null) {
+            focusSessionDao.deleteIntervalsForBlock(ownerKey, entity.id)
+        }
+        val session = FocusSessionEntity(
+            sessionId = sessionId,
+            blockId = entity.id,
+            dateKey = entity.dateKey,
+            status = FocusSessionStatus.RUNNING.name,
+            plannedDurationMs = plannedMs,
+            initialFocusMs = initialMs,
+            accumulatedFocusMs = 0L,
+            totalPausedMs = 0L,
+            firstStartWallMs = nowWallMs,
+            endWallMs = null,
+            activeSegmentStartWallMs = nowWallMs,
+            activeSegmentStartElapsedRealtimeMs = nowElapsedMs,
+            activeSegmentBootCount = bootCount,
+            lastUpdatedWallMs = nowWallMs,
+            ownerKey = ownerKey
+        )
+        val interval = FocusIntervalEntity(
+            id = "$sessionId-seg-0",
+            sessionId = sessionId,
+            blockId = entity.id,
+            kind = FocusIntervalKind.FOCUS.name,
+            startWallMs = nowWallMs,
+            endWallMs = null,
+            startElapsedRealtimeMs = nowElapsedMs,
+            endElapsedRealtimeMs = null,
+            sequenceOrder = 0,
+            ownerKey = ownerKey
+        )
+        focusSessionDao.upsertSession(session)
+        focusSessionDao.upsertInterval(interval)
+        return session
+    }
+
+    /**
+     * Lazily migrates an active pre-v15 [ScheduleBlockEntity] into a [FocusSessionEntity]
+     * so Pause/Resume works seamlessly on sessions started before the upgrade.
+     */
+    private suspend fun bootstrapSessionFromLegacyBlock(
+        entity: ScheduleBlockEntity,
+        nowWallMs: Long,
+        nowElapsedMs: Long,
+        bootCount: Int?
+    ): FocusSessionEntity {
+        val plannedMs = computePlannedDurationMs(entity)
+        val sessionId = FocusSessionEngine.sessionIdForBlock(entity.id)
+        val firstStart = entity.focusStartedAtMillis ?: nowWallMs
+        val isPaused = entity.isFocusPaused
+        val priorFocusMs = entity.focusElapsedMs.coerceAtLeast(0L)
+        val initialMs = if (isLiveStartEntity(entity)) {
+            0L
+        } else {
+            computeInitialFocusMs(entity, firstStart, plannedMs)
+        }
+        val session = FocusSessionEntity(
+            sessionId = sessionId,
+            blockId = entity.id,
+            dateKey = entity.dateKey,
+            status = if (isPaused) FocusSessionStatus.PAUSED.name else FocusSessionStatus.RUNNING.name,
+            plannedDurationMs = plannedMs,
+            initialFocusMs = initialMs,
+            accumulatedFocusMs = priorFocusMs,
+            totalPausedMs = 0L,
+            firstStartWallMs = firstStart,
+            endWallMs = null,
+            activeSegmentStartWallMs = if (isPaused) nowWallMs else firstStart,
+            activeSegmentStartElapsedRealtimeMs = if (isPaused) nowElapsedMs else null,
+            activeSegmentBootCount = if (isPaused) bootCount else null,
+            lastUpdatedWallMs = nowWallMs,
+            ownerKey = ownerKey
+        )
+        val intervals = mutableListOf<FocusIntervalEntity>()
+        if (isPaused) {
+            if (priorFocusMs > 0L) {
+                intervals += FocusIntervalEntity(
+                    id = "$sessionId-seg-0",
+                    sessionId = sessionId,
+                    blockId = entity.id,
+                    kind = FocusIntervalKind.FOCUS.name,
+                    startWallMs = (nowWallMs - priorFocusMs).coerceAtLeast(0L),
+                    endWallMs = nowWallMs,
+                    sequenceOrder = 0,
+                    ownerKey = ownerKey
+                )
+            }
+            intervals += FocusIntervalEntity(
+                id = "$sessionId-seg-${intervals.size}",
+                sessionId = sessionId,
+                blockId = entity.id,
+                kind = FocusIntervalKind.PAUSE.name,
+                startWallMs = nowWallMs,
+                endWallMs = null,
+                startElapsedRealtimeMs = nowElapsedMs,
+                sequenceOrder = intervals.size,
+                ownerKey = ownerKey
+            )
+        } else {
+            intervals += FocusIntervalEntity(
+                id = "$sessionId-seg-0",
+                sessionId = sessionId,
+                blockId = entity.id,
+                kind = FocusIntervalKind.FOCUS.name,
+                startWallMs = firstStart,
+                endWallMs = null,
+                sequenceOrder = 0,
+                ownerKey = ownerKey
+            )
+        }
+        focusSessionDao.upsertSession(session)
+        focusSessionDao.upsertIntervals(intervals)
+        return session
+    }
+
+    suspend fun startFocusSession(
+        blockId: String,
+        nowEpochMillis: Long,
+        nowElapsedRealtimeMs: Long = focusClock.elapsedRealtimeMs()
+    ): ScheduleBlock? = focusSessionMutex.withLock {
+        val bootCount = focusClock.bootCount()
+        val updated = runFocusTransaction {
+            val entity = dao.getBlockById(ownerKey, blockId) ?: return@runFocusTransaction null
+            val existingSession = focusSessionDao.getSessionForBlockOnce(ownerKey, blockId)
+            val existingStatus = FocusSessionStatus.fromKey(existingSession?.status)
+            if (existingSession != null && (existingStatus == FocusSessionStatus.RUNNING || existingStatus == FocusSessionStatus.PAUSED)) {
+                // Keep existing active/paused session intact so firstStartWallMs and intervals are never reset.
+                return@runFocusTransaction entity
+            }
+            val next = entity.copy(
+                isCompleted = false,
+                executionStatus = BlockExecutionStatus.IN_PROGRESS.name,
+                focusStartedAtMillis = nowEpochMillis,
+                focusElapsedMs = 0L,
+                isFocusPaused = false,
+                startPromptSent = true,
+                endPromptSent = false
+            )
+            dao.insertScheduleBlocks(listOf(next))
+            createOrKeepFocusSessionInternal(next, nowEpochMillis, nowElapsedRealtimeMs, bootCount)
+            syncManager.enqueuePendingChanges(
+                PendingSyncEntityType.SCHEDULE_BLOCK,
+                listOf(next.id),
+                PendingSyncOperation.UPSERT
+            )
+            next
+        } ?: return@withLock null
         syncManager.pushScheduleBlocks(listOf(updated))
-        return updated.toDomain()
+        return@withLock updated.toDomain()
+    }
+
+    private suspend fun <T> runFocusTransaction(block: suspend () -> T): T {
+        val db = database
+        return if (db != null) db.withTransaction { block() } else block()
     }
 
     /**
@@ -1268,83 +1575,277 @@ class WellnessRepository(
         durationMins: Int,
         fillHex: Long,
         icon: BlockIcon,
-        nowEpochMillis: Long
-    ): ScheduleBlock? {
+        nowEpochMillis: Long,
+        nowElapsedRealtimeMs: Long = focusClock.elapsedRealtimeMs()
+    ): ScheduleBlock? = focusSessionMutex.withLock {
         val trimmed = title.trim()
-        if (trimmed.isEmpty()) return null
+        if (trimmed.isEmpty()) return@withLock null
         val safeDur = durationMins.coerceIn(1, 240)
         val safeStart = startMins24.coerceIn(0, 1439)
         val safeEnd = (safeStart + safeDur).coerceAtMost(1440)
-        if (safeEnd <= safeStart) return null
+        if (safeEnd <= safeStart) return@withLock null
 
         val period = if (safeStart < 720) ClockPeriod.AM else ClockPeriod.PM
         val id = "${dateKey}_manual-focus-${System.nanoTime()}"
-        val sortOrder = dao.countScheduleBlocksForDate(ownerKey, dateKey)
-        val block = ScheduleBlock(
-            id = id,
-            period = period,
-            start = minsToHHMM(safeStart),
-            end = minsToHHMM(safeEnd),
-            label = trimmed,
-            fillHex = fillHex,
-            icon = icon,
-            isCompleted = false,
-            executionStatus = BlockExecutionStatus.IN_PROGRESS,
-            focusStartedAtEpochMillis = nowEpochMillis,
-            focusElapsedMs = 0L,
-            isFocusPaused = false,
-            startPromptSent = true,
-            endPromptSent = false,
-            isManualFocus = true
-        )
-        val entity = block.toEntity(dateKey, sortOrder)
-        dao.insertScheduleBlocks(listOf(entity))
+        val bootCount = focusClock.bootCount()
+        val (block, entity) = runFocusTransaction {
+            val sortOrder = dao.countScheduleBlocksForDate(ownerKey, dateKey)
+            val created = ScheduleBlock(
+                id = id,
+                period = period,
+                start = minsToHHMM(safeStart),
+                end = minsToHHMM(safeEnd),
+                label = trimmed,
+                fillHex = fillHex,
+                icon = icon,
+                isCompleted = false,
+                executionStatus = BlockExecutionStatus.IN_PROGRESS,
+                focusStartedAtEpochMillis = nowEpochMillis,
+                focusElapsedMs = 0L,
+                isFocusPaused = false,
+                startPromptSent = true,
+                endPromptSent = false,
+                isManualFocus = true,
+                dateKey = dateKey
+            )
+            val createdEntity = created.toEntity(dateKey, sortOrder)
+            dao.insertScheduleBlocks(listOf(createdEntity))
+            createOrKeepFocusSessionInternal(createdEntity, nowEpochMillis, nowElapsedRealtimeMs, bootCount)
+            syncManager.enqueuePendingChanges(
+                PendingSyncEntityType.SCHEDULE_BLOCK,
+                listOf(createdEntity.id),
+                PendingSyncOperation.UPSERT
+            )
+            created to createdEntity
+        }
         syncManager.pushScheduleBlocks(listOf(entity))
-        return block
+        return@withLock block
     }
 
-    suspend fun toggleFocusPause(blockId: String, nowEpochMillis: Long): ScheduleBlock? {
-        val entity = dao.getBlockById(ownerKey, blockId) ?: return null
-        val updated = if (entity.isFocusPaused) {
-            entity.copy(
-                isFocusPaused = false,
-                focusStartedAtMillis = nowEpochMillis
+    /**
+     * Atomically transitions a Focus Mode session between RUNNING and PAUSED locally in Room
+     * without blocking on Firebase. Uses monotonic elapsed time to exclude pauses accurately.
+     */
+    suspend fun toggleFocusPause(
+        blockId: String,
+        nowEpochMillis: Long = focusClock.wallTimeMs(),
+        nowElapsedRealtimeMs: Long = focusClock.elapsedRealtimeMs()
+    ): ScheduleBlock? = focusSessionMutex.withLock {
+        val bootCount = focusClock.bootCount()
+        val updated = runFocusTransaction {
+            val entity = dao.getBlockById(ownerKey, blockId) ?: return@runFocusTransaction null
+            if (entity.isCompleted || entity.executionStatus == BlockExecutionStatus.COMPLETED.name) {
+                return@runFocusTransaction entity
+            }
+            val session = focusSessionDao.getSessionForBlockOnce(ownerKey, blockId)
+                ?: bootstrapSessionFromLegacyBlock(entity, nowEpochMillis, nowElapsedRealtimeMs, bootCount)
+            val status = FocusSessionStatus.fromKey(session.status)
+            if (status == FocusSessionStatus.COMPLETED || status == FocusSessionStatus.CANCELLED) {
+                return@runFocusTransaction entity
+            }
+
+            val intervals = focusSessionDao.getIntervalsForSessionOnce(ownerKey, session.sessionId)
+            val openInterval = intervals.lastOrNull { it.endWallMs == null }
+            val nextSeq = (intervals.maxOfOrNull { it.sequenceOrder } ?: -1) + 1
+
+            val deltaMs = FocusSessionEngine.computeSafeSegmentDeltaMs(
+                startWallMs = openInterval?.startWallMs ?: session.activeSegmentStartWallMs,
+                startElapsedRealtimeMs = openInterval?.startElapsedRealtimeMs ?: session.activeSegmentStartElapsedRealtimeMs,
+                startBootCount = session.activeSegmentBootCount,
+                nowWallMs = nowEpochMillis,
+                nowElapsedRealtimeMs = nowElapsedRealtimeMs,
+                currentBootCount = bootCount
             )
-        } else {
-            val delta = entity.focusStartedAtMillis?.let { (nowEpochMillis - it).coerceAtLeast(0L) } ?: 0L
-            entity.copy(
-                isFocusPaused = true,
-                focusElapsedMs = entity.focusElapsedMs + delta,
-                focusStartedAtMillis = null
+
+            // Close the currently open interval cleanly.
+            if (openInterval != null) {
+                focusSessionDao.upsertInterval(
+                    openInterval.copy(
+                        endWallMs = maxOf(nowEpochMillis, openInterval.startWallMs + deltaMs),
+                        endElapsedRealtimeMs = if (openInterval.startElapsedRealtimeMs != null &&
+                            nowElapsedRealtimeMs >= openInterval.startElapsedRealtimeMs
+                        ) {
+                            nowElapsedRealtimeMs
+                        } else {
+                            null
+                        }
+                    )
+                )
+            }
+
+            val nextEntity: ScheduleBlockEntity
+            if (status == FocusSessionStatus.PAUSED || (status == FocusSessionStatus.NOT_STARTED && entity.isFocusPaused)) {
+                // PAUSED -> RUNNING: accumulate pause duration, never count pause as focus time.
+                val nextPausedMs = session.totalPausedMs + deltaMs
+                focusSessionDao.upsertSession(
+                    session.copy(
+                        status = FocusSessionStatus.RUNNING.name,
+                        totalPausedMs = nextPausedMs,
+                        activeSegmentStartWallMs = nowEpochMillis,
+                        activeSegmentStartElapsedRealtimeMs = nowElapsedRealtimeMs,
+                        activeSegmentBootCount = bootCount,
+                        lastUpdatedWallMs = nowEpochMillis
+                    )
+                )
+                focusSessionDao.upsertInterval(
+                    FocusIntervalEntity(
+                        id = "${session.sessionId}-seg-$nextSeq",
+                        sessionId = session.sessionId,
+                        blockId = blockId,
+                        kind = FocusIntervalKind.FOCUS.name,
+                        startWallMs = nowEpochMillis,
+                        endWallMs = null,
+                        startElapsedRealtimeMs = nowElapsedRealtimeMs,
+                        endElapsedRealtimeMs = null,
+                        sequenceOrder = nextSeq,
+                        ownerKey = ownerKey
+                    )
+                )
+                nextEntity = entity.copy(
+                    isFocusPaused = false,
+                    focusStartedAtMillis = nowEpochMillis,
+                    focusElapsedMs = session.accumulatedFocusMs
+                )
+            } else {
+                // RUNNING -> PAUSED: freeze countdown, accumulate active focus duration, open PAUSE interval.
+                val nextAccumulatedFocusMs = session.accumulatedFocusMs + deltaMs
+                focusSessionDao.upsertSession(
+                    session.copy(
+                        status = FocusSessionStatus.PAUSED.name,
+                        accumulatedFocusMs = nextAccumulatedFocusMs,
+                        activeSegmentStartWallMs = nowEpochMillis,
+                        activeSegmentStartElapsedRealtimeMs = nowElapsedRealtimeMs,
+                        activeSegmentBootCount = bootCount,
+                        lastUpdatedWallMs = nowEpochMillis
+                    )
+                )
+                focusSessionDao.upsertInterval(
+                    FocusIntervalEntity(
+                        id = "${session.sessionId}-seg-$nextSeq",
+                        sessionId = session.sessionId,
+                        blockId = blockId,
+                        kind = FocusIntervalKind.PAUSE.name,
+                        startWallMs = nowEpochMillis,
+                        endWallMs = null,
+                        startElapsedRealtimeMs = nowElapsedRealtimeMs,
+                        endElapsedRealtimeMs = null,
+                        sequenceOrder = nextSeq,
+                        ownerKey = ownerKey
+                    )
+                )
+                nextEntity = entity.copy(
+                    isFocusPaused = true,
+                    focusElapsedMs = nextAccumulatedFocusMs,
+                    focusStartedAtMillis = null
+                )
+            }
+            dao.insertScheduleBlocks(listOf(nextEntity))
+            syncManager.enqueuePendingChanges(
+                PendingSyncEntityType.SCHEDULE_BLOCK,
+                listOf(nextEntity.id),
+                PendingSyncOperation.UPSERT
             )
-        }
-        dao.insertScheduleBlocks(listOf(updated))
-        syncManager.pushScheduleBlocks(listOf(updated))
-        return updated.toDomain()
+            nextEntity
+        } ?: return@withLock null
+        return@withLock updated.toDomain()
+    }
+
+    /**
+     * Pushes a single local [ScheduleBlock] update to Firestore without blocking UI state transitions.
+     */
+    suspend fun pushScheduleBlockToCloud(blockId: String) {
+        val entity = dao.getBlockById(ownerKey, blockId) ?: return
+        syncManager.pushScheduleBlocks(listOf(entity))
     }
 
     /**
      * Completes [blockId] (idempotently) and marks any linked UpcomingActivity complete,
      * keeping streak & earnings strictly accurate without double-counting.
-     * When [actualStopMins24] is provided and earlier than the scheduled end time, the block's
-     * endTime (preserving startTime) and linked activity duration are shortened cleanly.
+     * Closes any active FocusSession interval accurately (excluding paused intervals from focus time)
+     * while preserving the first start time and recording the final completion time.
      */
     suspend fun completeScheduleBlock(
         dateKey: String,
         blockId: String,
         actualStopMins24: Int? = null,
-        nowEpochMillis: Long? = null
-    ): ScheduleBlock? {
-        val entity = dao.getBlockById(ownerKey, blockId) ?: return null
+        nowEpochMillis: Long? = null,
+        nowElapsedRealtimeMs: Long = focusClock.elapsedRealtimeMs()
+    ): ScheduleBlock? = focusSessionMutex.withLock {
+        val effectiveNowMs = nowEpochMillis ?: focusClock.wallTimeMs()
+        val bootCount = focusClock.bootCount()
+        val entity = dao.getBlockById(ownerKey, blockId) ?: return@withLock null
         val baseId = ScheduleDecisionEngine.baseIdOf(entity.id)
         val dateBlocks = dao.getBlocksForDateOnce(ownerKey, dateKey)
         val matchingBlocks = dateBlocks
             .filter { ScheduleDecisionEngine.baseIdOf(it.id) == baseId }
             .sortedBy { it.startTime }
-        if (matchingBlocks.isEmpty()) return null
+        if (matchingBlocks.isEmpty()) return@withLock null
 
+        val existingSession = focusSessionDao.getSessionForBlockOnce(ownerKey, entity.id)
         val wasAlreadyCompleted = matchingBlocks.all {
             it.isCompleted || it.executionStatus == BlockExecutionStatus.COMPLETED.name
+        } || existingSession?.status == FocusSessionStatus.COMPLETED.name
+
+        // Close any open focus/pause interval idempotently (never double-close an already completed session).
+        var finalTrackedFocusMs: Long? = existingSession?.accumulatedFocusMs
+        var hasPauseHistory = (existingSession?.totalPausedMs ?: 0L) > 0L
+        if (!wasAlreadyCompleted && existingSession != null) {
+            val status = FocusSessionStatus.fromKey(existingSession.status)
+            val intervals = focusSessionDao.getIntervalsForSessionOnce(ownerKey, existingSession.sessionId)
+            val openInterval = intervals.lastOrNull { it.endWallMs == null }
+            val deltaMs = if (openInterval != null) {
+                FocusSessionEngine.computeSafeSegmentDeltaMs(
+                    startWallMs = openInterval.startWallMs,
+                    startElapsedRealtimeMs = openInterval.startElapsedRealtimeMs,
+                    startBootCount = existingSession.activeSegmentBootCount,
+                    nowWallMs = effectiveNowMs,
+                    nowElapsedRealtimeMs = nowElapsedRealtimeMs,
+                    currentBootCount = bootCount
+                )
+            } else {
+                0L
+            }
+            if (openInterval != null) {
+                focusSessionDao.upsertInterval(
+                    openInterval.copy(
+                        endWallMs = maxOf(effectiveNowMs, openInterval.startWallMs + deltaMs),
+                        endElapsedRealtimeMs = if (openInterval.startElapsedRealtimeMs != null &&
+                            nowElapsedRealtimeMs >= openInterval.startElapsedRealtimeMs
+                        ) {
+                            nowElapsedRealtimeMs
+                        } else {
+                            null
+                        }
+                    )
+                )
+            }
+            val nextFocusMs = if (status == FocusSessionStatus.RUNNING) {
+                existingSession.accumulatedFocusMs + deltaMs
+            } else {
+                existingSession.accumulatedFocusMs
+            }
+            val nextPausedMs = if (status == FocusSessionStatus.PAUSED) {
+                existingSession.totalPausedMs + deltaMs
+            } else {
+                existingSession.totalPausedMs
+            }
+            hasPauseHistory = nextPausedMs > 0L
+            val completedEndWallMs = existingSession.firstStartWallMs?.let { firstStart ->
+                maxOf(effectiveNowMs, firstStart + nextFocusMs + nextPausedMs)
+            } ?: effectiveNowMs
+            focusSessionDao.upsertSession(
+                existingSession.copy(
+                    status = FocusSessionStatus.COMPLETED.name,
+                    accumulatedFocusMs = nextFocusMs,
+                    totalPausedMs = nextPausedMs,
+                    endWallMs = completedEndWallMs,
+                    activeSegmentStartWallMs = null,
+                    activeSegmentStartElapsedRealtimeMs = null,
+                    activeSegmentBootCount = null,
+                    lastUpdatedWallMs = completedEndWallMs
+                )
+            )
+            finalTrackedFocusMs = nextFocusMs
         }
 
         val origStartMins = toMins24(matchingBlocks.first().startTime)
@@ -1352,14 +1853,23 @@ class WellnessRepository(
         val shouldShorten = !wasAlreadyCompleted &&
             actualStopMins24 != null &&
             actualStopMins24 < origEndMins
-        val adjustedEndMins = if (shouldShorten) {
-            maxOf(origStartMins + 1, actualStopMins24!!)
-        } else {
-            origEndMins
+        val derivedEndMinsFromPause = if (!wasAlreadyCompleted && hasPauseHistory && actualStopMins24 == null && nowEpochMillis != null) {
+            val zdt = Instant.ofEpochMilli(effectiveNowMs).atZone(ZoneId.systemDefault())
+            val mins = zdt.hour * 60 + zdt.minute
+            mins.takeIf { it > origEndMins && it <= 1440 }
+        } else null
+        val shouldExtendForPause = !wasAlreadyCompleted &&
+            hasPauseHistory &&
+            ((actualStopMins24 != null && actualStopMins24 > origEndMins) || derivedEndMinsFromPause != null)
+        val adjustedEndMins = when {
+            shouldShorten -> maxOf(origStartMins + 1, actualStopMins24!!)
+            shouldExtendForPause -> (actualStopMins24 ?: derivedEndMinsFromPause ?: origEndMins).coerceIn(origStartMins + 1, 1440)
+            else -> origEndMins
         }
         val adjustedDurationMins = (adjustedEndMins - origStartMins).coerceAtLeast(1)
 
         fun updatedElapsed(blk: ScheduleBlockEntity): Long {
+            if (blk.id == entity.id && finalTrackedFocusMs != null) return finalTrackedFocusMs
             if (nowEpochMillis == null) return blk.focusElapsedMs
             val delta = if (!blk.isFocusPaused && blk.focusStartedAtMillis != null) {
                 (nowEpochMillis - blk.focusStartedAtMillis).coerceAtLeast(0L)
@@ -1386,13 +1896,17 @@ class WellnessRepository(
                 endPromptSent = true
             )
         } else {
-            matchingBlocks.forEach { blk ->
+            matchingBlocks.forEachIndexed { idx, blk ->
                 val blkStart = toMins24(blk.startTime)
                 val blkEnd = toMins24(blk.endTime)
                 if (shouldShorten && adjustedEndMins <= blkStart) {
                     blocksToDelete += blk
                 } else {
-                    val newBlkEnd = if (shouldShorten) minOf(blkEnd, adjustedEndMins) else blkEnd
+                    val newBlkEnd = when {
+                        shouldShorten -> minOf(blkEnd, adjustedEndMins)
+                        shouldExtendForPause && idx == matchingBlocks.lastIndex -> adjustedEndMins
+                        else -> blkEnd
+                    }
                     updatedBlocks += blk.copy(
                         endTime = minsToHHMM(maxOf(blkStart + 1, newBlkEnd)),
                         isCompleted = true,
@@ -1515,9 +2029,10 @@ class WellnessRepository(
         }
         syncManager.pushUpcomingActivities(updatedActs)
         updated.scheduledActivityId?.let { saId ->
-            goalDao.updateScheduledActivityTime(saId, ownerKey, updated.start, updated.end)
-            goalDao.getScheduledActivityById(saId, ownerKey)?.let {
-                syncManager.pushScheduledActivities(listOf(it))
+            if (updateScheduledActivityTimeSafely(saId, updated.start, updated.end)) {
+                goalDao.getScheduledActivityById(saId, ownerKey)?.let {
+                    syncManager.pushScheduledActivities(listOf(it))
+                }
             }
         }
         return updated
@@ -1603,6 +2118,13 @@ class WellnessRepository(
             endPromptSent = false
         )
         dao.insertScheduleBlocks(listOf(replaced))
+        createOrKeepFocusSessionInternal(
+            entity = replaced,
+            nowWallMs = nowEpochMillis,
+            nowElapsedMs = focusClock.elapsedRealtimeMs(),
+            bootCount = focusClock.bootCount(),
+            resetIfCompleted = true
+        )
         syncManager.pushScheduleBlocks(listOf(replaced))
 
         // Update linked upcoming activity pointers cleanly without leaving stale/duplicate rows
@@ -1967,21 +2489,33 @@ class WellnessRepository(
     )
 
     /**
-     * Schedules [activity] onto today's Timeline starting at [startMins24] and immediately
-     * starts Focus Mode on the newly created block while preserving the activity's original
-     * name, icon, and Goal relationship (`activityId`, `goalId`, `scheduledActivityId`).
+     * Schedules [activity] onto today's Timeline starting at [startMins24] and returns the local
+     * [ScheduleBlock] immediately after committing to Room + `sync_outbox`.
+     * Network synchronization is decoupled and NEVER blocks Focus Mode entry.
      */
     suspend fun startGoalActivityFocusSession(
         activity: GoalActivity,
         dateKey: String,
         startMins24: Int,
         nowEpochMillis: Long
-    ): ScheduleBlock? {
+    ): ScheduleBlock? = startGoalActivityFocusSessionDetailed(
+        activity = activity,
+        dateKey = dateKey,
+        startMins24 = startMins24,
+        nowEpochMillis = nowEpochMillis
+    )?.block
+
+    suspend fun startGoalActivityFocusSessionDetailed(
+        activity: GoalActivity,
+        dateKey: String,
+        startMins24: Int,
+        nowEpochMillis: Long
+    ): GoalActivityFocusSessionResult? {
         val safeStart = startMins24.coerceIn(0, 1439)
         val safeDur = activity.defaultDurationMins.coerceIn(1, 240)
         val safeEnd = (safeStart + safeDur).coerceAtMost(1440)
         if (safeEnd <= safeStart) return null
-        var startedBlock: ScheduleBlock? = null
+        var sessionResult: GoalActivityFocusSessionResult? = null
         scheduleGoalActivityInternal(
             activity = activity,
             dateKey = dateKey,
@@ -1992,9 +2526,43 @@ class WellnessRepository(
             overrideIcon = activity.icon,
             newGoalActivityEntity = null,
             startFocusNowEpochMillis = nowEpochMillis,
-            onFirstBlockCreated = { startedBlock = it }
+            awaitRemoteSync = false,
+            onSessionPrepared = { sessionResult = it }
         )
-        return startedBlock
+        return sessionResult
+    }
+
+    /**
+     * Asynchronously pushes a locally persisted Focus Mode session to Firestore.
+     * Failures keep local records intact in Room and pending in `sync_outbox` for retry.
+     */
+    suspend fun pushGoalFocusSessionToCloud(session: GoalActivityFocusSessionResult) {
+        syncManager.pushScheduledActivities(listOf(session.scheduledActivity))
+        if (session.blockEntities.isNotEmpty()) {
+            syncManager.pushScheduleBlocks(session.blockEntities)
+        }
+        session.upcomingActivity?.let { syncManager.pushUpcomingActivities(listOf(it)) }
+    }
+
+    private suspend fun runLocalAtomic(block: suspend () -> Unit) {
+        val db = database
+        if (db != null) {
+            db.withTransaction { block() }
+        } else {
+            block()
+        }
+    }
+
+    private fun deterministicScheduledActivityKey(
+        ownerKey: String,
+        activityId: String,
+        dateKey: String,
+        startTime: String,
+        endTime: String
+    ): String {
+        val input = "$ownerKey|$activityId|$dateKey|$startTime|$endTime"
+        val digest = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))
+        return digest.take(12).joinToString("") { "%02x".format(it) }
     }
 
     private suspend fun scheduleGoalActivityInternal(
@@ -2007,7 +2575,8 @@ class WellnessRepository(
         overrideIcon: BlockIcon? = null,
         newGoalActivityEntity: GoalActivityEntity? = null,
         startFocusNowEpochMillis: Long? = null,
-        onFirstBlockCreated: ((ScheduleBlock) -> Unit)? = null
+        awaitRemoteSync: Boolean = true,
+        onSessionPrepared: ((GoalActivityFocusSessionResult) -> Unit)? = null
     ): ScheduledActivity? {
         val startM = toMins24(startTime)
         val endM = toMins24(endTime)
@@ -2016,103 +2585,262 @@ class WellnessRepository(
         val effectiveIcon = overrideIcon ?: activity.icon
         if (effectiveTitle.isEmpty() || endM <= startM) return null
 
-        val scheduleKey = UUID.randomUUID().toString()
-        val saId = "sa-$scheduleKey"
-        val baseId = if (startFocusNowEpochMillis != null) {
-            "${dateKey}_goal-sched-play-$scheduleKey"
-        } else {
-            "${dateKey}_goal-sched-$scheduleKey"
-        }
-        val saEntity = ScheduledActivityEntity(
-            id = saId,
-            activityId = activity.id,
-            date = dateKey,
-            startTime = startTime,
-            endTime = endTime,
-            linkedBlockBaseId = baseId,
-            ownerKey = ownerKey
-        )
+        var saEntityToPush: ScheduledActivityEntity? = null
+        var blocksToPush: List<ScheduleBlockEntity> = emptyList()
+        var upcomingToPush: UpcomingActivityEntity? = null
+        var shouldPushNewGoalActivity = false
+        var preparedResult: GoalActivityFocusSessionResult? = null
 
-        val newBlocks = splitBlocksForRange(
-            baseId = baseId,
-            startTime = startTime,
-            endTime = endTime,
-            title = effectiveTitle,
-            fillHex = effectiveColor,
-            icon = effectiveIcon,
-            activityId = activity.id,
-            goalId = activity.goalId,
-            scheduledActivityId = saId
-        )
-        val existingBlockCount = dao.countScheduleBlocksForDate(ownerKey, dateKey)
-        val blockEntities = newBlocks.mapIndexed { idx, b ->
-            val entity = b.toEntity(dateKey, existingBlockCount + idx)
-            if (startFocusNowEpochMillis != null) {
-                entity.copy(
-                    executionStatus = BlockExecutionStatus.IN_PROGRESS.name,
-                    focusStartedAtMillis = startFocusNowEpochMillis,
-                    focusElapsedMs = 0L,
-                    isFocusPaused = false,
-                    startPromptSent = true,
-                    endPromptSent = false
+        scheduleMutex.withLock {
+            runLocalAtomic {
+                // 1. In Play Mode, reuse an already IN_PROGRESS Focus block for this exact activity today
+                // so repeated taps across a minute boundary never spawn a second concurrent session.
+                if (startFocusNowEpochMillis != null) {
+                    val activeBlock = dao.getBlocksForDateOnce(ownerKey, dateKey).firstOrNull { block ->
+                        block.activityId == activity.id &&
+                            block.executionStatus == BlockExecutionStatus.IN_PROGRESS.name &&
+                            !block.isCompleted
+                    }
+                    if (activeBlock != null) {
+                        val linkedSa = activeBlock.scheduledActivityId?.let {
+                            goalDao.getScheduledActivityById(it, ownerKey)
+                        } ?: goalDao.getScheduledActivityBySlot(ownerKey, activity.id, dateKey, activeBlock.startTime, activeBlock.endTime)
+                        if (linkedSa != null) {
+                            val linkedUpcoming = dao.getUpcomingActivitiesForDateOnce(ownerKey, dateKey)
+                                .firstOrNull { it.scheduledActivityId == linkedSa.id || it.linkedBlockId == activeBlock.id }
+                            saEntityToPush = linkedSa
+                            blocksToPush = listOf(activeBlock)
+                            upcomingToPush = linkedUpcoming
+                            preparedResult = GoalActivityFocusSessionResult(
+                                block = activeBlock.toDomain(),
+                                scheduledActivity = linkedSa,
+                                blockEntities = listOf(activeBlock),
+                                upcomingActivity = linkedUpcoming,
+                                reusedExisting = true
+                            )
+                            return@runLocalAtomic
+                        }
+                    }
+                }
+
+                // 2. Check idempotency key (ownerKey, activityId, date, startTime, endTime) — never activity title.
+                val existingSlot = goalDao.getScheduledActivityBySlot(
+                    ownerKey = ownerKey,
+                    activityId = activity.id,
+                    date = dateKey,
+                    startTime = startTime,
+                    endTime = endTime
                 )
-            } else {
-                entity
+                val stableKey = deterministicScheduledActivityKey(
+                    ownerKey = ownerKey,
+                    activityId = activity.id,
+                    dateKey = dateKey,
+                    startTime = startTime,
+                    endTime = endTime
+                )
+                val candidateSaId = "sa-$stableKey"
+                val candidateBaseId = if (startFocusNowEpochMillis != null) {
+                    "${dateKey}_goal-sched-play-$stableKey"
+                } else {
+                    "${dateKey}_goal-sched-$stableKey"
+                }
+                val candidateSa = ScheduledActivityEntity(
+                    id = candidateSaId,
+                    activityId = activity.id,
+                    date = dateKey,
+                    startTime = startTime,
+                    endTime = endTime,
+                    linkedBlockBaseId = candidateBaseId,
+                    ownerKey = ownerKey
+                )
+
+                val resolvedSa: ScheduledActivityEntity
+                val insertedNewSa: Boolean
+                if (existingSlot != null) {
+                    resolvedSa = existingSlot
+                    insertedNewSa = false
+                } else {
+                    val rowId = goalDao.insertScheduledActivityIgnore(candidateSa)
+                    if (rowId != -1L) {
+                        resolvedSa = candidateSa
+                        insertedNewSa = true
+                    } else {
+                        resolvedSa = goalDao.getScheduledActivityBySlot(
+                            ownerKey = ownerKey,
+                            activityId = activity.id,
+                            date = dateKey,
+                            startTime = startTime,
+                            endTime = endTime
+                        ) ?: candidateSa
+                        insertedNewSa = false
+                    }
+                }
+
+                val existingLinkedBlocks = dao.getBlocksForDateOnce(ownerKey, dateKey).filter { block ->
+                    block.scheduledActivityId == resolvedSa.id ||
+                        (resolvedSa.linkedBlockBaseId != null &&
+                            ScheduleDecisionEngine.baseIdOf(block.id) == resolvedSa.linkedBlockBaseId)
+                }
+
+                if (!insertedNewSa && existingLinkedBlocks.isNotEmpty()) {
+                    val existingFirst = existingLinkedBlocks.first()
+                    val existingUpcoming = dao.getUpcomingActivitiesForDateOnce(ownerKey, dateKey)
+                        .firstOrNull { it.scheduledActivityId == resolvedSa.id || it.linkedBlockId == existingFirst.id }
+                    val finalBlocks = if (startFocusNowEpochMillis != null &&
+                        existingFirst.executionStatus != BlockExecutionStatus.IN_PROGRESS.name
+                    ) {
+                        val started = existingLinkedBlocks.map { entity ->
+                            entity.copy(
+                                isCompleted = false,
+                                executionStatus = BlockExecutionStatus.IN_PROGRESS.name,
+                                focusStartedAtMillis = startFocusNowEpochMillis,
+                                focusElapsedMs = 0L,
+                                isFocusPaused = false,
+                                startPromptSent = true,
+                                endPromptSent = false
+                            )
+                        }
+                        dao.insertScheduleBlocks(started)
+                        createOrKeepFocusSessionInternal(
+                            entity = started.first(),
+                            nowWallMs = startFocusNowEpochMillis,
+                            nowElapsedMs = focusClock.elapsedRealtimeMs(),
+                            bootCount = focusClock.bootCount(),
+                            resetIfCompleted = true
+                        )
+                        syncManager.enqueuePendingChanges(
+                            PendingSyncEntityType.SCHEDULE_BLOCK,
+                            started.map { it.id },
+                            PendingSyncOperation.UPSERT
+                        )
+                        started
+                    } else {
+                        existingLinkedBlocks
+                    }
+                    saEntityToPush = resolvedSa
+                    blocksToPush = finalBlocks
+                    upcomingToPush = existingUpcoming
+                    preparedResult = GoalActivityFocusSessionResult(
+                        block = finalBlocks.first().toDomain(),
+                        scheduledActivity = resolvedSa,
+                        blockEntities = finalBlocks,
+                        upcomingActivity = existingUpcoming,
+                        reusedExisting = true
+                    )
+                    return@runLocalAtomic
+                }
+
+                val resolvedBaseId = resolvedSa.linkedBlockBaseId ?: candidateBaseId
+                val newBlocks = splitBlocksForRange(
+                    baseId = resolvedBaseId,
+                    startTime = startTime,
+                    endTime = endTime,
+                    title = effectiveTitle,
+                    fillHex = effectiveColor,
+                    icon = effectiveIcon,
+                    activityId = activity.id,
+                    goalId = activity.goalId,
+                    scheduledActivityId = resolvedSa.id
+                )
+                val existingBlockCount = dao.countScheduleBlocksForDate(ownerKey, dateKey)
+                val blockEntities = newBlocks.mapIndexed { idx, b ->
+                    val entity = b.toEntity(dateKey, existingBlockCount + idx)
+                    if (startFocusNowEpochMillis != null) {
+                        entity.copy(
+                            executionStatus = BlockExecutionStatus.IN_PROGRESS.name,
+                            focusStartedAtMillis = startFocusNowEpochMillis,
+                            focusElapsedMs = 0L,
+                            isFocusPaused = false,
+                            startPromptSent = true,
+                            endPromptSent = false
+                        )
+                    } else {
+                        entity
+                    }
+                }
+
+                val actCount = dao.countUpcomingActivitiesForDate(ownerKey, dateKey)
+                val upcoming = UpcomingActivity(
+                    id = "act-$resolvedBaseId",
+                    title = "$effectiveTitle ($startTime)",
+                    durationLabel = formatDurationShort(endM - startM),
+                    progressFraction = if (activity.status == GoalActivityStatus.COMPLETED) 1.0f else 0.2f,
+                    fillHex = effectiveColor,
+                    icon = effectiveIcon,
+                    isCompleted = false,
+                    linkedBlockId = newBlocks.first().id,
+                    activityId = activity.id,
+                    goalId = activity.goalId,
+                    scheduledActivityId = resolvedSa.id
+                )
+                val actEntity = upcoming.toEntity(dateKey, actCount)
+
+                pinCustomIcon(effectiveIcon)
+                if (newGoalActivityEntity != null && insertedNewSa) {
+                    goalDao.upsertGoalActivity(newGoalActivityEntity)
+                    shouldPushNewGoalActivity = true
+                }
+                dao.insertScheduleBlocks(blockEntities)
+                if (startFocusNowEpochMillis != null) {
+                    createOrKeepFocusSessionInternal(
+                        entity = blockEntities.first(),
+                        nowWallMs = startFocusNowEpochMillis,
+                        nowElapsedMs = focusClock.elapsedRealtimeMs(),
+                        bootCount = focusClock.bootCount()
+                    )
+                }
+                dao.upsertUpcomingActivity(actEntity)
+
+                // Shield all linked records in sync_outbox atomically before returning or pushing remotely.
+                if (shouldPushNewGoalActivity && newGoalActivityEntity != null) {
+                    syncManager.enqueuePendingChanges(
+                        PendingSyncEntityType.GOAL_ACTIVITY,
+                        listOf(newGoalActivityEntity.id),
+                        PendingSyncOperation.UPSERT
+                    )
+                }
+                syncManager.enqueuePendingChanges(
+                    PendingSyncEntityType.SCHEDULED_ACTIVITY,
+                    listOf(resolvedSa.id),
+                    PendingSyncOperation.UPSERT
+                )
+                syncManager.enqueuePendingChanges(
+                    PendingSyncEntityType.SCHEDULE_BLOCK,
+                    blockEntities.map { it.id },
+                    PendingSyncOperation.UPSERT
+                )
+                syncManager.enqueuePendingChanges(
+                    PendingSyncEntityType.UPCOMING_ACTIVITY,
+                    listOf(actEntity.id),
+                    PendingSyncOperation.UPSERT
+                )
+
+                saEntityToPush = resolvedSa
+                blocksToPush = blockEntities
+                upcomingToPush = actEntity
+                preparedResult = GoalActivityFocusSessionResult(
+                    block = blockEntities.first().toDomain(),
+                    scheduledActivity = resolvedSa,
+                    blockEntities = blockEntities,
+                    upcomingActivity = actEntity,
+                    reusedExisting = !insertedNewSa
+                )
             }
         }
 
-        val actCount = dao.countUpcomingActivitiesForDate(ownerKey, dateKey)
-        val upcoming = UpcomingActivity(
-            id = "act-$baseId",
-            title = "$effectiveTitle ($startTime)",
-            durationLabel = formatDurationShort(endM - startM),
-            progressFraction = if (activity.status == GoalActivityStatus.COMPLETED) 1.0f else 0.2f,
-            fillHex = effectiveColor,
-            icon = effectiveIcon,
-            isCompleted = false,
-            linkedBlockId = newBlocks.first().id,
-            activityId = activity.id,
-            goalId = activity.goalId,
-            scheduledActivityId = saId
-        )
-        val actEntity = upcoming.toEntity(dateKey, actCount)
-
-        pinCustomIcon(effectiveIcon)
-        newGoalActivityEntity?.let { goalDao.upsertGoalActivity(it) }
-        goalDao.upsertScheduledActivity(saEntity)
-        dao.insertScheduleBlocks(blockEntities)
-        dao.upsertUpcomingActivity(actEntity)
-
-        // Shield all linked records in sync_outbox upfront before awaiting remote pushes.
-        newGoalActivityEntity?.let { gAct ->
-            syncManager.enqueuePendingChanges(
-                com.example.data.local.PendingSyncEntityType.GOAL_ACTIVITY,
-                listOf(gAct.id),
-                com.example.data.local.PendingSyncOperation.UPSERT
-            )
+        val finalResult = preparedResult ?: return null
+        if (awaitRemoteSync) {
+            if (shouldPushNewGoalActivity && newGoalActivityEntity != null) {
+                syncManager.pushGoalActivities(listOf(newGoalActivityEntity))
+            }
+            saEntityToPush?.let { syncManager.pushScheduledActivities(listOf(it)) }
+            if (blocksToPush.isNotEmpty()) {
+                syncManager.pushScheduleBlocks(blocksToPush)
+            }
+            upcomingToPush?.let { syncManager.pushUpcomingActivities(listOf(it)) }
         }
-        syncManager.enqueuePendingChanges(
-            com.example.data.local.PendingSyncEntityType.SCHEDULED_ACTIVITY,
-            listOf(saEntity.id),
-            com.example.data.local.PendingSyncOperation.UPSERT
-        )
-        syncManager.enqueuePendingChanges(
-            com.example.data.local.PendingSyncEntityType.SCHEDULE_BLOCK,
-            blockEntities.map { it.id },
-            com.example.data.local.PendingSyncOperation.UPSERT
-        )
-        syncManager.enqueuePendingChanges(
-            com.example.data.local.PendingSyncEntityType.UPCOMING_ACTIVITY,
-            listOf(actEntity.id),
-            com.example.data.local.PendingSyncOperation.UPSERT
-        )
-
-        newGoalActivityEntity?.let { syncManager.pushGoalActivities(listOf(it)) }
-        syncManager.pushScheduledActivities(listOf(saEntity))
-        syncManager.pushScheduleBlocks(blockEntities)
-        syncManager.pushUpcomingActivities(listOf(actEntity))
-        onFirstBlockCreated?.invoke(blockEntities.first().toDomain())
-        return saEntity.toDomain()
+        onSessionPrepared?.invoke(finalResult)
+        return finalResult.scheduledActivity.toDomain()
     }
 
     fun weatherForPeriod(period: ClockPeriod): List<WeatherSlot> =

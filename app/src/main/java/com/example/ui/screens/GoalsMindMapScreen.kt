@@ -367,13 +367,16 @@ fun GoalsMindMapScreen(
                 activityBadges.forEach { badge ->
                     val xPx = with(density) { badge.xDp.dp.toPx() }.roundToInt()
                     val yPx = with(density) { badge.yDp.dp.toPx() }.roundToInt()
+                    val isStartingFocus = interactionMode == GoalTreeInteractionMode.PLAY &&
+                        badge.activity.id in uiState.inFlightFocusActivityIds
                     DetachedActivityPillBadge(
                         activity = badge.activity,
                         interactionMode = interactionMode,
+                        isStartingFocus = isStartingFocus,
                         onClick = {
                             when (interactionMode) {
                                 GoalTreeInteractionMode.EDIT -> editingGoalActivity = badge.activity
-                                GoalTreeInteractionMode.PLAY -> onPlayGoalActivity(badge.activity)
+                                GoalTreeInteractionMode.PLAY -> if (!isStartingFocus) onPlayGoalActivity(badge.activity)
                             }
                         },
                         modifier = Modifier.offset { IntOffset(xPx, yPx) }
@@ -1193,12 +1196,13 @@ private fun DetachedActivityPillBadge(
     activity: GoalActivity,
     interactionMode: GoalTreeInteractionMode,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isStartingFocus: Boolean = false
 ) {
     val borderColor by animateColorAsState(
         targetValue = when (interactionMode) {
             GoalTreeInteractionMode.EDIT -> WarmCreamBorder
-            GoalTreeInteractionMode.PLAY -> OnlineGreen.copy(alpha = 0.62f)
+            GoalTreeInteractionMode.PLAY -> OnlineGreen.copy(alpha = if (isStartingFocus) 0.35f else 0.62f)
         },
         animationSpec = tween(durationMillis = 200),
         label = "activity_badge_border"
@@ -1213,12 +1217,16 @@ private fun DetachedActivityPillBadge(
             .semantics {
                 contentDescription = when (interactionMode) {
                     GoalTreeInteractionMode.EDIT -> "Edit ${activity.title}"
-                    GoalTreeInteractionMode.PLAY -> "Start ${activity.title} in Focus Mode"
+                    GoalTreeInteractionMode.PLAY -> if (isStartingFocus) {
+                        "Starting ${activity.title} in Focus Mode"
+                    } else {
+                        "Start ${activity.title} in Focus Mode"
+                    }
                 }
             }
-            .clickable(onClick = onClick),
+            .clickable(enabled = !isStartingFocus, onClick = onClick),
         shape = CircleShape,
-        color = WarmCreamSurface,
+        color = if (isStartingFocus) WarmCreamSurface.copy(alpha = 0.72f) else WarmCreamSurface,
         border = BorderStroke(1.dp, borderColor)
     ) {
         Row(

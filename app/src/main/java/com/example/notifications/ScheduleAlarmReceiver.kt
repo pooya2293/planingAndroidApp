@@ -46,8 +46,11 @@ class ScheduleAlarmReceiver : BroadcastReceiver() {
                 val repo = WellnessRepository(
                     dao = db.wellnessDao(),
                     goalDao = db.goalTreeDao(),
+                    syncOutboxDao = db.syncOutboxDao(),
                     ownerKey = activeOwnerKey,
-                    remoteDataSource = remoteDataSource
+                    remoteDataSource = remoteDataSource,
+                    database = db,
+                    focusClock = com.example.data.focus.SystemFocusTimeClock(appCtx)
                 )
                 handleAction(
                     appCtx = appCtx,
@@ -104,6 +107,7 @@ class ScheduleAlarmReceiver : BroadcastReceiver() {
                 val existingDeadline = ScheduleNotificationScheduler.getEndPromptDeadline(appCtx, dateKey, blockId)
                 if (block != null &&
                     !block.isCompleted &&
+                    !block.isFocusPaused &&
                     block.effectiveStatus == BlockExecutionStatus.IN_PROGRESS &&
                     !block.endPromptSent &&
                     existingDeadline == null

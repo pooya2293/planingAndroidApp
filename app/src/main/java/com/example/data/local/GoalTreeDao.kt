@@ -77,6 +77,28 @@ interface GoalTreeDao {
     @Query("SELECT * FROM scheduled_activities WHERE id = :id AND ownerKey = :ownerKey")
     suspend fun getScheduledActivityById(id: String, ownerKey: String): ScheduledActivityEntity?
 
+    @Query(
+        """
+        SELECT * FROM scheduled_activities
+        WHERE ownerKey = :ownerKey
+          AND activityId = :activityId
+          AND date = :date
+          AND startTime = :startTime
+          AND endTime = :endTime
+        LIMIT 1
+        """
+    )
+    suspend fun getScheduledActivityBySlot(
+        ownerKey: String,
+        activityId: String,
+        date: String,
+        startTime: String,
+        endTime: String
+    ): ScheduledActivityEntity?
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertScheduledActivityIgnore(entity: ScheduledActivityEntity): Long
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertScheduledActivity(entity: ScheduledActivityEntity)
 
@@ -212,16 +234,61 @@ class InMemoryGoalTreeDao : GoalTreeDao {
     override suspend fun getScheduledActivityById(id: String, ownerKey: String): ScheduledActivityEntity? =
         scheduledActivitiesFlow.value.firstOrNull { it.id == id && it.ownerKey == ownerKey }
 
+    override suspend fun getScheduledActivityBySlot(
+        ownerKey: String,
+        activityId: String,
+        date: String,
+        startTime: String,
+        endTime: String
+    ): ScheduledActivityEntity? =
+        scheduledActivitiesFlow.value.firstOrNull {
+            it.ownerKey == ownerKey &&
+                it.activityId == activityId &&
+                it.date == date &&
+                it.startTime == startTime &&
+                it.endTime == endTime
+        }
+
+    override suspend fun insertScheduledActivityIgnore(entity: ScheduledActivityEntity): Long {
+        val current = scheduledActivitiesFlow.value
+        val hasIdConflict = current.any { it.ownerKey == entity.ownerKey && it.id == entity.id }
+        val hasSlotConflict = current.any {
+            it.ownerKey == entity.ownerKey &&
+                it.activityId == entity.activityId &&
+                it.date == entity.date &&
+                it.startTime == entity.startTime &&
+                it.endTime == entity.endTime
+        }
+        if (hasIdConflict || hasSlotConflict) return -1L
+        scheduledActivitiesFlow.value = current + entity
+        return 1L
+    }
+
     override suspend fun upsertScheduledActivity(entity: ScheduledActivityEntity) {
-        val byKey = scheduledActivitiesFlow.value.associateBy { it.ownerKey to it.id }.toMutableMap()
-        byKey[entity.ownerKey to entity.id] = entity
-        scheduledActivitiesFlow.value = byKey.values.toList()
+        val filtered = scheduledActivitiesFlow.value.filterNot {
+            (it.ownerKey == entity.ownerKey && it.id == entity.id) ||
+                (it.ownerKey == entity.ownerKey &&
+                    it.activityId == entity.activityId &&
+                    it.date == entity.date &&
+                    it.startTime == entity.startTime &&
+                    it.endTime == entity.endTime)
+        }
+        scheduledActivitiesFlow.value = filtered + entity
     }
 
     override suspend fun upsertScheduledActivities(entities: List<ScheduledActivityEntity>) {
-        val byKey = scheduledActivitiesFlow.value.associateBy { it.ownerKey to it.id }.toMutableMap()
-        entities.forEach { byKey[it.ownerKey to it.id] = it }
-        scheduledActivitiesFlow.value = byKey.values.toList()
+        var list = scheduledActivitiesFlow.value
+        entities.forEach { entity ->
+            list = list.filterNot {
+                (it.ownerKey == entity.ownerKey && it.id == entity.id) ||
+                    (it.ownerKey == entity.ownerKey &&
+                        it.activityId == entity.activityId &&
+                        it.date == entity.date &&
+                        it.startTime == entity.startTime &&
+                        it.endTime == entity.endTime)
+            } + entity
+        }
+        scheduledActivitiesFlow.value = list
     }
 
     override suspend fun updateScheduledActivityTime(id: String, ownerKey: String, startTime: String, endTime: String) {

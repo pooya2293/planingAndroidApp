@@ -11,6 +11,7 @@ import android.widget.FrameLayout
 import android.widget.TextView
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.example.data.local.AuthSessionEntity
 import com.example.data.local.DailyMetricsEntity
 import com.example.data.local.ScheduleBlockEntity
 import com.example.data.local.WellnessDatabase
@@ -104,7 +105,8 @@ class FocusEndNotificationTest {
         startTime: String = "09:00",
         endTime: String = "10:00",
         label: String = "Deep Study",
-        endPromptSent: Boolean = false
+        endPromptSent: Boolean = false,
+        ownerKey: String = "default"
     ) {
         val dao = db.wellnessDao()
         dao.upsertMetrics(
@@ -123,7 +125,8 @@ class FocusEndNotificationTest {
                 bedtimeMins = 22 * 60 + 30,
                 locationName = "Tehran",
                 activeQuickLogIdsCsv = "CIG,CAFFEINE,WATER",
-                habitCountsCsv = ""
+                habitCountsCsv = "",
+                ownerKey = ownerKey
             )
         )
         dao.insertScheduleBlocks(
@@ -142,7 +145,8 @@ class FocusEndNotificationTest {
                     executionStatus = BlockExecutionStatus.IN_PROGRESS.name,
                     focusStartedAtMillis = 1_000L,
                     startPromptSent = true,
-                    endPromptSent = endPromptSent
+                    endPromptSent = endPromptSent,
+                    ownerKey = ownerKey
                 )
             )
         )
@@ -414,8 +418,19 @@ class FocusEndNotificationTest {
     @Test
     fun syncFromDatabase_restoresActiveNotificationOnRestartAndAutoCompletesExpiredDeadlines() = runTest(testDispatcher) {
         val dk = LocalDate.now().toString()
-        seedActiveBlock(dateKey = dk, blockId = "b-active-boot", endPromptSent = true)
-        seedActiveBlock(dateKey = dk, blockId = "b-expired-boot", endPromptSent = true)
+        val testOwner = "local:test-local"
+        db.wellnessDao().upsertAuthSession(
+            AuthSessionEntity(
+                id = 1,
+                mode = "LOCAL",
+                activeLocalAccountId = "test-local",
+                activeGoogleUid = null,
+                googleAvatarOverrideUri = null,
+                googleUsernameOverride = null
+            )
+        )
+        seedActiveBlock(dateKey = dk, blockId = "b-active-boot", endPromptSent = true, ownerKey = testOwner)
+        seedActiveBlock(dateKey = dk, blockId = "b-expired-boot", endPromptSent = true, ownerKey = testOwner)
 
         val now = System.currentTimeMillis()
         // Future deadline (should restore notification and reschedule timeout)
@@ -427,8 +442,8 @@ class FocusEndNotificationTest {
 
         assertNotNull(Shadows.shadowOf(notificationManager).getNotification(ScheduleNotificationChannels.endNotificationId("b-active-boot")))
         assertNull(Shadows.shadowOf(notificationManager).getNotification(ScheduleNotificationChannels.endNotificationId("b-expired-boot")))
-        assertFalse(repo.getBlockOnce("b-active-boot")!!.isCompleted)
-        assertTrue(repo.getBlockOnce("b-expired-boot")!!.isCompleted)
+        assertFalse(db.wellnessDao().getBlockById(testOwner, "b-active-boot")!!.isCompleted)
+        assertTrue(db.wellnessDao().getBlockById(testOwner, "b-expired-boot")!!.isCompleted)
         assertNull(ScheduleNotificationScheduler.getEndPromptDeadline(app, dk, "b-expired-boot"))
     }
 

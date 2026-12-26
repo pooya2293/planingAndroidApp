@@ -386,7 +386,9 @@ private fun AuthenticatedSketchbookShell(
                         ?.let { "local:$it" },
                     onSyncError = { msg -> syncErrorFlow.value = msg },
                     syncOutboxDao = wellnessDatabase.syncOutboxDao(),
-                    sleepDao = wellnessDatabase.sleepRecordDao()
+                    sleepDao = wellnessDatabase.sleepRecordDao(),
+                    database = wellnessDatabase,
+                    focusClock = com.example.data.focus.SystemFocusTimeClock(context.applicationContext)
                 ),
                 aiRepository = PlaceholderAiCoachRepository(),
                 promptBridge = AndroidSchedulePromptBridge(context.applicationContext),
@@ -877,7 +879,13 @@ private fun AuthenticatedSketchbookShell(
             pmWeather = uiState.pmWeather,
             sleepBoundaryMins24 = uiState.sleepBoundaryMins24,
             activeAmbientSound = uiState.activeAmbientSound,
-            onTogglePause = { viewModel.toggleFocusPause() },
+            onTogglePause = {
+                if (!focusBlock.isFocusPaused) {
+                    ScheduleNotificationScheduler.cancelEndTimeoutAutoFinish(context, uiState.todayKey, focusBlock.id)
+                    ScheduleNotificationChannels.cancelNotificationsForBlock(context, focusBlock.id)
+                }
+                viewModel.toggleFocusPause()
+            },
             onStopFinish = {
                 ScheduleNotificationScheduler.cancelEndTimeoutAutoFinish(context, uiState.todayKey, focusBlock.id)
                 ScheduleNotificationChannels.cancelNotificationsForBlock(context, focusBlock.id)
@@ -885,7 +893,10 @@ private fun AuthenticatedSketchbookShell(
             },
             onSelectAmbientSound = viewModel::selectAmbientSound,
             onMinimize = viewModel::minimizeFocusScreen,
-            scheduledDateKey = focusBlock.dateKey ?: uiState.todayKey
+            scheduledDateKey = focusBlock.dateKey ?: uiState.todayKey,
+            focusSession = uiState.activeFocusSession,
+            nowElapsedRealtimeMs = uiState.nowElapsedRealtimeMs,
+            currentBootCount = uiState.currentBootCount
         )
     }
 

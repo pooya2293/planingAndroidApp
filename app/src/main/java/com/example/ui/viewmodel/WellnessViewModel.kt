@@ -140,7 +140,11 @@ data class WellnessUiState(
     val statsBlocksByDate: Map<String, List<ScheduleBlock>> = emptyMap(),
     val statsActivitiesByDate: Map<String, List<UpcomingActivity>> = emptyMap(),
     val sleepRecords: List<com.example.data.sleep.SleepRecord> = emptyList(),
-    val selectedDateSleepArcs: List<com.example.data.sleep.SleepClockArc> = emptyList()
+    val selectedDateSleepArcs: List<com.example.data.sleep.SleepClockArc> = emptyList(),
+    val inFlightFocusActivityIds: Set<String> = emptySet(),
+    val activeFocusSession: com.example.data.focus.FocusSession? = null,
+    val nowElapsedRealtimeMs: Long = 0L,
+    val currentBootCount: Int? = null
 )
 
 sealed interface ActivityEditorMode {
@@ -218,12 +222,20 @@ class WellnessViewModel(
         val isFocusScreenVisible: Boolean = false,
         val activeAmbientSound: AmbientSoundKind? = null,
         val activeEndPrompt: ActivityEndPromptState? = null,
-        val endPromptDeadlineEpochMillis: Long? = null
+        val endPromptDeadlineEpochMillis: Long? = null,
+        val inFlightFocusActivityIds: Set<String> = emptySet()
     )
+
+    private val focusLaunchGuardLock = Any()
+    private val inFlightFocusLaunchIds = mutableSetOf<String>()
+    private val focusPauseGuardLock = Any()
+    private val inFlightPauseBlockIds = mutableSetOf<String>()
+    @Volatile private var awaitingFocusBlockId: String? = null
 
     private data class ClockTickSnapshot(
         val dateTime: LocalDateTime,
-        val epochMillis: Long
+        val epochMillis: Long,
+        val elapsedRealtimeMs: Long = 0L
     )
 
     private data class LiveStreakAndScheduleBundle(
@@ -231,7 +243,8 @@ class WellnessViewModel(
         val streakResult: StreakCalculationResult,
         val holidays: Set<DayOfWeek>,
         val todayBlocks: List<ScheduleBlock>,
-        val decisionState: DecisionUiState
+        val decisionState: DecisionUiState,
+        val activeFocusSession: com.example.data.focus.FocusSession?
     )
 
     private val todayDateFlow = MutableStateFlow(initialToday)
@@ -248,7 +261,8 @@ class WellnessViewModel(
     private val clockSnapshotFlow = MutableStateFlow(
         ClockTickSnapshot(
             dateTime = initialClockDateTime,
-            epochMillis = System.currentTimeMillis()
+            epochMillis = System.currentTimeMillis(),
+            elapsedRealtimeMs = repository.currentFocusElapsedRealtimeMs()
         )
     )
     private val interactionFlow = MutableStateFlow(
@@ -291,19 +305,35 @@ class WellnessViewModel(
             reconcileDecisionStateWithBlocks(blocks)
         }
 
+    private val activeFocusBlockIdFlow: Flow<String?> = combine(
+        todayBlocksFlow,
+        decisionStateFlow
+    ) { todayBlocks, decision ->
+        val focusBlock = decision.activeFocusBlockId?.let { id ->
+            todayBlocks.firstOrNull { it.id == id }
+        } ?: todayBlocks.firstOrNull { it.effectiveStatus == BlockExecutionStatus.IN_PROGRESS }
+        focusBlock?.id
+    }
+
+    private val activeFocusSessionFlow: Flow<com.example.data.focus.FocusSession?> =
+        activeFocusBlockIdFlow.flatMapLatest { blockId ->
+            if (blockId == null) flowOf(null) else repository.observeFocusSessionForBlock(blockId)
+        }
+
     private val liveBundleFlow: Flow<LiveStreakAndScheduleBundle> = combine(
         todayDateFlow,
         repository.observeStreakResultFlow(todayDateFlow),
         repository.observeWeeklyHolidaysFlow(),
         todayBlocksFlow,
-        decisionStateFlow
-    ) { todayDate, streakResult, holidays, todayBlocks, decision ->
+        combine(decisionStateFlow, activeFocusSessionFlow) { dec, session -> dec to session }
+    ) { todayDate, streakResult, holidays, todayBlocks, (decision, session) ->
         LiveStreakAndScheduleBundle(
             today = todayDate,
             streakResult = streakResult,
             holidays = holidays,
             todayBlocks = todayBlocks,
-            decisionState = decision
+            decisionState = decision,
+            activeFocusSession = session
         )
     }
 
@@ -541,7 +571,11 @@ class WellnessViewModel(
             selectedDateSleepArcs = com.example.data.sleep.computeSleepArcsForDate(
                 records = sleepRecords,
                 dateKey = dateData.dateKey
-            )
+            ),
+            inFlightFocusActivityIds = decision.inFlightFocusActivityIds,
+            activeFocusSession = bundle.activeFocusSession?.takeIf { it.blockId == focusBlock?.id },
+            nowElapsedRealtimeMs = core.tick.elapsedRealtimeMs,
+            currentBootCount = repository.currentFocusBootCount()
         )
     }.stateIn(
         scope = viewModelScope,
@@ -661,9 +695,10 @@ class WellnessViewModel(
 
     fun refreshClockNow(
         nowDt: LocalDateTime = LocalDateTime.now(),
-        nowMs: Long = System.currentTimeMillis()
+        nowMs: Long = System.currentTimeMillis(),
+        nowElapsedRealtimeMs: Long = repository.currentFocusElapsedRealtimeMs()
     ) {
-        clockSnapshotFlow.value = ClockTickSnapshot(nowDt, nowMs)
+        clockSnapshotFlow.value = ClockTickSnapshot(nowDt, nowMs, nowElapsedRealtimeMs)
         val rolledOver = syncDateAndModeTransitions(nowDt)
         evaluateSchedulingState(nowDt, nowMs, dateRolledOver = rolledOver)
     }
@@ -1719,7 +1754,16 @@ class WellnessViewModel(
         val focusId = dec.activeFocusBlockId
         if (focusId != null) {
             val match = blocks.firstOrNull { it.id == focusId }
-            if (match == null || match.effectiveStatus != BlockExecutionStatus.IN_PROGRESS) {
+            if (match != null && match.id == awaitingFocusBlockId) {
+                awaitingFocusBlockId = null
+            }
+            val shouldClearFocus = when {
+                match == null -> focusId != awaitingFocusBlockId
+                match.effectiveStatus != BlockExecutionStatus.IN_PROGRESS -> true
+                else -> false
+            }
+            if (shouldClearFocus) {
+                awaitingFocusBlockId = null
                 next = next.copy(
                     activeFocusBlockId = null,
                     isFocusScreenVisible = false,
@@ -1831,33 +1875,61 @@ class WellnessViewModel(
             }
         }
 
-        // 2. Active End Prompt 120-second deadline check
+        // 2. Active End Prompt 120-second deadline check (skip auto-finish if active block was paused!)
         val curDec = decisionStateFlow.value
         val activeEnd = curDec.activeEndPrompt
         val deadline = curDec.endPromptDeadlineEpochMillis
         if (activeEnd != null && deadline != null) {
-            val remainingSec = ((deadline - epochMillis + 999L) / 1000L).toInt().coerceAtLeast(0)
-            if (remainingSec <= 0) {
-                finishFromEndPromptInternal()
-                return
-            } else if (remainingSec != activeEnd.remainingTimeoutSeconds) {
+            val matchingBlock = blocks.firstOrNull { it.id == activeEnd.block.id }
+            if (matchingBlock?.isFocusPaused == true) {
+                promptBridge.onEndPromptResolved(activeEnd.dateKey, activeEnd.block.id)
                 decisionStateFlow.value = decisionStateFlow.value.copy(
-                    activeEndPrompt = activeEnd.copy(remainingTimeoutSeconds = remainingSec)
+                    activeEndPrompt = null,
+                    endPromptDeadlineEpochMillis = null
                 )
+            } else {
+                val remainingSec = ((deadline - epochMillis + 999L) / 1000L).toInt().coerceAtLeast(0)
+                if (remainingSec <= 0) {
+                    finishFromEndPromptInternal()
+                    return
+                } else if (remainingSec != activeEnd.remainingTimeoutSeconds) {
+                    decisionStateFlow.value = decisionStateFlow.value.copy(
+                        activeEndPrompt = activeEnd.copy(remainingTimeoutSeconds = remainingSec)
+                    )
+                }
             }
         }
 
-        // 3. End Warning trigger: 60 seconds before scheduled end of IN_PROGRESS block
+        // 3. End Warning trigger: 60 seconds before planned active focus duration completes.
+        // Never fire while paused or before actual focus time reaches the planned duration.
         val zoneId = ZoneId.systemDefault()
         if (decisionStateFlow.value.activeEndPrompt == null) {
+            val nowElapsedMs = clockSnapshotFlow.value.elapsedRealtimeMs
+            val bootCount = repository.currentFocusBootCount()
             val inProgress = blocks.firstOrNull { blk ->
-                if (blk.effectiveStatus != BlockExecutionStatus.IN_PROGRESS || blk.isCompleted || blk.endPromptSent) {
+                if (blk.effectiveStatus != BlockExecutionStatus.IN_PROGRESS || blk.isCompleted || blk.isFocusPaused || blk.endPromptSent) {
                     false
                 } else {
-                    val endEpoch = ScheduleNotificationScheduler.blockMinsToEpochMillis(curToday, blk.endMins, zoneId)
-                    val warningAt = endEpoch - ScheduleNotificationScheduler.END_WARNING_LEAD_MS
-                    val maxWindow = endEpoch + (ScheduleNotificationScheduler.END_AUTO_FINISH_TIMEOUT_MS - ScheduleNotificationScheduler.END_WARNING_LEAD_MS)
-                    epochMillis >= warningAt && epochMillis <= maxWindow
+                    val session = repository.getFocusSessionForBlockOnce(blk.id)
+                    if (session != null) {
+                        if (session.isPaused || session.isTerminal) {
+                            false
+                        } else {
+                            val metrics = com.example.data.focus.FocusSessionEngine.computeMetrics(
+                                session = session,
+                                nowWallMs = epochMillis,
+                                nowElapsedRealtimeMs = nowElapsedMs,
+                                currentBootCount = bootCount
+                            )
+                            metrics.plannedDurationMs > 0L &&
+                                metrics.remainingFocusMs <= ScheduleNotificationScheduler.END_WARNING_LEAD_MS
+                        }
+                    } else {
+                        val endEpoch = ScheduleNotificationScheduler.blockMinsToEpochMillis(curToday, blk.endMins, zoneId)
+                        val warningAt = endEpoch - ScheduleNotificationScheduler.END_WARNING_LEAD_MS
+                        val maxWindow = endEpoch + (ScheduleNotificationScheduler.END_AUTO_FINISH_TIMEOUT_MS - ScheduleNotificationScheduler.END_WARNING_LEAD_MS)
+                        epochMillis >= warningAt && epochMillis <= maxWindow
+                    }
                 }
             }
             if (inProgress != null && inProgress.id !in triggeredEndIds) {
@@ -2019,16 +2091,57 @@ class WellnessViewModel(
         decisionStateFlow.value = decisionStateFlow.value.copy(activeStartPrompt = null)
     }
 
-    fun toggleFocusPause(nowEpochMillis: Long = clockSnapshotFlow.value.epochMillis) {
+    fun toggleFocusPause(
+        nowEpochMillis: Long = clockSnapshotFlow.value.epochMillis,
+        nowElapsedRealtimeMs: Long = repository.currentFocusElapsedRealtimeMs()
+    ) {
         val focusId = uiState.value.activeFocusBlock?.id ?: return
+        val dk = todayDateFlow.value.toString()
+        val acquired = synchronized(focusPauseGuardLock) {
+            inFlightPauseBlockIds.add(focusId)
+        }
+        if (!acquired) return
         viewModelScope.launch {
-            repository.toggleFocusPause(focusId, nowEpochMillis)
+            var toggledBlock: ScheduleBlock? = null
+            try {
+                toggledBlock = repository.toggleFocusPause(
+                    blockId = focusId,
+                    nowEpochMillis = nowEpochMillis,
+                    nowElapsedRealtimeMs = nowElapsedRealtimeMs
+                )
+                if (toggledBlock?.isFocusPaused == true) {
+                    // Clear any pending end prompt / auto-finish timeout when entering PAUSED.
+                    promptBridge.onEndPromptResolved(dk, focusId)
+                    triggeredEndIds.remove(focusId)
+                    decisionStateFlow.value = decisionStateFlow.value.copy(
+                        activeEndPrompt = null,
+                        endPromptDeadlineEpochMillis = null
+                    )
+                }
+            } finally {
+                synchronized(focusPauseGuardLock) {
+                    inFlightPauseBlockIds.remove(focusId)
+                }
+            }
+            // Non-blocking Firestore sync so Pause/Resume never stalls offline.
+            if (toggledBlock != null) {
+                viewModelScope.launch {
+                    try {
+                        repository.pushScheduleBlockToCloud(focusId)
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        // Local Room & outbox remain intact for automatic retry on reconnect.
+                    }
+                }
+            }
         }
     }
 
     fun finishActiveFocus(
         actualStopDateTime: LocalDateTime = clockSnapshotFlow.value.dateTime,
-        actualStopEpochMillis: Long = clockSnapshotFlow.value.epochMillis
+        actualStopEpochMillis: Long = clockSnapshotFlow.value.epochMillis,
+        nowElapsedRealtimeMs: Long = repository.currentFocusElapsedRealtimeMs()
     ) {
         val focusBlock = uiState.value.activeFocusBlock ?: return
         val dk = todayDateFlow.value.toString()
@@ -2039,8 +2152,10 @@ class WellnessViewModel(
                 dateKey = dk,
                 blockId = focusBlock.id,
                 actualStopMins24 = actualStopMins24,
-                nowEpochMillis = actualStopEpochMillis
+                nowEpochMillis = actualStopEpochMillis,
+                nowElapsedRealtimeMs = nowElapsedRealtimeMs
             )
+            awaitingFocusBlockId = null
             decisionStateFlow.value = decisionStateFlow.value.copy(
                 activeFocusBlockId = null,
                 isFocusScreenVisible = false,
@@ -2101,37 +2216,89 @@ class WellnessViewModel(
     }
 
     /**
-     * Schedules a [GoalActivity] from My Goals Play Mode onto today's Timeline and immediately
-     * launches Focus Mode while preserving its original name, icon, and Goal relationship.
+     * Schedules a [GoalActivity] from My Goals Play Mode onto today's Timeline locally and
+     * immediately launches Focus Mode without waiting for Firebase or network responses.
+     * Protected by a synchronous per-activity single-flight guard against repeated taps.
      */
     fun startGoalActivityFocus(
         activity: GoalActivity,
         nowDateTime: LocalDateTime? = null,
         nowEpochMillis: Long? = null
     ) {
+        val acquired = synchronized(focusLaunchGuardLock) {
+            if (!inFlightFocusLaunchIds.add(activity.id)) {
+                false
+            } else {
+                decisionStateFlow.value = decisionStateFlow.value.copy(
+                    inFlightFocusActivityIds = inFlightFocusLaunchIds.toSet()
+                )
+                true
+            }
+        }
+        if (!acquired) return
+
         val hasExplicitTime = nowDateTime != null || nowEpochMillis != null
         val startDt = nowDateTime ?: LocalDateTime.now()
         val startMs = nowEpochMillis ?: System.currentTimeMillis()
         val dk = todayDateFlow.value.toString()
         val nowMins = startDt.hour * 60 + startDt.minute
+
         viewModelScope.launch {
-            val started = repository.startGoalActivityFocusSession(
-                activity = activity,
-                dateKey = dk,
-                startMins24 = nowMins,
-                nowEpochMillis = startMs
-            )
-            if (started != null) {
-                if (!hasExplicitTime) {
-                    clockSnapshotFlow.value = ClockTickSnapshot(startDt, startMs)
-                }
-                decisionStateFlow.value = decisionStateFlow.value.copy(
-                    activeStartPrompt = null,
-                    activeFocusBlockId = started.id,
-                    isFocusScreenVisible = true,
-                    activeEndPrompt = null,
-                    endPromptDeadlineEpochMillis = null
+            var sessionToPush: com.example.data.repository.GoalActivityFocusSessionResult? = null
+            try {
+                val session = repository.startGoalActivityFocusSessionDetailed(
+                    activity = activity,
+                    dateKey = dk,
+                    startMins24 = nowMins,
+                    nowEpochMillis = startMs
                 )
+                if (session == null) {
+                    showBanner("Couldn't start \"${activity.title}\". Please try again.")
+                    return@launch
+                }
+                val started = session.block
+                if (!hasExplicitTime) {
+                    clockSnapshotFlow.value = ClockTickSnapshot(
+                        dateTime = startDt,
+                        epochMillis = startMs,
+                        elapsedRealtimeMs = repository.currentFocusElapsedRealtimeMs()
+                    )
+                }
+                val currentDecision = decisionStateFlow.value
+                if (!currentDecision.isFocusScreenVisible || currentDecision.activeFocusBlockId != started.id) {
+                    awaitingFocusBlockId = started.id
+                    decisionStateFlow.value = currentDecision.copy(
+                        activeStartPrompt = null,
+                        activeFocusBlockId = started.id,
+                        isFocusScreenVisible = true,
+                        activeEndPrompt = null,
+                        endPromptDeadlineEpochMillis = null
+                    )
+                }
+                sessionToPush = session
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                showBanner("Couldn't start \"${activity.title}\". Please try again.")
+            } finally {
+                synchronized(focusLaunchGuardLock) {
+                    inFlightFocusLaunchIds.remove(activity.id)
+                    decisionStateFlow.value = decisionStateFlow.value.copy(
+                        inFlightFocusActivityIds = inFlightFocusLaunchIds.toSet()
+                    )
+                }
+            }
+
+            // Fire-and-forget Firestore sync after releasing the single-flight guard and opening Focus Mode.
+            val pendingSession = sessionToPush ?: return@launch
+            viewModelScope.launch {
+                try {
+                    repository.pushGoalFocusSessionToCloud(pendingSession)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // Local record stays intact and queued in sync_outbox for retry on reconnect/manual sync.
+                }
             }
         }
     }
