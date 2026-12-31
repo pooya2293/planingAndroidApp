@@ -37,12 +37,15 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -79,7 +82,8 @@ data class ActivityEndPromptState(
     val block: ScheduleBlock,
     val isContinueExpanded: Boolean = false,
     val pendingExtensionMins: Int? = null,
-    val remainingTimeoutSeconds: Int = 120
+    val remainingTimeoutSeconds: Int = 15,
+    val isPaused: Boolean = false
 )
 
 /**
@@ -563,9 +567,10 @@ fun ActivityStartDecisionOverlay(
 }
 
 /**
- * Silent Activity Ending Warning overlay triggered 60 seconds before scheduled end.
- * Features a 120-second deadline, Finish Now, Continue (+15m/+30m/+60m), and mandatory
- * extension confirmation before extending.
+ * Silent Activity Ending Warning overlay triggered 15 seconds before planned actual focus
+ * duration completes. Displays a prominent centered 15-to-0 countdown synchronized with
+ * [com.example.data.focus.FocusSessionEngine.computeMetrics], Finish Now, Continue
+ * (+15m/+30m/+60m), and mandatory extension confirmation before extending.
  */
 @Composable
 fun ActivityEndDecisionOverlay(
@@ -576,6 +581,15 @@ fun ActivityEndDecisionOverlay(
     onConfirmExtend: () -> Unit,
     onCancelExtend: () -> Unit
 ) {
+    val displaySeconds = state.remainingTimeoutSeconds.coerceAtLeast(0)
+    val countdownColor by androidx.compose.animation.animateColorAsState(
+        targetValue = when {
+            state.isPaused -> InkMuted
+            displaySeconds <= 5 -> MatteCoral
+            else -> InkNavy
+        },
+        label = "end_prompt_countdown_color"
+    )
     Dialog(
         onDismissRequest = {},
         properties = DialogProperties(
@@ -604,7 +618,7 @@ fun ActivityEndDecisionOverlay(
                     shape = CircleShape,
                     color = CardWhite,
                     border = BorderStroke(1.dp, SoftBorderBlue),
-                    shadowElevation = 5.dp
+                    shadowElevation = 4.dp
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -614,19 +628,18 @@ fun ActivityEndDecisionOverlay(
                         Icon(
                             imageVector = Icons.Rounded.Timer,
                             contentDescription = null,
-                            tint = InkNavy,
+                            tint = if (state.isPaused) InkMuted else InkNavy,
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
-                            text = "Ending Soon • Auto-finish in ${state.remainingTimeoutSeconds}s",
+                            text = if (state.isPaused) "Paused" else "Ending Soon",
                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                            color = InkNavy,
-                            modifier = Modifier.testTag("end_prompt_countdown_label")
+                            color = if (state.isPaused) InkMuted else InkNavy
                         )
                     }
                 }
 
-                Spacer(modifier = Modifier.height(18.dp))
+                Spacer(modifier = Modifier.height(16.dp))
 
                 Text(
                     text = state.block.label,
@@ -634,7 +647,7 @@ fun ActivityEndDecisionOverlay(
                     color = InkNavy,
                     textAlign = TextAlign.Center
                 )
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(8.dp))
                 Text(
                     text = "Your scheduled activity is about to end. Do you want to finish or continue?",
                     style = MaterialTheme.typography.bodyLarge,
@@ -642,7 +655,7 @@ fun ActivityEndDecisionOverlay(
                     textAlign = TextAlign.Center
                 )
 
-                Spacer(modifier = Modifier.height(26.dp))
+                Spacer(modifier = Modifier.height(22.dp))
 
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
@@ -654,25 +667,70 @@ fun ActivityEndDecisionOverlay(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(22.dp),
+                            .padding(horizontal = 22.dp, vertical = 26.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        Surface(
-                            modifier = Modifier.size(60.dp),
-                            shape = RoundedCornerShape(18.dp),
-                            color = state.block.fillColor.copy(alpha = 0.16f)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 8.dp),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                SketchBlockIconView(icon = state.block.icon, size = 28.dp, tint = InkNavy)
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = "${displaySeconds}s",
+                                    style = MaterialTheme.typography.displayLarge.copy(
+                                        fontSize = 84.sp,
+                                        lineHeight = 88.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontFeatureSettings = "tnum"
+                                    ),
+                                    color = countdownColor,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier
+                                        .testTag("end_prompt_countdown_label")
+                                        .semantics {
+                                            contentDescription = if (state.isPaused) {
+                                                "Countdown paused at $displaySeconds seconds remaining"
+                                            } else {
+                                                "$displaySeconds seconds remaining"
+                                            }
+                                        }
+                                )
+                                Text(
+                                    text = if (state.isPaused) "Timer paused" else "seconds remaining",
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        fontWeight = FontWeight.Medium
+                                    ),
+                                    color = InkMuted,
+                                    textAlign = TextAlign.Center
+                                )
                             }
                         }
 
-                        Text(
-                            text = "${state.block.start} - ${state.block.end}",
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = InkNavy
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Surface(
+                                modifier = Modifier.size(34.dp),
+                                shape = RoundedCornerShape(10.dp),
+                                color = state.block.fillColor.copy(alpha = 0.18f)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    SketchBlockIconView(icon = state.block.icon, size = 18.dp, tint = InkNavy)
+                                }
+                            }
+                            Text(
+                                text = "${state.block.start} - ${state.block.end}",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = InkNavy
+                            )
+                        }
 
                         val pendingExt = state.pendingExtensionMins
                         if (pendingExt != null) {

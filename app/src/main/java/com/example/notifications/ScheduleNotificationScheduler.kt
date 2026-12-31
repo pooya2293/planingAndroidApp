@@ -6,6 +6,9 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import com.example.data.focus.FocusSession
+import com.example.data.focus.FocusSessionEngine
+import com.example.data.focus.FocusSessionStatus
 import com.example.data.local.WellnessDao
 import com.example.data.local.WellnessDatabase
 import com.example.data.model.BlockExecutionStatus
@@ -15,9 +18,13 @@ import com.example.data.repository.NoOpFirestoreWellnessDataSource
 import com.example.data.repository.WellnessRepository
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
+import kotlinx.coroutines.flow.first
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 enum class AlarmSpecKind {
     START_PROMPT,
@@ -41,8 +48,9 @@ object ScheduleNotificationScheduler {
     private const val KEY_ACTIVE_KEYS = "active_alarm_keys"
     private const val KEY_LAST_ACTIVE_OWNER = "last_active_owner_key"
     private const val KEY_END_DEADLINE_PREFIX = "end_deadline|"
-    const val END_WARNING_LEAD_MS = 60_000L
-    const val END_AUTO_FINISH_TIMEOUT_MS = 120_000L
+    const val TOP_ALERT_LEAD_MS = 60_000L
+    const val END_WARNING_LEAD_MS = 15_000L
+    const val END_AUTO_FINISH_TIMEOUT_MS = 15_000L
 
     suspend fun resolveActiveOwnerKey(dao: WellnessDao): String? {
         val session = dao.getAuthSessionOnce()
@@ -86,17 +94,25 @@ object ScheduleNotificationScheduler {
 
     /**
      * Pure calculation of upcoming exact alarm triggers for scheduled start prompts and
-     * 60-second-before-end warnings across today and tomorrow.
+     * 15-second-before-end warnings across today and tomorrow.
+     *
+     * For blocks with an active [FocusSession], END_WARNING is dynamically derived from
+     * [FocusSessionEngine.computeMetrics] (Current Time + Remaining Focus Duration), and
+     * is suppressed while the session is PAUSED so paused time always extends the end time.
      */
     fun computeNextAlarmSpecs(
         nowMillis: Long,
         zoneId: ZoneId,
         todayKey: String,
         tomorrowKey: String,
-        blocksByDate: Map<String, List<ScheduleBlock>>
+        blocksByDate: Map<String, List<ScheduleBlock>>,
+        focusSessionsByBlockId: Map<String, FocusSession> = emptyMap(),
+        nowElapsedRealtimeMs: Long? = null,
+        currentBootCount: Int? = null
     ): List<ScheduledAlarmSpec> {
         val specs = mutableListOf<ScheduledAlarmSpec>()
         val targetDates = listOf(todayKey, tomorrowKey).distinct()
+        val timeFmt = DateTimeFormatter.ofPattern("HH:mm", Locale.US)
 
         for (dk in targetDates) {
             val localDate = runCatching { LocalDate.parse(dk) }.getOrNull() ?: continue
@@ -122,17 +138,41 @@ object ScheduleNotificationScheduler {
                 }
 
                 if (status == BlockExecutionStatus.IN_PROGRESS && !blk.isCompleted && !blk.isFocusPaused && !blk.endPromptSent) {
-                    val warningAt = endMillis - END_WARNING_LEAD_MS
-                    val triggerAt = maxOf(nowMillis, warningAt)
-                    specs += ScheduledAlarmSpec(
-                        kind = AlarmSpecKind.END_WARNING,
-                        blockId = blk.id,
-                        dateKey = dk,
-                        triggerAtEpochMillis = triggerAt,
-                        blockLabel = blk.label,
-                        startTime = blk.start,
-                        endTime = blk.end
-                    )
+                    val session = focusSessionsByBlockId[blk.id]
+                    if (session != null && session.status != FocusSessionStatus.NOT_STARTED) {
+                        if (session.isPaused || session.isTerminal) continue
+                        val metrics = FocusSessionEngine.computeMetrics(
+                            session = session,
+                            nowWallMs = nowMillis,
+                            nowElapsedRealtimeMs = nowElapsedRealtimeMs,
+                            currentBootCount = currentBootCount
+                        )
+                        val dynamicEndMs = metrics.displayEndWallMs ?: endMillis
+                        val warningAt = dynamicEndMs - END_WARNING_LEAD_MS
+                        val triggerAt = maxOf(nowMillis, warningAt)
+                        val dynamicEndLabel = Instant.ofEpochMilli(dynamicEndMs).atZone(zoneId).toLocalTime().format(timeFmt)
+                        specs += ScheduledAlarmSpec(
+                            kind = AlarmSpecKind.END_WARNING,
+                            blockId = blk.id,
+                            dateKey = dk,
+                            triggerAtEpochMillis = triggerAt,
+                            blockLabel = blk.label,
+                            startTime = blk.start,
+                            endTime = dynamicEndLabel
+                        )
+                    } else {
+                        val warningAt = endMillis - END_WARNING_LEAD_MS
+                        val triggerAt = maxOf(nowMillis, warningAt)
+                        specs += ScheduledAlarmSpec(
+                            kind = AlarmSpecKind.END_WARNING,
+                            blockId = blk.id,
+                            dateKey = dk,
+                            triggerAtEpochMillis = triggerAt,
+                            blockLabel = blk.label,
+                            startTime = blk.start,
+                            endTime = blk.end
+                        )
+                    }
                 }
             }
         }
@@ -197,6 +237,7 @@ object ScheduleNotificationScheduler {
         return result
     }
 
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     suspend fun syncFromDatabase(context: Context) {
         val appCtx = context.applicationContext
         val db = WellnessDatabase.getInstance(appCtx)
@@ -229,19 +270,33 @@ object ScheduleNotificationScheduler {
             database = db,
             focusClock = com.example.data.focus.SystemFocusTimeClock(appCtx)
         )
-        val nowMillis = System.currentTimeMillis()
+        val focusClock = com.example.data.focus.SystemFocusTimeClock(appCtx)
+        val nowMillis = focusClock.wallTimeMs()
+        val nowElapsedMs = focusClock.elapsedRealtimeMs()
+        val bootCount = focusClock.bootCount()
         val zoneId = ZoneId.systemDefault()
 
-        // 1. Reconcile any persisted active 120s end-prompt deadlines (survives app kill and device reboot)
+        // 1. Reconcile any persisted active 15s end-prompt deadlines (survives app kill and device reboot)
         val deadlines = getAllEndPromptDeadlines(appCtx)
         for ((pair, deadlineMillis) in deadlines) {
             val (dk, blockId) = pair
             val block = repo.getBlockOnce(blockId)
+            val session = repo.getFocusSessionForBlockOnce(blockId)
+            val sessionBlocksEarlyFinish = session != null &&
+                session.status != FocusSessionStatus.NOT_STARTED &&
+                (session.isPaused || (session.isRunning && FocusSessionEngine.computeMetrics(
+                    session = session,
+                    nowWallMs = nowMillis,
+                    nowElapsedRealtimeMs = nowElapsedMs,
+                    currentBootCount = bootCount
+                ).remainingFocusMs > END_WARNING_LEAD_MS))
+
             if (block == null ||
                 block.isCompleted ||
                 block.isFocusPaused ||
                 block.effectiveStatus != BlockExecutionStatus.IN_PROGRESS ||
-                !block.endPromptSent
+                !block.endPromptSent ||
+                sessionBlocksEarlyFinish
             ) {
                 cancelEndTimeoutAutoFinish(appCtx, dk, blockId, ownerKey = activeOwnerKey)
                 ScheduleNotificationChannels.cancelEndNotificationForBlock(appCtx, blockId)
@@ -251,6 +306,16 @@ object ScheduleNotificationScheduler {
                 ScheduleNotificationChannels.cancelEndNotificationForBlock(appCtx, blockId)
             } else {
                 scheduleEndTimeoutAutoFinish(appCtx, block.id, dk, deadlineMillis, ownerKey = activeOwnerKey)
+                val restoredRemainingMs = if (session != null && session.status != FocusSessionStatus.NOT_STARTED) {
+                    FocusSessionEngine.computeMetrics(
+                        session = session,
+                        nowWallMs = nowMillis,
+                        nowElapsedRealtimeMs = nowElapsedMs,
+                        currentBootCount = bootCount
+                    ).remainingFocusMs.coerceAtLeast(0L)
+                } else {
+                    (deadlineMillis - nowMillis).coerceAtLeast(0L)
+                }
                 if (!ScheduleNotificationChannels.isEndNotificationActive(appCtx, block.id)) {
                     ScheduleNotificationChannels.showActivityEndNotification(
                         context = appCtx,
@@ -260,7 +325,12 @@ object ScheduleNotificationScheduler {
                         endTime = block.end,
                         dateKey = dk,
                         allowFullScreenIntent = false,
-                        ownerKey = activeOwnerKey
+                        ownerKey = activeOwnerKey,
+                        remainingFocusMs = restoredRemainingMs,
+                        targetEndWallMs = deadlineMillis,
+                        isPaused = false,
+                        elapsedRealtimeMs = nowElapsedMs,
+                        nowWallMs = nowMillis
                     )
                 }
             }
@@ -270,6 +340,11 @@ object ScheduleNotificationScheduler {
         val todayKey = today.toString()
         val tomorrowKey = today.plusDays(1).toString()
         var blocksByDate = repo.getScheduleBlocksForDatesOnce(listOf(todayKey, tomorrowKey))
+
+        val focusSessionsByBlockId = LinkedHashMap<String, FocusSession>()
+        for (dk in listOf(todayKey, tomorrowKey).distinct()) {
+            focusSessionsByBlockId.putAll(repo.observeFocusSessionsForDate(dk).first())
+        }
 
         // 2. Fallback recovery if an active block already has endPromptSent=true without a stored deadline
         var mutatedFallback = false
@@ -282,14 +357,28 @@ object ScheduleNotificationScheduler {
                     blk.endPromptSent &&
                     getEndPromptDeadline(appCtx, dk, blk.id) == null
                 ) {
-                    val endMillis = blockMinsToEpochMillis(localDate, blk.endMins, zoneId)
-                    val fallbackDeadline = (endMillis - END_WARNING_LEAD_MS) + END_AUTO_FINISH_TIMEOUT_MS
+                    val session = focusSessionsByBlockId[blk.id]
+                    val dynamicEndMs = if (session != null && session.status != FocusSessionStatus.NOT_STARTED) {
+                        if (session.isPaused || session.isTerminal) continue
+                        val metrics = FocusSessionEngine.computeMetrics(
+                            session = session,
+                            nowWallMs = nowMillis,
+                            nowElapsedRealtimeMs = nowElapsedMs,
+                            currentBootCount = bootCount
+                        )
+                        if (metrics.remainingFocusMs > END_WARNING_LEAD_MS) continue
+                        metrics.displayEndWallMs ?: blockMinsToEpochMillis(localDate, blk.endMins, zoneId)
+                    } else {
+                        blockMinsToEpochMillis(localDate, blk.endMins, zoneId)
+                    }
+                    val fallbackDeadline = (dynamicEndMs - END_WARNING_LEAD_MS) + END_AUTO_FINISH_TIMEOUT_MS
                     if (nowMillis >= fallbackDeadline) {
                         repo.completeScheduleBlock(dk, blk.id)
                         ScheduleNotificationChannels.cancelEndNotificationForBlock(appCtx, blk.id)
                         mutatedFallback = true
                     } else {
                         scheduleEndTimeoutAutoFinish(appCtx, blk.id, dk, fallbackDeadline, ownerKey = activeOwnerKey)
+                        val restoredRemainingMs = (fallbackDeadline - nowMillis).coerceAtLeast(0L)
                         if (!ScheduleNotificationChannels.isEndNotificationActive(appCtx, blk.id)) {
                             ScheduleNotificationChannels.showActivityEndNotification(
                                 context = appCtx,
@@ -299,7 +388,12 @@ object ScheduleNotificationScheduler {
                                 endTime = blk.end,
                                 dateKey = dk,
                                 allowFullScreenIntent = false,
-                                ownerKey = activeOwnerKey
+                                ownerKey = activeOwnerKey,
+                                remainingFocusMs = restoredRemainingMs,
+                                targetEndWallMs = fallbackDeadline,
+                                isPaused = false,
+                                elapsedRealtimeMs = nowElapsedMs,
+                                nowWallMs = nowMillis
                             )
                         }
                     }
@@ -310,7 +404,17 @@ object ScheduleNotificationScheduler {
             blocksByDate = repo.getScheduleBlocksForDatesOnce(listOf(todayKey, tomorrowKey))
         }
 
-        syncForBlocks(appCtx, todayKey, tomorrowKey, blocksByDate, nowMillis, ownerKey = activeOwnerKey)
+        syncForBlocks(
+            context = appCtx,
+            todayKey = todayKey,
+            tomorrowKey = tomorrowKey,
+            blocksByDate = blocksByDate,
+            nowMillis = nowMillis,
+            ownerKey = activeOwnerKey,
+            focusSessionsByBlockId = focusSessionsByBlockId,
+            nowElapsedRealtimeMs = nowElapsedMs,
+            currentBootCount = bootCount
+        )
     }
 
     fun syncForBlocks(
@@ -319,7 +423,10 @@ object ScheduleNotificationScheduler {
         tomorrowKey: String,
         blocksByDate: Map<String, List<ScheduleBlock>>,
         nowMillis: Long = System.currentTimeMillis(),
-        ownerKey: String? = null
+        ownerKey: String? = null,
+        focusSessionsByBlockId: Map<String, FocusSession> = emptyMap(),
+        nowElapsedRealtimeMs: Long? = null,
+        currentBootCount: Int? = null
     ) {
         val appCtx = context.applicationContext
         ScheduleNotificationChannels.ensureChannels(appCtx)
@@ -330,7 +437,10 @@ object ScheduleNotificationScheduler {
             zoneId = ZoneId.systemDefault(),
             todayKey = todayKey,
             tomorrowKey = tomorrowKey,
-            blocksByDate = blocksByDate
+            blocksByDate = blocksByDate,
+            focusSessionsByBlockId = focusSessionsByBlockId,
+            nowElapsedRealtimeMs = nowElapsedRealtimeMs,
+            currentBootCount = currentBootCount
         )
 
         val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)

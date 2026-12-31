@@ -122,7 +122,11 @@ fun UpcomingActivitiesCard(
         overrideTitle: String?,
         overrideFillHex: Long?,
         overrideIcon: BlockIcon?
-    ) -> Unit = { _, _, _, _, _, _ -> }
+    ) -> Unit = { _, _, _, _, _, _ -> },
+    focusSessionsByBlockId: Map<String, com.example.data.focus.FocusSession> = emptyMap(),
+    nowEpochMillis: Long = System.currentTimeMillis(),
+    nowElapsedRealtimeMs: Long? = null,
+    currentBootCount: Int? = null
 ) {
     var showAllDialog by remember { mutableStateOf(false) }
     var showGoalBagDialog by remember { mutableStateOf(false) }
@@ -322,7 +326,11 @@ fun UpcomingActivitiesCard(
             onDeleteBlock = onDeleteScheduleBlock,
             onDismiss = { showAllDialog = false },
             onOpenGoalBag = { showGoalBagDialog = true },
-            goalNodes = goalNodes
+            goalNodes = goalNodes,
+            focusSessionsByBlockId = focusSessionsByBlockId,
+            nowEpochMillis = nowEpochMillis,
+            nowElapsedRealtimeMs = nowElapsedRealtimeMs,
+            currentBootCount = currentBootCount
         )
     }
 

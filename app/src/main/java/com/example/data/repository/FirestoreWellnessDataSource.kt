@@ -664,7 +664,7 @@ class FirestoreWellnessRepository(
                 "status" to normalizeGoalActivityStatus(a.status),
                 "fillHex" to normalizeFillHex(a.fillHex),
                 "iconKey" to a.iconKey.ifBlank { "book" }.take(120),
-                "defaultDurationMins" to a.defaultDurationMins.coerceIn(1, 360),
+                "defaultDurationMins" to a.defaultDurationMins.coerceIn(1, 1435),
                 "archived" to a.isArchived,
                 "sortOrder" to a.sortOrder.coerceIn(0, 10_000)
             )

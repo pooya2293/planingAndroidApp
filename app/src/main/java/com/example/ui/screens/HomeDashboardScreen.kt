@@ -139,8 +139,14 @@ fun HomeDashboardScreen(
     val pagerState = rememberPagerState(pageCount = { 2 })
     val coroutineScope = rememberCoroutineScope()
 
-    val selectedBlock = remember(uiState.selectedBlockId, uiState.amBlocks, uiState.pmBlocks) {
-        (uiState.amBlocks + uiState.pmBlocks).firstOrNull { it.id == uiState.selectedBlockId }
+    val selectedBlock = remember(
+        uiState.selectedBlockId,
+        uiState.amBlocks,
+        uiState.pmBlocks,
+        uiState.selectedDateSpilloverBlocks
+    ) {
+        (uiState.amBlocks + uiState.pmBlocks + uiState.selectedDateSpilloverBlocks)
+            .firstOrNull { it.id == uiState.selectedBlockId }
     }
 
     // Display the selected day in the Persian (Jalali) calendar inside the minimal top header
@@ -247,6 +253,13 @@ fun HomeDashboardScreen(
                 },
                 isCurrentDay = isViewingCurrentDay,
                 sleepIntervals = uiState.selectedDateSleepArcs,
+                focusSessionsByBlockId = uiState.selectedDateFocusSessions,
+                nowEpochMillis = uiState.nowEpochMillis,
+                nowElapsedRealtimeMs = uiState.nowElapsedRealtimeMs,
+                currentBootCount = uiState.currentBootCount,
+                displayDateKey = uiState.selectedDateKey,
+                spilloverBlocks = uiState.selectedDateSpilloverBlocks,
+                spilloverFocusSessions = uiState.selectedDateSpilloverSessions,
                 modifier = Modifier.fillMaxWidth()
             )
 
@@ -295,7 +308,11 @@ fun HomeDashboardScreen(
                         goalActivities = uiState.goalActivities,
                         onCreateGoalActivity = onCreateGoalActivity,
                         onUpdateGoalActivity = onUpdateGoalActivity,
-                        onScheduleGoalActivity = onScheduleGoalActivity
+                        onScheduleGoalActivity = onScheduleGoalActivity,
+                        focusSessionsByBlockId = uiState.selectedDateFocusSessions,
+                        nowEpochMillis = uiState.nowEpochMillis,
+                        nowElapsedRealtimeMs = uiState.nowElapsedRealtimeMs,
+                        currentBootCount = uiState.currentBootCount
                     )
                     else -> GoalsCard(
                         goals = uiState.goals,

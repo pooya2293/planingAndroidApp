@@ -652,7 +652,7 @@ class WellnessRepository(
                 status = GoalActivityStatus.ACTIVE.name,
                 fillHex = fillHex,
                 iconKey = icon.key,
-                defaultDurationMins = (endM - startM).coerceIn(1, 360),
+                defaultDurationMins = (endM - startM).coerceIn(1, 1435),
                 isArchived = false,
                 sortOrder = goalDao.countAllGoalActivities(ownerKey),
                 ownerKey = ownerKey
@@ -781,7 +781,7 @@ class WellnessRepository(
                     status = if (activity.isCompleted) GoalActivityStatus.COMPLETED.name else GoalActivityStatus.ACTIVE.name,
                     fillHex = fillHex,
                     iconKey = icon.key,
-                    defaultDurationMins = (endM - startM).coerceIn(1, 360),
+                    defaultDurationMins = (endM - startM).coerceIn(1, 1435),
                     isArchived = false,
                     sortOrder = goalDao.countAllGoalActivities(ownerKey),
                     ownerKey = ownerKey
@@ -1315,6 +1315,22 @@ class WellnessRepository(
             }
         }
 
+    @kotlinx.coroutines.ExperimentalCoroutinesApi
+    fun observeFocusSessionsForDate(dateKey: String): Flow<Map<String, FocusSession>> =
+        focusSessionDao.observeSessionsForDate(ownerKey, dateKey).flatMapLatest { sessions ->
+            if (sessions.isEmpty()) {
+                flowOf(emptyMap())
+            } else {
+                val sessionIds = sessions.map { it.sessionId }
+                focusSessionDao.observeIntervalsForSessions(ownerKey, sessionIds).map { allIntervals ->
+                    val bySessionId = allIntervals.groupBy { it.sessionId }
+                    sessions.associate { entity ->
+                        entity.blockId to entity.toDomain(bySessionId[entity.sessionId].orEmpty())
+                    }
+                }
+            }
+        }
+
     suspend fun getFocusSessionForBlockOnce(blockId: String): FocusSession? {
         val entity = focusSessionDao.getSessionForBlockOnce(ownerKey, blockId) ?: return null
         val intervals = focusSessionDao.getIntervalsForSessionOnce(ownerKey, entity.sessionId)
@@ -1348,6 +1364,31 @@ class WellnessRepository(
     private fun computePlannedDurationMs(entity: ScheduleBlockEntity): Long {
         val (startMs, endMs) = computePlannedBoundsEpochMillis(entity)
         return (endMs - startMs).coerceAtLeast(0L)
+    }
+
+    private suspend fun computeLinkedPlannedDurationMs(entity: ScheduleBlockEntity): Long {
+        if (!entity.isManualFocus) {
+            val saId = entity.scheduledActivityId
+            if (!saId.isNullOrBlank()) {
+                val sa = goalDao.getScheduledActivityById(saId, ownerKey)
+                if (sa != null) {
+                    val spanMins = toMins24(sa.endTime) - toMins24(sa.startTime)
+                    if (spanMins > 0) return spanMins * 60_000L
+                }
+            }
+            val baseId = ScheduleDecisionEngine.baseIdOf(entity.id)
+            val siblings = dao.getBlocksForDateOnce(ownerKey, entity.dateKey).filter {
+                !it.isManualFocus && (
+                    (!saId.isNullOrBlank() && it.scheduledActivityId == saId) ||
+                        ScheduleDecisionEngine.baseIdOf(it.id) == baseId
+                    )
+            }
+            if (siblings.size > 1) {
+                val totalMins = siblings.sumOf { (toMins24(it.endTime) - toMins24(it.startTime)).coerceAtLeast(0) }
+                if (totalMins > 0) return totalMins * 60_000L
+            }
+        }
+        return computePlannedDurationMs(entity)
     }
 
     private fun computeInitialFocusMs(entity: ScheduleBlockEntity, nowWallMs: Long, plannedDurationMs: Long): Long {
@@ -1392,7 +1433,8 @@ class WellnessRepository(
         nowWallMs: Long,
         nowElapsedMs: Long,
         bootCount: Int?,
-        resetIfCompleted: Boolean = false
+        resetIfCompleted: Boolean = false,
+        plannedDurationMsOverride: Long? = null
     ): FocusSessionEntity {
         val existing = focusSessionDao.getSessionForBlockOnce(ownerKey, entity.id)
         if (existing != null) {
@@ -1404,7 +1446,7 @@ class WellnessRepository(
                 return existing
             }
         }
-        val plannedMs = computePlannedDurationMs(entity)
+        val plannedMs = plannedDurationMsOverride?.coerceAtLeast(0L) ?: computePlannedDurationMs(entity)
         val initialMs = computeInitialFocusMs(entity, nowWallMs, plannedMs)
         val sessionId = existing?.sessionId ?: FocusSessionEngine.sessionIdForBlock(entity.id)
         if (resetIfCompleted && existing != null) {
@@ -1454,7 +1496,7 @@ class WellnessRepository(
         nowElapsedMs: Long,
         bootCount: Int?
     ): FocusSessionEntity {
-        val plannedMs = computePlannedDurationMs(entity)
+        val plannedMs = computeLinkedPlannedDurationMs(entity)
         val sessionId = FocusSessionEngine.sessionIdForBlock(entity.id)
         val firstStart = entity.focusStartedAtMillis ?: nowWallMs
         val isPaused = entity.isFocusPaused
@@ -1547,7 +1589,14 @@ class WellnessRepository(
                 endPromptSent = false
             )
             dao.insertScheduleBlocks(listOf(next))
-            createOrKeepFocusSessionInternal(next, nowEpochMillis, nowElapsedRealtimeMs, bootCount)
+            val fullPlannedMs = computeLinkedPlannedDurationMs(next)
+            createOrKeepFocusSessionInternal(
+                entity = next,
+                nowWallMs = nowEpochMillis,
+                nowElapsedMs = nowElapsedRealtimeMs,
+                bootCount = bootCount,
+                plannedDurationMsOverride = fullPlannedMs
+            )
             syncManager.enqueuePendingChanges(
                 PendingSyncEntityType.SCHEDULE_BLOCK,
                 listOf(next.id),
@@ -1580,7 +1629,7 @@ class WellnessRepository(
     ): ScheduleBlock? = focusSessionMutex.withLock {
         val trimmed = title.trim()
         if (trimmed.isEmpty()) return@withLock null
-        val safeDur = durationMins.coerceIn(1, 240)
+        val safeDur = durationMins.coerceIn(1, 1435)
         val safeStart = startMins24.coerceIn(0, 1439)
         val safeEnd = (safeStart + safeDur).coerceAtMost(1440)
         if (safeEnd <= safeStart) return@withLock null
@@ -1610,7 +1659,13 @@ class WellnessRepository(
             )
             val createdEntity = created.toEntity(dateKey, sortOrder)
             dao.insertScheduleBlocks(listOf(createdEntity))
-            createOrKeepFocusSessionInternal(createdEntity, nowEpochMillis, nowElapsedRealtimeMs, bootCount)
+            createOrKeepFocusSessionInternal(
+                entity = createdEntity,
+                nowWallMs = nowEpochMillis,
+                nowElapsedMs = nowElapsedRealtimeMs,
+                bootCount = bootCount,
+                plannedDurationMsOverride = safeDur * 60_000L
+            )
             syncManager.enqueuePendingChanges(
                 PendingSyncEntityType.SCHEDULE_BLOCK,
                 listOf(createdEntity.id),
@@ -1736,7 +1791,8 @@ class WellnessRepository(
                 nextEntity = entity.copy(
                     isFocusPaused = true,
                     focusElapsedMs = nextAccumulatedFocusMs,
-                    focusStartedAtMillis = null
+                    focusStartedAtMillis = null,
+                    endPromptSent = false
                 )
             }
             dao.insertScheduleBlocks(listOf(nextEntity))
@@ -2348,7 +2404,7 @@ class WellnessRepository(
             status = status.name,
             fillHex = fillHex,
             iconKey = icon.key,
-            defaultDurationMins = defaultDurationMins.coerceIn(1, 360),
+            defaultDurationMins = defaultDurationMins.coerceIn(1, 1435),
             isArchived = false,
             sortOrder = sortOrder,
             ownerKey = ownerKey
@@ -2378,7 +2434,7 @@ class WellnessRepository(
             status = status.name,
             fillHex = fillHex,
             iconKey = icon.key,
-            defaultDurationMins = defaultDurationMins.coerceIn(1, 360)
+            defaultDurationMins = defaultDurationMins.coerceIn(1, 1435)
         )
         goalDao.upsertGoalActivity(updated)
         val domainUpdated = updated.toDomain()
@@ -2512,7 +2568,7 @@ class WellnessRepository(
         nowEpochMillis: Long
     ): GoalActivityFocusSessionResult? {
         val safeStart = startMins24.coerceIn(0, 1439)
-        val safeDur = activity.defaultDurationMins.coerceIn(1, 240)
+        val safeDur = activity.defaultDurationMins.coerceIn(1, 1435)
         val safeEnd = (safeStart + safeDur).coerceAtMost(1440)
         if (safeEnd <= safeStart) return null
         var sessionResult: GoalActivityFocusSessionResult? = null
@@ -2526,6 +2582,7 @@ class WellnessRepository(
             overrideIcon = activity.icon,
             newGoalActivityEntity = null,
             startFocusNowEpochMillis = nowEpochMillis,
+            plannedDurationMsOverride = safeDur * 60_000L,
             awaitRemoteSync = false,
             onSessionPrepared = { sessionResult = it }
         )
@@ -2575,6 +2632,7 @@ class WellnessRepository(
         overrideIcon: BlockIcon? = null,
         newGoalActivityEntity: GoalActivityEntity? = null,
         startFocusNowEpochMillis: Long? = null,
+        plannedDurationMsOverride: Long? = null,
         awaitRemoteSync: Boolean = true,
         onSessionPrepared: ((GoalActivityFocusSessionResult) -> Unit)? = null
     ): ScheduledActivity? {
@@ -2701,12 +2759,16 @@ class WellnessRepository(
                             )
                         }
                         dao.insertScheduleBlocks(started)
+                        val fullPlannedMs = plannedDurationMsOverride ?: (toMins24(resolvedSa.endTime) - toMins24(resolvedSa.startTime))
+                            .takeIf { it > 0 }
+                            ?.let { it * 60_000L }
                         createOrKeepFocusSessionInternal(
                             entity = started.first(),
                             nowWallMs = startFocusNowEpochMillis,
                             nowElapsedMs = focusClock.elapsedRealtimeMs(),
                             bootCount = focusClock.bootCount(),
-                            resetIfCompleted = true
+                            resetIfCompleted = true,
+                            plannedDurationMsOverride = fullPlannedMs
                         )
                         syncManager.enqueuePendingChanges(
                             PendingSyncEntityType.SCHEDULE_BLOCK,
@@ -2786,7 +2848,8 @@ class WellnessRepository(
                         entity = blockEntities.first(),
                         nowWallMs = startFocusNowEpochMillis,
                         nowElapsedMs = focusClock.elapsedRealtimeMs(),
-                        bootCount = focusClock.bootCount()
+                        bootCount = focusClock.bootCount(),
+                        plannedDurationMsOverride = plannedDurationMsOverride ?: ((endM - startM).coerceAtLeast(1) * 60_000L)
                     )
                 }
                 dao.upsertUpcomingActivity(actEntity)

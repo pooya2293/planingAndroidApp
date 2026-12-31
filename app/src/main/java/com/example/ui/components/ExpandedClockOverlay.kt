@@ -81,7 +81,15 @@ fun ExpandedClockOverlay(
     onUndoScheduleAction: () -> Unit = {},
     nowSeconds: Int = 0,
     isCurrentDay: Boolean = true,
-    sleepIntervals: List<com.example.data.sleep.SleepClockArc> = emptyList()
+    sleepIntervals: List<com.example.data.sleep.SleepClockArc> = emptyList(),
+    focusSessionsByBlockId: Map<String, com.example.data.focus.FocusSession> = emptyMap(),
+    nowEpochMillis: Long = System.currentTimeMillis(),
+    nowElapsedRealtimeMs: Long? = null,
+    currentBootCount: Int? = null,
+    zoneId: java.time.ZoneId = java.time.ZoneId.systemDefault(),
+    displayDateKey: String? = null,
+    spilloverBlocks: List<ScheduleBlock> = emptyList(),
+    spilloverFocusSessions: Map<String, com.example.data.focus.FocusSession> = emptyMap()
 ) {
     val displayConfig = buildClockDisplayConfig(
         facePeriod = expandedPeriod,
@@ -95,8 +103,19 @@ fun ExpandedClockOverlay(
         nowMinutes = nowMinutes,
         nowSeconds = nowSeconds,
         isCurrentDay = isCurrentDay,
-        sleepIntervals = sleepIntervals
+        sleepIntervals = sleepIntervals,
+        focusSessionsByBlockId = focusSessionsByBlockId,
+        nowEpochMillis = nowEpochMillis,
+        nowElapsedRealtimeMs = nowElapsedRealtimeMs,
+        currentBootCount = currentBootCount,
+        zoneId = zoneId,
+        displayDateKey = displayDateKey,
+        spilloverBlocks = spilloverBlocks,
+        spilloverFocusSessions = spilloverFocusSessions
     )
+    val selectedWedge = selectedBlock?.let { blk ->
+        displayConfig.wedges.firstOrNull { it.block.id == blk.id }
+    }
     val allWeather = amWeather + pmWeather
     val displayedWeather = displayConfig.weatherSlots
     Dialog(
@@ -233,7 +252,8 @@ fun ExpandedClockOverlay(
                         bedtimeMins = bedtimeMins,
                         onAdjustDuration = onAdjustDuration,
                         onResetPreview = onResetPreview,
-                        onDoneEditing = onDoneEditing
+                        onDoneEditing = onDoneEditing,
+                        selectedWedge = selectedWedge
                     )
 
                     if (sleepIntervals.isNotEmpty() && selectedBlock == null) {

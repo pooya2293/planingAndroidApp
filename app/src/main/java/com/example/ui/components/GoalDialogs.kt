@@ -517,6 +517,7 @@ fun GoalActivityEditorDialog(
     var durationMins by remember(initialActivity?.id) {
         mutableIntStateOf(initialActivity?.defaultDurationMins ?: 20)
     }
+    var showDurationPicker by remember(initialActivity?.id) { mutableStateOf(false) }
     val presetDurations = remember { listOf(10, 15, 20, 30, 45, 60) }
 
     Dialog(
@@ -686,13 +687,26 @@ fun GoalActivityEditorDialog(
                         }
                     }
 
-                    // Default duration chips
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = "Suggested Duration (${formatDurationShort(durationMins)})",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = InkNavy.copy(alpha = 0.78f)
-                        )
+                    // Default duration selector (clickable wheel picker + quick presets)
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Suggested Duration",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = InkNavy.copy(alpha = 0.78f)
+                            )
+                            ClickableDurationChip(
+                                durationMins = durationMins,
+                                accentColor = Color(selectedColor),
+                                labelPrefix = "",
+                                testTag = "goal_activity_duration_button",
+                                onClick = { showDurationPicker = true }
+                            )
+                        }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -824,6 +838,20 @@ fun GoalActivityEditorDialog(
                 }
             }
         }
+    }
+
+    if (showDurationPicker) {
+        DurationWheelPickerDialog(
+            initialDurationMins = durationMins,
+            accentColor = Color(selectedColor),
+            minDurationMins = 5,
+            maxDurationMins = MAX_WHEEL_DURATION_MINS,
+            onConfirm = { chosenMins ->
+                durationMins = chosenMins
+                showDurationPicker = false
+            },
+            onDismiss = { showDurationPicker = false }
+        )
     }
 }
 

@@ -143,8 +143,12 @@ data class WellnessUiState(
     val selectedDateSleepArcs: List<com.example.data.sleep.SleepClockArc> = emptyList(),
     val inFlightFocusActivityIds: Set<String> = emptySet(),
     val activeFocusSession: com.example.data.focus.FocusSession? = null,
+    val selectedDateFocusSessions: Map<String, com.example.data.focus.FocusSession> = emptyMap(),
+    val selectedDateSpilloverBlocks: List<ScheduleBlock> = emptyList(),
+    val selectedDateSpilloverSessions: Map<String, com.example.data.focus.FocusSession> = emptyMap(),
     val nowElapsedRealtimeMs: Long = 0L,
-    val currentBootCount: Int? = null
+    val currentBootCount: Int? = null,
+    val activeFocusEndTopAlert: com.example.ui.components.FocusEndTopAlertState? = null
 )
 
 sealed interface ActivityEditorMode {
@@ -176,7 +180,10 @@ class WellnessViewModel(
         val blocks: List<ScheduleBlock>,
         val activities: List<UpcomingActivity>,
         val quickLogs: List<QuickLogKind>,
-        val extraHabits: Map<QuickLogKind, Int>
+        val extraHabits: Map<QuickLogKind, Int>,
+        val focusSessionsByBlockId: Map<String, com.example.data.focus.FocusSession> = emptyMap(),
+        val prevDateBlocks: List<ScheduleBlock> = emptyList(),
+        val prevDateFocusSessionsByBlockId: Map<String, com.example.data.focus.FocusSession> = emptyMap()
     )
 
     private data class ClockInteractionState(
@@ -223,7 +230,8 @@ class WellnessViewModel(
         val activeAmbientSound: AmbientSoundKind? = null,
         val activeEndPrompt: ActivityEndPromptState? = null,
         val endPromptDeadlineEpochMillis: Long? = null,
-        val inFlightFocusActivityIds: Set<String> = emptySet()
+        val inFlightFocusActivityIds: Set<String> = emptySet(),
+        val dismissedEndTopAlertKeys: Set<String> = emptySet()
     )
 
     private val focusLaunchGuardLock = Any()
@@ -276,24 +284,42 @@ class WellnessViewModel(
     private val triggeredStartIds = mutableSetOf<String>()
     private val triggeredEndIds = mutableSetOf<String>()
     private var latestTodayBlocks: List<ScheduleBlock> = emptyList()
+    @Volatile private var latestActiveFocusSession: com.example.data.focus.FocusSession? = null
 
     private val dateFormatter = DateTimeFormatter.ofPattern("EEE, dd MMM yyyy", Locale.ENGLISH)
 
     private val selectedDateDataFlow: Flow<SelectedDateData> = selectedDateFlow.flatMapLatest { dateKey ->
+        val prevDateKey = runCatching { LocalDate.parse(dateKey).minusDays(1).toString() }.getOrNull()
+        val prevDayFlow: Flow<Pair<List<ScheduleBlock>, Map<String, com.example.data.focus.FocusSession>>> =
+            if (prevDateKey != null) {
+                combine(
+                    repository.scheduleBlocksForDateFlow(prevDateKey),
+                    repository.observeFocusSessionsForDate(prevDateKey)
+                ) { prevBlocks, prevSessions -> prevBlocks to prevSessions }
+            } else {
+                flowOf(emptyList<ScheduleBlock>() to emptyMap())
+            }
         combine(
-            repository.metricsForDateFlow(dateKey),
-            repository.scheduleBlocksForDateFlow(dateKey),
-            repository.upcomingActivitiesForDateFlow(dateKey),
+            combine(
+                repository.metricsForDateFlow(dateKey),
+                repository.scheduleBlocksForDateFlow(dateKey),
+                repository.upcomingActivitiesForDateFlow(dateKey)
+            ) { metrics, blocks, activities -> Triple(metrics, blocks, activities) },
             repository.quickLogIdsForDateFlow(dateKey),
-            repository.extraHabitCountsForDateFlow(dateKey)
-        ) { metrics, blocks, activities, quickLogs, extraHabits ->
+            repository.extraHabitCountsForDateFlow(dateKey),
+            repository.observeFocusSessionsForDate(dateKey),
+            prevDayFlow
+        ) { (metrics, blocks, activities), quickLogs, extraHabits, focusSessions, (prevBlocks, prevSessions) ->
             SelectedDateData(
                 dateKey = dateKey,
                 metrics = metrics,
                 blocks = blocks,
                 activities = activities,
                 quickLogs = quickLogs,
-                extraHabits = extraHabits
+                extraHabits = extraHabits,
+                focusSessionsByBlockId = focusSessions,
+                prevDateBlocks = prevBlocks,
+                prevDateFocusSessionsByBlockId = prevSessions
             )
         }
     }
@@ -318,6 +344,8 @@ class WellnessViewModel(
     private val activeFocusSessionFlow: Flow<com.example.data.focus.FocusSession?> =
         activeFocusBlockIdFlow.flatMapLatest { blockId ->
             if (blockId == null) flowOf(null) else repository.observeFocusSessionForBlock(blockId)
+        }.onEach { session ->
+            latestActiveFocusSession = session
         }
 
     private val liveBundleFlow: Flow<LiveStreakAndScheduleBundle> = combine(
@@ -503,6 +531,17 @@ class WellnessViewModel(
             bundle.todayBlocks.firstOrNull { it.id == id }
         } ?: bundle.todayBlocks.firstOrNull { it.effectiveStatus == BlockExecutionStatus.IN_PROGRESS }
 
+        val currentBoot = repository.currentFocusBootCount()
+        val spillover = com.example.ui.components.resolveCrossMidnightSpillover(
+            displayDateKey = dateData.dateKey,
+            prevDateBlocks = dateData.prevDateBlocks,
+            prevDateSessions = dateData.prevDateFocusSessionsByBlockId,
+            nowEpochMillis = nowEpoch,
+            nowElapsedRealtimeMs = core.tick.elapsedRealtimeMs,
+            currentBootCount = currentBoot,
+            zoneId = java.time.ZoneId.systemDefault()
+        )
+
         WellnessUiState(
             currentTab = inter.tab,
             isDailyPlannerOpen = inter.isDailyPlannerOpen,
@@ -574,8 +613,20 @@ class WellnessViewModel(
             ),
             inFlightFocusActivityIds = decision.inFlightFocusActivityIds,
             activeFocusSession = bundle.activeFocusSession?.takeIf { it.blockId == focusBlock?.id },
+            selectedDateFocusSessions = dateData.focusSessionsByBlockId,
+            selectedDateSpilloverBlocks = spillover.first,
+            selectedDateSpilloverSessions = spillover.second,
             nowElapsedRealtimeMs = core.tick.elapsedRealtimeMs,
-            currentBootCount = repository.currentFocusBootCount()
+            currentBootCount = currentBoot,
+            activeFocusEndTopAlert = computeFocusEndTopAlert(
+                todayKey = curTodayKey,
+                focusBlock = focusBlock,
+                focusSession = bundle.activeFocusSession?.takeIf { it.blockId == focusBlock?.id },
+                nowEpochMillis = nowEpoch,
+                nowElapsedRealtimeMs = core.tick.elapsedRealtimeMs,
+                currentBootCount = currentBoot,
+                dismissedKeys = decision.dismissedEndTopAlertKeys
+            )
         )
     }.stateIn(
         scope = viewModelScope,
@@ -723,6 +774,9 @@ class WellnessViewModel(
             }
             triggeredStartIds.clear()
             triggeredEndIds.clear()
+            decisionStateFlow.value = decisionStateFlow.value.copy(
+                dismissedEndTopAlertKeys = emptySet()
+            )
             lastObservedDefaultPmMode = currentDefaultPm
             interactionFlow.value = interactionFlow.value.copy(
                 isPmSide = null,
@@ -1778,7 +1832,7 @@ class WellnessViewModel(
             if (match == null ||
                 match.effectiveStatus != BlockExecutionStatus.IN_PROGRESS ||
                 match.isCompleted ||
-                !match.endPromptSent
+                (!match.endPromptSent && !match.isFocusPaused && !endPrompt.isPaused)
             ) {
                 triggeredEndIds.remove(endPrompt.block.id)
                 next = next.copy(
@@ -1786,13 +1840,19 @@ class WellnessViewModel(
                     endPromptDeadlineEpochMillis = null
                 )
             } else if (match != endPrompt.block) {
-                next = next.copy(activeEndPrompt = endPrompt.copy(block = match))
+                next = next.copy(
+                    activeEndPrompt = endPrompt.copy(
+                        block = match,
+                        isPaused = endPrompt.isPaused || match.isFocusPaused
+                    )
+                )
             }
         } else {
             val nowMs = clockSnapshotFlow.value.epochMillis
             val dk = todayDateFlow.value.toString()
             val activePromptBlock = blocks.firstOrNull { blk ->
                 !blk.isCompleted &&
+                    !blk.isFocusPaused &&
                     blk.effectiveStatus == BlockExecutionStatus.IN_PROGRESS &&
                     blk.endPromptSent &&
                     (promptBridge.getActiveEndPromptDeadline(dk, blk.id)?.let { it > nowMs } == true)
@@ -1800,13 +1860,15 @@ class WellnessViewModel(
             if (activePromptBlock != null) {
                 val persistedDeadline = promptBridge.getActiveEndPromptDeadline(dk, activePromptBlock.id)
                 if (persistedDeadline != null && persistedDeadline > nowMs) {
-                    val remSec = ((persistedDeadline - nowMs + 999L) / 1000L).toInt().coerceAtLeast(1)
+                    val remSec = ((persistedDeadline - nowMs + 999L) / 1000L).toInt()
+                        .coerceIn(1, (ScheduleNotificationScheduler.END_AUTO_FINISH_TIMEOUT_MS / 1000L).toInt())
                     triggeredEndIds += activePromptBlock.id
                     next = next.copy(
                         activeEndPrompt = ActivityEndPromptState(
                             dateKey = dk,
                             block = activePromptBlock,
-                            remainingTimeoutSeconds = remSec
+                            remainingTimeoutSeconds = remSec,
+                            isPaused = false
                         ),
                         endPromptDeadlineEpochMillis = persistedDeadline
                     )
@@ -1829,9 +1891,10 @@ class WellnessViewModel(
 
     internal suspend fun evaluateSchedulingForTest(
         now: LocalDateTime,
-        epochMillis: Long
+        epochMillis: Long,
+        elapsedRealtimeMs: Long = 0L
     ) {
-        clockSnapshotFlow.value = ClockTickSnapshot(now, epochMillis)
+        clockSnapshotFlow.value = ClockTickSnapshot(now, epochMillis, elapsedRealtimeMs)
         syncDateAndModeTransitions(now)
         val todayKey = todayDateFlow.value.toString()
         repository.ensureSeeded(todayKey)
@@ -1875,43 +1938,147 @@ class WellnessViewModel(
             }
         }
 
-        // 2. Active End Prompt 120-second deadline check (skip auto-finish if active block was paused!)
+        // 2. Active End Prompt 15-second countdown (authoritatively driven by FocusSessionEngine when present)
         val curDec = decisionStateFlow.value
         val activeEnd = curDec.activeEndPrompt
         val deadline = curDec.endPromptDeadlineEpochMillis
-        if (activeEnd != null && deadline != null) {
+        val nowElapsedMs = clockSnapshotFlow.value.elapsedRealtimeMs
+        val bootCount = repository.currentFocusBootCount()
+        val maxWarningSeconds = (ScheduleNotificationScheduler.END_WARNING_LEAD_MS / 1000L).toInt()
+        if (activeEnd != null) {
             val matchingBlock = blocks.firstOrNull { it.id == activeEnd.block.id }
-            if (matchingBlock?.isFocusPaused == true) {
+            val session = repository.getFocusSessionForBlockOnce(activeEnd.block.id)
+            if (matchingBlock == null ||
+                matchingBlock.isCompleted ||
+                matchingBlock.effectiveStatus != BlockExecutionStatus.IN_PROGRESS ||
+                session?.isTerminal == true
+            ) {
                 promptBridge.onEndPromptResolved(activeEnd.dateKey, activeEnd.block.id)
+                triggeredEndIds.remove(activeEnd.block.id)
                 decisionStateFlow.value = decisionStateFlow.value.copy(
                     activeEndPrompt = null,
                     endPromptDeadlineEpochMillis = null
                 )
-            } else {
-                val remainingSec = ((deadline - epochMillis + 999L) / 1000L).toInt().coerceAtLeast(0)
-                if (remainingSec <= 0) {
+            } else if (session != null && session.status != com.example.data.focus.FocusSessionStatus.NOT_STARTED) {
+                val metrics = com.example.data.focus.FocusSessionEngine.computeMetrics(
+                    session = session,
+                    nowWallMs = epochMillis,
+                    nowElapsedRealtimeMs = nowElapsedMs,
+                    currentBootCount = bootCount
+                )
+                val remainingMs = metrics.remainingFocusMs.coerceAtLeast(0L)
+                val remainingSec = ((remainingMs + 999L) / 1000L).toInt().coerceIn(0, maxWarningSeconds)
+                val isSessionPaused = session.isPaused || matchingBlock.isFocusPaused
+                if (isSessionPaused) {
+                    if (deadline != null) {
+                        promptBridge.onEndAutoFinishPaused(activeEnd.dateKey, activeEnd.block.id)
+                    }
+                    promptBridge.onEndNotificationCountdownUpdated(
+                        dateKey = activeEnd.dateKey,
+                        block = matchingBlock,
+                        remainingFocusMs = remainingMs,
+                        targetEndWallMs = null,
+                        isPaused = true,
+                        endTimeLabel = matchingBlock.end
+                    )
+                    if (!activeEnd.isPaused || activeEnd.remainingTimeoutSeconds != remainingSec || deadline != null) {
+                        decisionStateFlow.value = decisionStateFlow.value.copy(
+                            activeEndPrompt = activeEnd.copy(
+                                block = matchingBlock,
+                                remainingTimeoutSeconds = remainingSec,
+                                isPaused = true
+                            ),
+                            endPromptDeadlineEpochMillis = null
+                        )
+                    }
+                    return
+                } else if (remainingMs > ScheduleNotificationScheduler.END_WARNING_LEAD_MS) {
+                    // Remaining focus time is above 15s (e.g., extended or clock adjusted) -> hide prompt cleanly
+                    promptBridge.onEndPromptResolved(activeEnd.dateKey, activeEnd.block.id)
+                    triggeredEndIds.remove(activeEnd.block.id)
+                    decisionStateFlow.value = decisionStateFlow.value.copy(
+                        activeEndPrompt = null,
+                        endPromptDeadlineEpochMillis = null
+                    )
+                } else if (remainingMs <= 0L) {
                     finishFromEndPromptInternal()
                     return
-                } else if (remainingSec != activeEnd.remainingTimeoutSeconds) {
-                    decisionStateFlow.value = decisionStateFlow.value.copy(
-                        activeEndPrompt = activeEnd.copy(remainingTimeoutSeconds = remainingSec)
+                } else {
+                    val syncedDeadline = metrics.displayEndWallMs ?: (epochMillis + remainingMs)
+                    val wasPaused = activeEnd.isPaused || deadline == null
+                    if (wasPaused) {
+                        triggeredEndIds += activeEnd.block.id
+                        repository.markEndPromptSent(activeEnd.block.id)
+                        promptBridge.onEndWarningTriggered(
+                            dateKey = activeEnd.dateKey,
+                            block = matchingBlock.copy(endPromptSent = true),
+                            deadlineEpochMillis = syncedDeadline,
+                            remainingFocusMs = remainingMs,
+                            targetEndWallMs = syncedDeadline,
+                            isPaused = false
+                        )
+                    }
+                    if (remainingSec != activeEnd.remainingTimeoutSeconds ||
+                        activeEnd.isPaused ||
+                        deadline != syncedDeadline ||
+                        matchingBlock != activeEnd.block
+                    ) {
+                        decisionStateFlow.value = decisionStateFlow.value.copy(
+                            activeEndPrompt = activeEnd.copy(
+                                block = matchingBlock.copy(endPromptSent = true),
+                                remainingTimeoutSeconds = remainingSec,
+                                isPaused = false
+                            ),
+                            endPromptDeadlineEpochMillis = syncedDeadline
+                        )
+                    }
+                }
+            } else if (deadline != null) {
+                if (matchingBlock.isFocusPaused) {
+                    promptBridge.onEndAutoFinishPaused(activeEnd.dateKey, activeEnd.block.id)
+                    promptBridge.onEndNotificationCountdownUpdated(
+                        dateKey = activeEnd.dateKey,
+                        block = matchingBlock,
+                        remainingFocusMs = (activeEnd.remainingTimeoutSeconds * 1000L).coerceAtLeast(0L),
+                        targetEndWallMs = null,
+                        isPaused = true,
+                        endTimeLabel = matchingBlock.end
                     )
+                    if (!activeEnd.isPaused) {
+                        decisionStateFlow.value = decisionStateFlow.value.copy(
+                            activeEndPrompt = activeEnd.copy(block = matchingBlock, isPaused = true),
+                            endPromptDeadlineEpochMillis = null
+                        )
+                    }
+                    return
+                } else {
+                    val remainingSec = ((deadline - epochMillis + 999L) / 1000L).toInt().coerceAtLeast(0)
+                    if (remainingSec <= 0) {
+                        finishFromEndPromptInternal()
+                        return
+                    } else if (remainingSec != activeEnd.remainingTimeoutSeconds || activeEnd.isPaused) {
+                        decisionStateFlow.value = decisionStateFlow.value.copy(
+                            activeEndPrompt = activeEnd.copy(
+                                block = matchingBlock,
+                                remainingTimeoutSeconds = remainingSec,
+                                isPaused = false
+                            )
+                        )
+                    }
                 }
             }
         }
 
-        // 3. End Warning trigger: 60 seconds before planned active focus duration completes.
-        // Never fire while paused or before actual focus time reaches the planned duration.
+        // 3. End Warning trigger: exactly when <= 15 seconds remain before planned active focus duration completes.
+        // Never fire while paused or before actual focus time reaches the final 15-second window.
         val zoneId = ZoneId.systemDefault()
         if (decisionStateFlow.value.activeEndPrompt == null) {
-            val nowElapsedMs = clockSnapshotFlow.value.elapsedRealtimeMs
-            val bootCount = repository.currentFocusBootCount()
             val inProgress = blocks.firstOrNull { blk ->
                 if (blk.effectiveStatus != BlockExecutionStatus.IN_PROGRESS || blk.isCompleted || blk.isFocusPaused || blk.endPromptSent) {
                     false
                 } else {
                     val session = repository.getFocusSessionForBlockOnce(blk.id)
-                    if (session != null) {
+                    if (session != null && session.status != com.example.data.focus.FocusSessionStatus.NOT_STARTED) {
                         if (session.isPaused || session.isTerminal) {
                             false
                         } else {
@@ -1934,23 +2101,42 @@ class WellnessViewModel(
             }
             if (inProgress != null && inProgress.id !in triggeredEndIds) {
                 triggeredEndIds += inProgress.id
+                val session = repository.getFocusSessionForBlockOnce(inProgress.id)
                 val existingDeadline = promptBridge.getActiveEndPromptDeadline(curTodayKey, inProgress.id)
-                val deadlineMs = existingDeadline ?: (epochMillis + ScheduleNotificationScheduler.END_AUTO_FINISH_TIMEOUT_MS)
+                val sessionMetrics = session
+                    ?.takeIf { it.status != com.example.data.focus.FocusSessionStatus.NOT_STARTED }
+                    ?.let {
+                        com.example.data.focus.FocusSessionEngine.computeMetrics(
+                            session = it,
+                            nowWallMs = epochMillis,
+                            nowElapsedRealtimeMs = nowElapsedMs,
+                            currentBootCount = bootCount
+                        )
+                    }
+                val deadlineMs = sessionMetrics?.displayEndWallMs
+                    ?: existingDeadline
+                    ?: (epochMillis + ScheduleNotificationScheduler.END_AUTO_FINISH_TIMEOUT_MS)
+                val remMs = sessionMetrics?.remainingFocusMs?.coerceAtLeast(0L)
+                    ?: (deadlineMs - epochMillis).coerceAtLeast(0L)
                 val updatedBlock = inProgress.copy(endPromptSent = true)
                 repository.markEndPromptSent(inProgress.id)
-                if (existingDeadline == null) {
+                if (existingDeadline == null || (sessionMetrics != null && existingDeadline != deadlineMs)) {
                     promptBridge.onEndWarningTriggered(
                         dateKey = curTodayKey,
                         block = updatedBlock,
-                        deadlineEpochMillis = deadlineMs
+                        deadlineEpochMillis = deadlineMs,
+                        remainingFocusMs = remMs,
+                        targetEndWallMs = deadlineMs,
+                        isPaused = false
                     )
                 }
-                val remSec = ((deadlineMs - epochMillis + 999L) / 1000L).toInt().coerceAtLeast(1)
+                val remSec = ((remMs + 999L) / 1000L).toInt().coerceIn(0, maxWarningSeconds)
                 decisionStateFlow.value = decisionStateFlow.value.copy(
                     activeEndPrompt = ActivityEndPromptState(
                         dateKey = curTodayKey,
                         block = updatedBlock,
-                        remainingTimeoutSeconds = remSec
+                        remainingTimeoutSeconds = remSec,
+                        isPaused = false
                     ),
                     endPromptDeadlineEpochMillis = deadlineMs
                 )
@@ -2109,14 +2295,109 @@ class WellnessViewModel(
                     nowEpochMillis = nowEpochMillis,
                     nowElapsedRealtimeMs = nowElapsedRealtimeMs
                 )
+                val session = repository.getFocusSessionForBlockOnce(focusId)
+                val metrics = session
+                    ?.takeIf { it.status != com.example.data.focus.FocusSessionStatus.NOT_STARTED }
+                    ?.let {
+                        com.example.data.focus.FocusSessionEngine.computeMetrics(
+                            session = it,
+                            nowWallMs = nowEpochMillis,
+                            nowElapsedRealtimeMs = nowElapsedRealtimeMs,
+                            currentBootCount = repository.currentFocusBootCount()
+                        )
+                    }
                 if (toggledBlock?.isFocusPaused == true) {
-                    // Clear any pending end prompt / auto-finish timeout when entering PAUSED.
-                    promptBridge.onEndPromptResolved(dk, focusId)
+                    // Cancel any pending background auto-finish timeout when entering PAUSED,
+                    // while keeping any active system notification visible and frozen at remaining focus time.
+                    promptBridge.onEndAutoFinishPaused(dk, focusId)
                     triggeredEndIds.remove(focusId)
-                    decisionStateFlow.value = decisionStateFlow.value.copy(
-                        activeEndPrompt = null,
-                        endPromptDeadlineEpochMillis = null
+                    val curPrompt = decisionStateFlow.value.activeEndPrompt
+                    val frozenRemainingMs = metrics?.remainingFocusMs?.coerceAtLeast(0L)
+                        ?: curPrompt?.takeIf { it.block.id == focusId }
+                            ?.remainingTimeoutSeconds?.toLong()?.times(1000L)?.coerceAtLeast(0L)
+                        ?: 0L
+                    promptBridge.onEndNotificationCountdownUpdated(
+                        dateKey = dk,
+                        block = toggledBlock,
+                        remainingFocusMs = frozenRemainingMs,
+                        targetEndWallMs = null,
+                        isPaused = true,
+                        endTimeLabel = toggledBlock.end
                     )
+                    if (curPrompt?.block?.id == focusId) {
+                        val frozenSec = if (metrics != null) {
+                            ((metrics.remainingFocusMs.coerceAtLeast(0L) + 999L) / 1000L).toInt()
+                                .coerceIn(0, (ScheduleNotificationScheduler.END_WARNING_LEAD_MS / 1000L).toInt())
+                        } else {
+                            curPrompt.remainingTimeoutSeconds.coerceAtLeast(0)
+                        }
+                        decisionStateFlow.value = decisionStateFlow.value.copy(
+                            activeEndPrompt = curPrompt.copy(
+                                block = toggledBlock,
+                                remainingTimeoutSeconds = frozenSec,
+                                isPaused = true
+                            ),
+                            endPromptDeadlineEpochMillis = null
+                        )
+                    } else {
+                        decisionStateFlow.value = decisionStateFlow.value.copy(
+                            activeEndPrompt = null,
+                            endPromptDeadlineEpochMillis = null
+                        )
+                    }
+                } else if (toggledBlock != null && !toggledBlock.isFocusPaused) {
+                    val curPrompt = decisionStateFlow.value.activeEndPrompt
+                    val remMs = metrics?.remainingFocusMs?.coerceAtLeast(0L)
+                    if (curPrompt?.block?.id == focusId && curPrompt.isPaused) {
+                        if (remMs == null || remMs <= ScheduleNotificationScheduler.END_WARNING_LEAD_MS) {
+                            val syncedDeadline = metrics?.displayEndWallMs
+                                ?: (nowEpochMillis + curPrompt.remainingTimeoutSeconds * 1000L)
+                            val effectiveRemMs = remMs ?: (curPrompt.remainingTimeoutSeconds * 1000L).coerceAtLeast(0L)
+                            val remSec = ((effectiveRemMs + 999L) / 1000L).toInt()
+                                .coerceIn(0, (ScheduleNotificationScheduler.END_WARNING_LEAD_MS / 1000L).toInt())
+                            val updatedBlock = toggledBlock.copy(endPromptSent = true)
+                            triggeredEndIds += focusId
+                            repository.markEndPromptSent(focusId)
+                            promptBridge.onEndWarningTriggered(
+                                dateKey = curPrompt.dateKey,
+                                block = updatedBlock,
+                                deadlineEpochMillis = syncedDeadline,
+                                remainingFocusMs = effectiveRemMs,
+                                targetEndWallMs = syncedDeadline,
+                                isPaused = false
+                            )
+                            decisionStateFlow.value = decisionStateFlow.value.copy(
+                                activeEndPrompt = curPrompt.copy(
+                                    block = updatedBlock,
+                                    remainingTimeoutSeconds = remSec,
+                                    isPaused = false
+                                ),
+                                endPromptDeadlineEpochMillis = syncedDeadline
+                            )
+                        } else {
+                            promptBridge.onEndNotificationCountdownUpdated(
+                                dateKey = curPrompt.dateKey,
+                                block = toggledBlock,
+                                remainingFocusMs = remMs,
+                                targetEndWallMs = metrics.displayEndWallMs,
+                                isPaused = false,
+                                endTimeLabel = toggledBlock.end
+                            )
+                            decisionStateFlow.value = decisionStateFlow.value.copy(
+                                activeEndPrompt = null,
+                                endPromptDeadlineEpochMillis = null
+                            )
+                        }
+                    } else if (remMs != null) {
+                        promptBridge.onEndNotificationCountdownUpdated(
+                            dateKey = dk,
+                            block = toggledBlock,
+                            remainingFocusMs = remMs,
+                            targetEndWallMs = metrics.displayEndWallMs,
+                            isPaused = false,
+                            endTimeLabel = toggledBlock.end
+                        )
+                    }
                 }
             } finally {
                 synchronized(focusPauseGuardLock) {
@@ -2181,6 +2462,115 @@ class WellnessViewModel(
         if (uiState.value.activeFocusBlock != null) {
             decisionStateFlow.value = decisionStateFlow.value.copy(isFocusScreenVisible = true)
         }
+    }
+
+    /**
+     * Dismisses ONLY the in-app top focus end-time alert banner for the current warning event.
+     * Never cancels the Android system notification, never alters focus-session state, and never
+     * suppresses the final 15-second Finish / Continue dialog.
+     */
+    fun dismissFocusEndTopAlert(warningKey: String? = null) {
+        val dec = decisionStateFlow.value
+        val keyToDismiss = warningKey
+            ?: uiState.value.activeFocusEndTopAlert?.warningKey
+            ?: run {
+                val focusBlock = dec.activeFocusBlockId?.let { id ->
+                    latestTodayBlocks.firstOrNull { it.id == id }
+                } ?: latestTodayBlocks.firstOrNull { it.effectiveStatus == BlockExecutionStatus.IN_PROGRESS }
+                val tick = clockSnapshotFlow.value
+                val session = latestActiveFocusSession?.takeIf { it.blockId == focusBlock?.id }
+                computeFocusEndTopAlert(
+                    todayKey = todayDateFlow.value.toString(),
+                    focusBlock = focusBlock,
+                    focusSession = session,
+                    nowEpochMillis = tick.epochMillis,
+                    nowElapsedRealtimeMs = tick.elapsedRealtimeMs,
+                    currentBootCount = repository.currentFocusBootCount(),
+                    dismissedKeys = emptySet()
+                )?.warningKey
+            }
+            ?: return
+        if (keyToDismiss in dec.dismissedEndTopAlertKeys) return
+        decisionStateFlow.value = dec.copy(
+            dismissedEndTopAlertKeys = dec.dismissedEndTopAlertKeys + keyToDismiss
+        )
+    }
+
+    internal fun computeFocusEndTopAlert(
+        todayKey: String,
+        focusBlock: ScheduleBlock?,
+        focusSession: com.example.data.focus.FocusSession?,
+        nowEpochMillis: Long,
+        nowElapsedRealtimeMs: Long,
+        currentBootCount: Int?,
+        dismissedKeys: Set<String>
+    ): com.example.ui.components.FocusEndTopAlertState? {
+        if (focusBlock == null ||
+            focusBlock.isCompleted ||
+            focusBlock.effectiveStatus != BlockExecutionStatus.IN_PROGRESS
+        ) {
+            return null
+        }
+
+        val zoneId = ZoneId.systemDefault()
+        val hasStartedSession = focusSession != null &&
+            focusSession.blockId == focusBlock.id &&
+            focusSession.status != com.example.data.focus.FocusSessionStatus.NOT_STARTED
+
+        val remainingMs: Long
+        val plannedMs: Long
+        val isPaused: Boolean
+        val warningKey: String
+
+        if (hasStartedSession) {
+            if (focusSession.isTerminal) return null
+            val effectiveSession = if (focusBlock.isFocusPaused && focusSession.isRunning) {
+                focusSession.copy(status = com.example.data.focus.FocusSessionStatus.PAUSED)
+            } else {
+                focusSession
+            }
+            val metrics = com.example.data.focus.FocusSessionEngine.computeMetrics(
+                session = effectiveSession,
+                nowWallMs = nowEpochMillis,
+                nowElapsedRealtimeMs = nowElapsedRealtimeMs,
+                currentBootCount = currentBootCount
+            )
+            plannedMs = metrics.plannedDurationMs
+            if (plannedMs <= 0L) return null
+            remainingMs = metrics.remainingFocusMs.coerceAtLeast(0L)
+            isPaused = focusSession.isPaused || focusBlock.isFocusPaused
+            warningKey = "${focusSession.sessionId}|$plannedMs"
+        } else {
+            val baseDate = focusBlock.dateKey
+                ?.takeIf { it.isNotBlank() }
+                ?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+                ?: runCatching { LocalDate.parse(todayKey) }.getOrDefault(LocalDate.now())
+            val endDate = if (focusBlock.endMins < focusBlock.startMins) baseDate.plusDays(1) else baseDate
+            val endEpochMs = ScheduleNotificationScheduler.blockMinsToEpochMillis(
+                date = endDate,
+                minsFromMidnight = focusBlock.endMins,
+                zoneId = zoneId
+            )
+            plannedMs = ((focusBlock.endMins - focusBlock.startMins).coerceAtLeast(1)) * 60_000L
+            remainingMs = (endEpochMs - nowEpochMillis).coerceAtLeast(0L)
+            isPaused = focusBlock.isFocusPaused
+            warningKey = "${focusBlock.id}|$plannedMs|$endEpochMs"
+        }
+
+        if (remainingMs > ScheduleNotificationScheduler.TOP_ALERT_LEAD_MS) return null
+        if (warningKey in dismissedKeys) return null
+
+        val remainingSec = ((remainingMs + 999L) / 1000L).toInt().coerceAtLeast(0)
+        return com.example.ui.components.FocusEndTopAlertState(
+            warningKey = warningKey,
+            dateKey = focusBlock.dateKey ?: todayKey,
+            blockId = focusBlock.id,
+            blockLabel = focusBlock.label,
+            remainingSeconds = remainingSec,
+            remainingFocusMs = remainingMs,
+            isPaused = isPaused,
+            isFinalWindow = remainingMs <= ScheduleNotificationScheduler.END_WARNING_LEAD_MS
+        )
     }
 
     fun startManualFocusSession(
@@ -2409,9 +2799,30 @@ class WellnessViewModel(
                         return@launch
                     }
                     val nowMs = clockSnapshotFlow.value.epochMillis
-                    val deadlineMs = promptBridge.getActiveEndPromptDeadline(dk, target.id)
-                        ?: (nowMs + ScheduleNotificationScheduler.END_AUTO_FINISH_TIMEOUT_MS)
-                    val remSec = ((deadlineMs - nowMs + 999L) / 1000L).toInt().coerceAtLeast(1)
+                    val session = repository.getFocusSessionForBlockOnce(target.id)
+                    val sessionMetrics = session
+                        ?.takeIf { it.status != com.example.data.focus.FocusSessionStatus.NOT_STARTED }
+                        ?.let {
+                            com.example.data.focus.FocusSessionEngine.computeMetrics(
+                                session = it,
+                                nowWallMs = nowMs,
+                                nowElapsedRealtimeMs = clockSnapshotFlow.value.elapsedRealtimeMs,
+                                currentBootCount = repository.currentFocusBootCount()
+                            )
+                        }
+                    val maxWarningSec = (ScheduleNotificationScheduler.END_AUTO_FINISH_TIMEOUT_MS / 1000L).toInt()
+                    val isSessionPaused = session?.isPaused == true || target.isFocusPaused
+                    val deadlineMs = if (isSessionPaused) {
+                        null
+                    } else {
+                        sessionMetrics?.displayEndWallMs
+                            ?: promptBridge.getActiveEndPromptDeadline(dk, target.id)
+                            ?: (nowMs + ScheduleNotificationScheduler.END_AUTO_FINISH_TIMEOUT_MS)
+                    }
+                    val remMs = sessionMetrics?.remainingFocusMs?.coerceAtLeast(0L)
+                        ?: deadlineMs?.let { (it - nowMs).coerceAtLeast(0L) }
+                        ?: 0L
+                    val remSec = ((remMs + 999L) / 1000L).toInt().coerceIn(0, maxWarningSec)
                     val existing = decisionStateFlow.value.activeEndPrompt
                     val preserveOpenChoices = existing?.block?.id == target.id
                     decisionStateFlow.value = decisionStateFlow.value.copy(
@@ -2421,12 +2832,13 @@ class WellnessViewModel(
                             isContinueExpanded = if (promptType == ScheduleNotificationChannels.PROMPT_END_CONTINUE) {
                                 true
                             } else if (preserveOpenChoices) {
-                                existing?.isContinueExpanded == true
+                                existing.isContinueExpanded
                             } else {
                                 false
                             },
-                            pendingExtensionMins = if (preserveOpenChoices) existing?.pendingExtensionMins else null,
-                            remainingTimeoutSeconds = remSec
+                            pendingExtensionMins = if (preserveOpenChoices) existing.pendingExtensionMins else null,
+                            remainingTimeoutSeconds = remSec,
+                            isPaused = isSessionPaused
                         ),
                         endPromptDeadlineEpochMillis = deadlineMs
                     )

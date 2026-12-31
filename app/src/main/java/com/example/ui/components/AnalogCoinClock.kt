@@ -106,6 +106,9 @@ import kotlin.math.roundToInt
 import com.example.data.sleep.SleepClockArc
 import kotlin.math.sin
 
+import com.example.data.focus.FocusSession
+import java.time.ZoneId
+
 internal data class DisplayWedge(
     val block: ScheduleBlock,
     val displayStartMins: Int,
@@ -113,8 +116,101 @@ internal data class DisplayWedge(
     val isFuture: Boolean,
     val isActive: Boolean,
     val isCompleted: Boolean,
-    val isMissed: Boolean = false
+    val isMissed: Boolean = false,
+    val displayStartMinsFloat: Float = displayStartMins.toFloat(),
+    val displayEndMinsFloat: Float = displayEndMins.toFloat(),
+    val focusSegments: List<FocusWedgeSegment> = emptyList(),
+    val hasExecutedFocusSession: Boolean = false,
+    val actualStartMins: Int? = null,
+    val actualEndMins: Int? = null,
+    val plannedDurationMins: Int? = null,
+    val actualFocusMins: Int? = null,
+    val pausedMins: Int? = null,
+    val wallElapsedMins: Int? = null,
+    val isSessionPaused: Boolean = false,
+    val isSessionRunning: Boolean = false,
+    val expectedEndWallMs: Long? = null,
+    val crossesMidnight: Boolean = false,
+    val isContinuationFromPrevDay: Boolean = false
 )
+
+private fun buildDisplayWedgeForWindow(
+    block: ScheduleBlock,
+    window: IntRange,
+    nowMins24: Int,
+    focusSessionsByBlockId: Map<String, FocusSession>,
+    nowEpochMillis: Long,
+    nowElapsedRealtimeMs: Long?,
+    currentBootCount: Int?,
+    zoneId: ZoneId,
+    forceFutureWhenUnstarted: Boolean = false,
+    displayDateKey: String? = null,
+    isSpilloverOnly: Boolean = false
+): DisplayWedge? {
+    val isMissed = block.effectiveStatus == BlockExecutionStatus.MISSED
+    val session = focusSessionsByBlockId[block.id]
+    val exec = if (!isMissed) {
+        resolveExecutedFocusWedgeData(
+            block = block,
+            session = session,
+            window = window,
+            nowEpochMillis = nowEpochMillis,
+            nowElapsedRealtimeMs = nowElapsedRealtimeMs,
+            currentBootCount = currentBootCount,
+            zoneId = zoneId,
+            displayDateKey = displayDateKey
+        )
+    } else {
+        null
+    }
+
+    if (exec != null) {
+        return DisplayWedge(
+            block = block,
+            displayStartMins = exec.displayStartMins,
+            displayEndMins = exec.displayEndMins,
+            isFuture = false,
+            isActive = exec.isRunning || exec.isPaused,
+            isCompleted = exec.isCompleted || block.isCompleted,
+            isMissed = false,
+            displayStartMinsFloat = exec.displayStartMinsFloat,
+            displayEndMinsFloat = exec.displayEndMinsFloat,
+            focusSegments = exec.segments,
+            hasExecutedFocusSession = true,
+            actualStartMins = exec.actualStartMins,
+            actualEndMins = exec.actualEndMins,
+            plannedDurationMins = exec.plannedDurationMins,
+            actualFocusMins = exec.actualFocusMins,
+            pausedMins = exec.pausedMins,
+            wallElapsedMins = exec.wallElapsedMins,
+            isSessionPaused = exec.isPaused,
+            isSessionRunning = exec.isRunning,
+            expectedEndWallMs = exec.expectedEndWallMs,
+            crossesMidnight = exec.crossesMidnight,
+            isContinuationFromPrevDay = exec.isContinuationFromPrevDay
+        )
+    }
+
+    // Never fall back to drawing a previous day's planned schedule block on windows where
+    // its cross-midnight FocusSession does not overlap (prevents phantom 23:45-24:00 wedges).
+    if (isSpilloverOnly) return null
+
+    val s = max(block.startMins, window.first)
+    val e = min(block.endMins, window.last)
+    if (e <= s) return null
+    val isCompleted = if (forceFutureWhenUnstarted) false else !isMissed && (block.isCompleted || e <= nowMins24)
+    val isFuture = if (forceFutureWhenUnstarted) !isMissed else !isMissed && s >= nowMins24
+    val isActive = if (forceFutureWhenUnstarted) false else !isMissed && s < nowMins24 && nowMins24 < e
+    return DisplayWedge(
+        block = block,
+        displayStartMins = s,
+        displayEndMins = e,
+        isFuture = isFuture,
+        isActive = isActive,
+        isCompleted = isCompleted,
+        isMissed = isMissed
+    )
+}
 
 internal data class ClockDisplayConfig(
     val period: ClockPeriod,
@@ -229,7 +325,15 @@ internal fun buildClockDisplayConfig(
     nowMinutes: Int = ((nowMins24 % 60) + 60) % 60,
     nowSeconds: Int = 0,
     isCurrentDay: Boolean = true,
-    sleepIntervals: List<SleepClockArc> = emptyList()
+    sleepIntervals: List<SleepClockArc> = emptyList(),
+    focusSessionsByBlockId: Map<String, FocusSession> = emptyMap(),
+    nowEpochMillis: Long = System.currentTimeMillis(),
+    nowElapsedRealtimeMs: Long? = null,
+    currentBootCount: Int? = null,
+    zoneId: ZoneId = ZoneId.systemDefault(),
+    displayDateKey: String? = null,
+    spilloverBlocks: List<ScheduleBlock> = emptyList(),
+    spilloverFocusSessions: Map<String, FocusSession> = emptyMap()
 ): ClockDisplayConfig {
     val visibleSleepBoundary = resolveVisibleSleepBoundaryForFace(
         sleepBoundaryMins24 = sleepBoundaryMins24,
@@ -245,30 +349,47 @@ internal fun buildClockDisplayConfig(
         nowMinutes = nowMinutes,
         nowSeconds = nowSeconds
     )
+    val ownBlockIds = (amBlocks + pmBlocks).map { it.id }.toSet()
+    val allDayBlocks = (amBlocks + pmBlocks + spilloverBlocks).distinctBy { it.id }
+    val mergedFocusSessions = if (spilloverFocusSessions.isEmpty()) {
+        focusSessionsByBlockId
+    } else {
+        spilloverFocusSessions + focusSessionsByBlockId
+    }
+
+    fun makeWedge(
+        block: ScheduleBlock,
+        window: IntRange,
+        forceFutureWhenUnstarted: Boolean = false
+    ): DisplayWedge? {
+        val isSpilloverOnly = block.id !in ownBlockIds ||
+            (!displayDateKey.isNullOrBlank() && !block.dateKey.isNullOrBlank() && block.dateKey != displayDateKey)
+        return buildDisplayWedgeForWindow(
+            block = block,
+            window = window,
+            nowMins24 = nowMins24,
+            focusSessionsByBlockId = mergedFocusSessions,
+            nowEpochMillis = nowEpochMillis,
+            nowElapsedRealtimeMs = nowElapsedRealtimeMs,
+            currentBootCount = currentBootCount,
+            zoneId = zoneId,
+            forceFutureWhenUnstarted = forceFutureWhenUnstarted,
+            displayDateKey = displayDateKey,
+            isSpilloverOnly = isSpilloverOnly
+        )
+    }
+
     if (isMorningSplitAmPmLayout(nowHours24, nowMinutes, nowSeconds)) {
         return when (facePeriod) {
             // Secondary night face during 06:00:00..12:00:00: 18:00-24:00 PM on left half, 00:00-06:00 AM on right half
             ClockPeriod.PM -> {
-                val eveningWedges = pmBlocks.mapNotNull { block ->
-                    val s = max(block.startMins, 1080)
-                    val e = min(block.endMins, 1440)
-                    if (e <= s) null
-                    else {
-                        val isMissed = block.effectiveStatus == BlockExecutionStatus.MISSED
-                        val isCompleted = !isMissed && (block.isCompleted || e <= nowMins24)
-                        val isFuture = !isMissed && s >= nowMins24
-                        val isActive = !isMissed && s < nowMins24 && nowMins24 < e
-                        DisplayWedge(block, s, e, isFuture = isFuture, isActive = isActive, isCompleted = isCompleted, isMissed = isMissed)
-                    }
+                val eveningWedges = allDayBlocks.mapNotNull { block ->
+                    val inSource = block.period == ClockPeriod.PM || mergedFocusSessions.containsKey(block.id)
+                    if (!inSource) null else makeWedge(block, 1080..1440)
                 }
-                val afterMidnightAmWedges = amBlocks.mapNotNull { block ->
-                    val s = max(block.startMins, 0)
-                    val e = min(block.endMins, 360)
-                    if (e <= s) null
-                    else {
-                        val isMissed = block.effectiveStatus == BlockExecutionStatus.MISSED
-                        DisplayWedge(block, s, e, isFuture = !isMissed, isActive = false, isCompleted = false, isMissed = isMissed)
-                    }
+                val afterMidnightAmWedges = allDayBlocks.mapNotNull { block ->
+                    val inSource = block.period == ClockPeriod.AM || mergedFocusSessions.containsKey(block.id)
+                    if (!inSource) null else makeWedge(block, 0..360, forceFutureWhenUnstarted = true)
                 }
                 val combinedWeather =
                     pmWeather.filter { toMins24(it.startTime) >= 1080 } +
@@ -289,30 +410,14 @@ internal fun buildClockDisplayConfig(
             }
             // Primary morning split face (06:00:00..12:00:00): 06:00-12:00 AM on left half, 12:00-18:00 PM on right half
             ClockPeriod.AM -> {
-                val morningAmWedges = amBlocks.mapNotNull { block ->
-                    val s = max(block.startMins, 360)
-                    val e = min(block.endMins, 720)
-                    if (e <= s) null
-                    else {
-                        val isMissed = block.effectiveStatus == BlockExecutionStatus.MISSED
-                        val isCompleted = !isMissed && (block.isCompleted || e <= nowMins24)
-                        val isFuture = !isMissed && s >= nowMins24
-                        val isActive = !isMissed && s < nowMins24 && nowMins24 < e
-                        DisplayWedge(block, s, e, isFuture = isFuture, isActive = isActive, isCompleted = isCompleted, isMissed = isMissed)
-                    }
+                val morningAmWedges = allDayBlocks.mapNotNull { block ->
+                    val inSource = block.period == ClockPeriod.AM || mergedFocusSessions.containsKey(block.id)
+                    if (!inSource) null else makeWedge(block, 360..720)
                 }
-                val crossNoonAfternoonBlocks = amBlocks.filter { it.startMins < 720 && it.endMins > 720 }
-                val afternoonPmWedges = (pmBlocks + crossNoonAfternoonBlocks).mapNotNull { block ->
-                    val s = max(block.startMins, 720)
-                    val e = min(block.endMins, 1080)
-                    if (e <= s) null
-                    else {
-                        val isMissed = block.effectiveStatus == BlockExecutionStatus.MISSED
-                        val isCompleted = !isMissed && (block.isCompleted || e <= nowMins24)
-                        val isFuture = !isMissed && s >= nowMins24
-                        val isActive = !isMissed && s < nowMins24 && nowMins24 < e
-                        DisplayWedge(block, s, e, isFuture = isFuture, isActive = isActive, isCompleted = isCompleted, isMissed = isMissed)
-                    }
+                val afternoonPmWedges = allDayBlocks.mapNotNull { block ->
+                    val isCrossNoon = block.period == ClockPeriod.AM && block.startMins < 720 && block.endMins > 720
+                    val inSource = block.period == ClockPeriod.PM || isCrossNoon || mergedFocusSessions.containsKey(block.id)
+                    if (!inSource) null else makeWedge(block, 720..1080)
                 }
                 val combinedWeather =
                     amWeather.filter { toMins24(it.startTime) >= 360 } +
@@ -337,20 +442,17 @@ internal fun buildClockDisplayConfig(
     // Outside 06:00:00..12:00:00 (i.e. 12:00:01..23:59:59 and 00:00:00..05:59:59):
     // Primary clock displays PM on BOTH halves (12:00-18:00 right, 18:00-24:00 left).
     // Secondary flipped face displays AM on BOTH halves (00:00-06:00 right, 06:00-12:00 left).
-    val sourceBlocks = if (facePeriod == ClockPeriod.AM) amBlocks else pmBlocks
-    val crossNoonPmBlocks = if (facePeriod == ClockPeriod.PM) {
-        amBlocks.filter { it.startMins < 720 && it.endMins > 720 }
-    } else emptyList()
+    val window = if (facePeriod == ClockPeriod.AM) 0..720 else 720..1440
     val sourceWeather = if (facePeriod == ClockPeriod.AM) amWeather else pmWeather
-    val wedges = (sourceBlocks + crossNoonPmBlocks).mapNotNull { block ->
-        val dispStart = if (facePeriod == ClockPeriod.PM && block.startMins < 720) 720 else block.startMins
-        val dispEnd = if (facePeriod == ClockPeriod.AM && block.endMins > 720) 720 else block.endMins
-        if (dispEnd <= dispStart) return@mapNotNull null
-        val isMissed = block.effectiveStatus == BlockExecutionStatus.MISSED
-        val isCompleted = !isMissed && (block.isCompleted || block.endMins <= nowMins24)
-        val isFuture = !isMissed && block.startMins >= nowMins24
-        val isActive = !isMissed && block.startMins < nowMins24 && nowMins24 < block.endMins
-        DisplayWedge(block, dispStart, dispEnd, isFuture = isFuture, isActive = isActive, isCompleted = isCompleted, isMissed = isMissed)
+    val wedges = allDayBlocks.mapNotNull { block ->
+        val belongsBySchedule = if (facePeriod == ClockPeriod.AM) {
+            block.period == ClockPeriod.AM
+        } else {
+            block.period == ClockPeriod.PM || (block.startMins < 720 && block.endMins > 720)
+        }
+        val hasSession = mergedFocusSessions.containsKey(block.id)
+        if (!belongsBySchedule && !hasSession) return@mapNotNull null
+        makeWedge(block, window)
     }
     val halfLabel = facePeriod.shortLabel
     return ClockDisplayConfig(
@@ -598,7 +700,15 @@ fun HeroCoinClockSection(
     onOpenFocusEntry: (() -> Unit)? = null,
     nowSeconds: Int = 0,
     isCurrentDay: Boolean = true,
-    sleepIntervals: List<SleepClockArc> = emptyList()
+    sleepIntervals: List<SleepClockArc> = emptyList(),
+    focusSessionsByBlockId: Map<String, FocusSession> = emptyMap(),
+    nowEpochMillis: Long = System.currentTimeMillis(),
+    nowElapsedRealtimeMs: Long? = null,
+    currentBootCount: Int? = null,
+    zoneId: ZoneId = ZoneId.systemDefault(),
+    displayDateKey: String? = null,
+    spilloverBlocks: List<ScheduleBlock> = emptyList(),
+    spilloverFocusSessions: Map<String, FocusSession> = emptyMap()
 ) {
     val activeFocusWedgeId = activeFocusBlock
         ?.takeIf { it.effectiveStatus == BlockExecutionStatus.IN_PROGRESS }
@@ -624,7 +734,15 @@ fun HeroCoinClockSection(
         nowMinutes = nowMinutes,
         nowSeconds = nowSeconds,
         isCurrentDay = isCurrentDay,
-        sleepIntervals = sleepIntervals
+        sleepIntervals = sleepIntervals,
+        focusSessionsByBlockId = focusSessionsByBlockId,
+        nowEpochMillis = nowEpochMillis,
+        nowElapsedRealtimeMs = nowElapsedRealtimeMs,
+        currentBootCount = currentBootCount,
+        zoneId = zoneId,
+        displayDateKey = displayDateKey,
+        spilloverBlocks = spilloverBlocks,
+        spilloverFocusSessions = spilloverFocusSessions
     )
     val pmFaceConfig = buildClockDisplayConfig(
         facePeriod = ClockPeriod.PM,
@@ -638,8 +756,21 @@ fun HeroCoinClockSection(
         nowMinutes = nowMinutes,
         nowSeconds = nowSeconds,
         isCurrentDay = isCurrentDay,
-        sleepIntervals = sleepIntervals
+        sleepIntervals = sleepIntervals,
+        focusSessionsByBlockId = focusSessionsByBlockId,
+        nowEpochMillis = nowEpochMillis,
+        nowElapsedRealtimeMs = nowElapsedRealtimeMs,
+        currentBootCount = currentBootCount,
+        zoneId = zoneId,
+        displayDateKey = displayDateKey,
+        spilloverBlocks = spilloverBlocks,
+        spilloverFocusSessions = spilloverFocusSessions
     )
+    val selectedWedge = selectedBlock?.let { blk ->
+        val activeWedges = if (isPmSide) pmFaceConfig.wedges else amFaceConfig.wedges
+        activeWedges.firstOrNull { it.block.id == blk.id && it.hasExecutedFocusSession }
+            ?: (amFaceConfig.wedges + pmFaceConfig.wedges).firstOrNull { it.block.id == blk.id && it.hasExecutedFocusSession }
+    }
 
     Column(
         modifier = modifier,
@@ -792,7 +923,8 @@ fun HeroCoinClockSection(
             bedtimeMins = bedtimeMins,
             onAdjustDuration = onAdjustDuration,
             onResetPreview = onResetPreview,
-            onDoneEditing = onDoneEditing
+            onDoneEditing = onDoneEditing,
+            selectedWedge = selectedWedge
         )
 
         // Compact Sleep Interval summary chip (strictly separate from Activity wedges).
@@ -915,13 +1047,14 @@ fun AmbientMinuteGlow(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun SelectedActivityBar(
+internal fun SelectedActivityBar(
     selectedBlock: ScheduleBlock?,
     scheduleImpact: ScheduleImpact,
     bedtimeMins: Int,
     onAdjustDuration: (Int) -> Unit,
     onResetPreview: () -> Unit,
-    onDoneEditing: () -> Unit
+    onDoneEditing: () -> Unit,
+    selectedWedge: DisplayWedge? = null
 ) {
     AnimatedVisibility(visible = selectedBlock != null) {
         if (selectedBlock != null) {
@@ -940,18 +1073,40 @@ fun SelectedActivityBar(
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
                         verticalArrangement = Arrangement.Center
                     ) {
+                        val isContinuation = selectedWedge?.isContinuationFromPrevDay == true
+                        val wedgeHasAnyPause = selectedWedge != null &&
+                            selectedWedge.hasExecutedFocusSession &&
+                            (isContinuation ||
+                                (selectedWedge.pausedMins ?: 0) > 0 ||
+                                selectedWedge.isSessionPaused ||
+                                selectedWedge.isSessionRunning ||
+                                selectedWedge.focusSegments.any { it.kind == com.example.data.focus.FocusIntervalKind.PAUSE })
+                        val headerText = if (wedgeHasAnyPause) {
+                            val startLabel = (selectedWedge.actualStartMins?.let { formatDayMinsClock(it) } ?: selectedBlock.start) +
+                                if (isContinuation) " (-1d)" else ""
+                            val endLabel = selectedWedge.actualEndMins?.let {
+                                formatDayMinsClock(it) +
+                                    if (!isContinuation && (selectedWedge.crossesMidnight || it > 1440)) " (+1d)" else ""
+                            } ?: selectedBlock.end
+                            val plannedLabel = formatDurationShort(selectedWedge.plannedDurationMins ?: selectedBlock.durationMins)
+                            "${selectedBlock.label} • $startLabel–$endLabel (Planned $plannedLabel)"
+                        } else {
+                            "${selectedBlock.label} • ${selectedBlock.start}–${selectedBlock.end} (${formatDurationShort(selectedBlock.durationMins)})"
+                        }
                         Text(
-                            text = "${selectedBlock.label} • ${selectedBlock.start}–${selectedBlock.end} (${formatDurationShort(selectedBlock.durationMins)})",
+                            text = headerText,
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                             color = InkNavy,
                             modifier = Modifier.align(Alignment.CenterVertically)
                         )
-                        MiniActionChip("-15m", testTag = "duration_minus_15") { onAdjustDuration(-15) }
-                        MiniActionChip("-1m", testTag = "duration_minus_1") { onAdjustDuration(-1) }
-                        MiniActionChip("+1m", testTag = "duration_plus_1") { onAdjustDuration(1) }
-                        MiniActionChip("+15m", testTag = "duration_plus_15") { onAdjustDuration(15) }
-                        if (scheduleImpact.modified) {
-                            MiniActionChip("Reset", testTag = "duration_reset", onClick = onResetPreview)
+                        if (!isContinuation) {
+                            MiniActionChip("-15m", testTag = "duration_minus_15") { onAdjustDuration(-15) }
+                            MiniActionChip("-1m", testTag = "duration_minus_1") { onAdjustDuration(-1) }
+                            MiniActionChip("+1m", testTag = "duration_plus_1") { onAdjustDuration(1) }
+                            MiniActionChip("+15m", testTag = "duration_plus_15") { onAdjustDuration(15) }
+                            if (scheduleImpact.modified) {
+                                MiniActionChip("Reset", testTag = "duration_reset", onClick = onResetPreview)
+                            }
                         }
                         Surface(
                             modifier = Modifier
@@ -983,9 +1138,17 @@ fun SelectedActivityBar(
                     if (scheduleImpact.dropped > 0) add("${scheduleImpact.dropped} dropped")
                 }
                 val isOverlapping = scheduleImpact.overlappingCount > 0
+                val showExecutedFocusSummary = selectedWedge != null &&
+                    selectedWedge.hasExecutedFocusSession &&
+                    (selectedWedge.isContinuationFromPrevDay ||
+                        (selectedWedge.pausedMins ?: 0) > 0 ||
+                        selectedWedge.isSessionPaused ||
+                        selectedWedge.isSessionRunning ||
+                        selectedWedge.focusSegments.any { it.kind == com.example.data.focus.FocusIntervalKind.PAUSE })
                 val impactStr = when {
                     isOverlapping -> "Overlapping ${scheduleImpact.overlappingCount} activity • Release to Split or Move"
                     isSleepBoundaryBlock && parts.isEmpty() -> "Sleep boundary • ${selectedBlock.start}"
+                    showExecutedFocusSummary && parts.isEmpty() -> formatExecutedFocusSummary(selectedWedge)
                     parts.isNotEmpty() -> "Wall $wallLabel • ${parts.joinToString(", ")}"
                     else -> "Wall $wallLabel • On schedule"
                 }
@@ -1000,7 +1163,9 @@ fun SelectedActivityBar(
                         text = impactStr,
                         style = MaterialTheme.typography.labelSmall,
                         color = InkNavy,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 3.dp)
+                        modifier = Modifier
+                            .testTag("selected_activity_impact_text")
+                            .padding(horizontal = 12.dp, vertical = 3.dp)
                     )
                 }
             }
@@ -1143,8 +1308,12 @@ internal fun AnalogScheduleClockFace(
 
                         if (hitBlock != null) {
                             down.consume()
-                            val startOrigM = hitBlock.startMins
+                            val hitWedge = currentWedges.firstOrNull { it.block.id == hitBlock.id }
                             currentOnSelectBlock(hitBlock)
+                            if (hitWedge?.isContinuationFromPrevDay == true) {
+                                return@awaitEachGesture
+                            }
+                            val startOrigM = hitBlock.startMins
                             var prevPointerDeg = pointerDeg
                             var cumulativeDeltaDeg = 0f
                             var dragged = false
@@ -1387,18 +1556,32 @@ internal fun AnalogScheduleClockFace(
                     nowMinutes = nowMinutes,
                     nowSeconds = nowSeconds
                 )
-                drawProgressiveScheduleWedge(
-                    cx = cx,
-                    cy = cy,
-                    rOuter = rOuter,
-                    scale = dialScale,
-                    startDeg = startDeg,
-                    endDeg = endDeg,
-                    fill = block.fillColor,
-                    completionFraction = completion,
-                    isSelected = isSelected,
-                    isMissed = wedge.isMissed
-                )
+                if (wedge.hasExecutedFocusSession && wedge.focusSegments.isNotEmpty()) {
+                    drawSegmentedFocusSector(
+                        cx = cx,
+                        cy = cy,
+                        rOuter = rOuter,
+                        scale = dialScale,
+                        wedge = wedge,
+                        fill = block.fillColor,
+                        isSelected = isSelected,
+                        completionFraction = completion,
+                        isFocusedSlice = false
+                    )
+                } else {
+                    drawProgressiveScheduleWedge(
+                        cx = cx,
+                        cy = cy,
+                        rOuter = rOuter,
+                        scale = dialScale,
+                        startDeg = startDeg,
+                        endDeg = endDeg,
+                        fill = block.fillColor,
+                        completionFraction = completion,
+                        isSelected = isSelected,
+                        isMissed = wedge.isMissed
+                    )
+                }
             }
 
             // Re-draw crisp tick marks above non-blurred wedges when NOT in focus blur
@@ -2210,6 +2393,40 @@ private fun DrawScope.drawFocusedPizzaSliceWedge(
             )
             close()
         }
+    }
+
+    if (wedge.hasExecutedFocusSession && wedge.focusSegments.isNotEmpty()) {
+        drawSegmentedFocusSector(
+            cx = cx,
+            cy = cy,
+            rOuter = rPizza,
+            scale = scale,
+            wedge = wedge,
+            fill = fill,
+            isSelected = false,
+            completionFraction = completionFraction,
+            shadowOffset = 2.0f * scale,
+            isFocusedSlice = true
+        )
+        // Smart Icon Placement: single centered icon for the unified activity wedge
+        if (doesWedgeIconFitInside(spanDeg)) {
+            val midDeg = (startDeg + endDeg) / 2f
+            val iconRadius = rOuter * 0.70f
+            val iconScale = (if (spanDeg >= 36f) 1.08f else 0.96f) * (rOuter / 96f)
+            val iconAlpha = if (wedge.isSessionPaused) 0.74f else 0.88f
+            val iconStroke = (if (wedge.isSessionPaused) 1.6f else 1.85f) * (rOuter / 96f)
+            val iconPos = polar(cx, cy, iconRadius, midDeg)
+            with(SketchDraw) {
+                drawBlockIcon(
+                    icon = wedge.block.icon,
+                    center = iconPos,
+                    scale = iconScale,
+                    strokeColor = InkNavy.copy(alpha = iconAlpha),
+                    strokeWidth = iconStroke
+                )
+            }
+        }
+        return
     }
 
     // Soft elevated shadow behind protruding slice

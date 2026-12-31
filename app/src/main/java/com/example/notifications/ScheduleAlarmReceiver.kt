@@ -112,19 +112,56 @@ class ScheduleAlarmReceiver : BroadcastReceiver() {
                     !block.endPromptSent &&
                     existingDeadline == null
                 ) {
+                    val session = repo.getFocusSessionForBlockOnce(blockId)
+                    val nowElapsedMs = repo.currentFocusElapsedRealtimeMs()
+                    val currentBoot = repo.currentFocusBootCount()
+                    var displayEndLabel = block.end
+                    var dynamicEndWallMs: Long? = null
+                    var remainingFocusMs: Long? = null
+                    if (session != null && session.status != com.example.data.focus.FocusSessionStatus.NOT_STARTED) {
+                        if (session.isPaused || session.isTerminal) {
+                            return
+                        }
+                        val metrics = com.example.data.focus.FocusSessionEngine.computeMetrics(
+                            session = session,
+                            nowWallMs = nowMillis,
+                            nowElapsedRealtimeMs = nowElapsedMs,
+                            currentBootCount = currentBoot
+                        )
+                        if (metrics.remainingFocusMs > ScheduleNotificationScheduler.END_WARNING_LEAD_MS) {
+                            // Alarm fired early (e.g., stale alarm from before a Pause). Reschedule to true dynamic end.
+                            ScheduleNotificationScheduler.syncFromDatabase(appCtx)
+                            return
+                        }
+                        remainingFocusMs = metrics.remainingFocusMs.coerceAtLeast(0L)
+                        dynamicEndWallMs = metrics.displayEndWallMs
+                        metrics.displayEndWallMs?.let { dynEnd ->
+                            displayEndLabel = java.time.Instant.ofEpochMilli(dynEnd)
+                                .atZone(java.time.ZoneId.systemDefault())
+                                .toLocalTime()
+                                .format(java.time.format.DateTimeFormatter.ofPattern("HH:mm", java.util.Locale.US))
+                        }
+                    }
                     if (isLockedOrScreenOff(appCtx)) {
                         acquireShortWakeLock(appCtx)
                     }
-                    val deadlineMillis = nowMillis + ScheduleNotificationScheduler.END_AUTO_FINISH_TIMEOUT_MS
+                    val deadlineMillis = dynamicEndWallMs
+                        ?: (nowMillis + ScheduleNotificationScheduler.END_AUTO_FINISH_TIMEOUT_MS)
+                    val effectiveRemainingMs = (remainingFocusMs ?: (deadlineMillis - nowMillis)).coerceAtLeast(0L)
                     repo.markEndPromptSent(blockId)
                     ScheduleNotificationChannels.showActivityEndNotification(
                         context = appCtx,
                         blockId = block.id,
                         blockLabel = block.label,
                         startTime = block.start,
-                        endTime = block.end,
+                        endTime = displayEndLabel,
                         dateKey = dateKey,
-                        ownerKey = ownerKey
+                        ownerKey = ownerKey,
+                        remainingFocusMs = effectiveRemainingMs,
+                        targetEndWallMs = deadlineMillis,
+                        isPaused = false,
+                        elapsedRealtimeMs = nowElapsedMs,
+                        nowWallMs = nowMillis
                     )
                     ScheduleNotificationScheduler.scheduleEndTimeoutAutoFinish(
                         context = appCtx,
@@ -175,11 +212,25 @@ class ScheduleAlarmReceiver : BroadcastReceiver() {
 
             ScheduleNotificationChannels.ACTION_END_TIMEOUT_AUTO_FINISH -> {
                 val block = repo.getBlockOnce(blockId)
+                val session = repo.getFocusSessionForBlockOnce(blockId)
+                val canAutoFinishSession = if (session != null && session.status != com.example.data.focus.FocusSessionStatus.NOT_STARTED) {
+                    !session.isPaused && !session.isTerminal &&
+                        com.example.data.focus.FocusSessionEngine.computeMetrics(
+                            session = session,
+                            nowWallMs = nowMillis,
+                            nowElapsedRealtimeMs = repo.currentFocusElapsedRealtimeMs(),
+                            currentBootCount = repo.currentFocusBootCount()
+                        ).remainingFocusMs <= 1_000L
+                } else {
+                    true
+                }
                 ScheduleNotificationScheduler.cancelEndTimeoutAutoFinish(appCtx, dateKey, blockId, ownerKey = ownerKey)
                 if (block != null &&
                     !block.isCompleted &&
+                    !block.isFocusPaused &&
                     block.effectiveStatus == BlockExecutionStatus.IN_PROGRESS &&
-                    block.endPromptSent
+                    block.endPromptSent &&
+                    canAutoFinishSession
                 ) {
                     repo.completeScheduleBlock(dateKey, blockId)
                 }
@@ -192,16 +243,43 @@ class ScheduleAlarmReceiver : BroadcastReceiver() {
                 val deadline = ScheduleNotificationScheduler.getEndPromptDeadline(appCtx, dateKey, blockId)
                 if (block != null &&
                     !block.isCompleted &&
+                    !block.isFocusPaused &&
                     block.effectiveStatus == BlockExecutionStatus.IN_PROGRESS &&
                     block.endPromptSent &&
                     deadline != null
                 ) {
                     if (nowMillis >= deadline) {
+                        val session = repo.getFocusSessionForBlockOnce(blockId)
+                        val canAutoFinishSession = if (session != null && session.status != com.example.data.focus.FocusSessionStatus.NOT_STARTED) {
+                            !session.isPaused && !session.isTerminal &&
+                                com.example.data.focus.FocusSessionEngine.computeMetrics(
+                                    session = session,
+                                    nowWallMs = nowMillis,
+                                    nowElapsedRealtimeMs = repo.currentFocusElapsedRealtimeMs(),
+                                    currentBootCount = repo.currentFocusBootCount()
+                                ).remainingFocusMs <= 1_000L
+                        } else {
+                            true
+                        }
                         ScheduleNotificationScheduler.cancelEndTimeoutAutoFinish(appCtx, dateKey, blockId, ownerKey = ownerKey)
-                        repo.completeScheduleBlock(dateKey, blockId)
+                        if (canAutoFinishSession) {
+                            repo.completeScheduleBlock(dateKey, blockId)
+                        }
                         ScheduleNotificationChannels.cancelEndNotificationForBlock(appCtx, blockId)
                         ScheduleNotificationScheduler.syncFromDatabase(appCtx)
                     } else {
+                        val session = repo.getFocusSessionForBlockOnce(blockId)
+                        val nowElapsedMs = repo.currentFocusElapsedRealtimeMs()
+                        val remainingMs = if (session != null && session.status != com.example.data.focus.FocusSessionStatus.NOT_STARTED) {
+                            com.example.data.focus.FocusSessionEngine.computeMetrics(
+                                session = session,
+                                nowWallMs = nowMillis,
+                                nowElapsedRealtimeMs = nowElapsedMs,
+                                currentBootCount = repo.currentFocusBootCount()
+                            ).remainingFocusMs.coerceAtLeast(0L)
+                        } else {
+                            (deadline - nowMillis).coerceAtLeast(0L)
+                        }
                         ScheduleNotificationChannels.showActivityEndNotification(
                             context = appCtx,
                             blockId = block.id,
@@ -210,7 +288,12 @@ class ScheduleAlarmReceiver : BroadcastReceiver() {
                             endTime = block.end,
                             dateKey = dateKey,
                             allowFullScreenIntent = false,
-                            ownerKey = ownerKey
+                            ownerKey = ownerKey,
+                            remainingFocusMs = remainingMs,
+                            targetEndWallMs = deadline,
+                            isPaused = false,
+                            elapsedRealtimeMs = nowElapsedMs,
+                            nowWallMs = nowMillis
                         )
                     }
                 }

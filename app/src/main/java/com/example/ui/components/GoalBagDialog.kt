@@ -138,7 +138,7 @@ fun GoalBagDialog(
         activitiesForSelectedGoal.firstOrNull { it.id == selectedActivityId }
     }
 
-    val defaultDurationMins = (selectedActivity?.defaultDurationMins ?: 30).coerceIn(1, 360)
+    val defaultDurationMins = (selectedActivity?.defaultDurationMins ?: 30).coerceIn(1, MAX_WHEEL_DURATION_MINS)
     var autoSyncTime by remember(selectedActivity?.id, onPickForEditor) {
         mutableStateOf(onPickForEditor == null)
     }

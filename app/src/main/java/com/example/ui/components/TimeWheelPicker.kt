@@ -468,7 +468,7 @@ private fun AmPmWheelToggleCell(
 }
 
 @Composable
-private fun CombinationWheelColumn(
+internal fun CombinationWheelColumn(
     values: List<Int>,
     selectedValue: Int,
     formatValue: (Int) -> String,
@@ -477,11 +477,15 @@ private fun CombinationWheelColumn(
     accessibilityLabel: String,
     onUserInteraction: () -> Unit,
     onValueSelected: (Int) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    looping: Boolean = true,
+    selectedFontSize: androidx.compose.ui.unit.TextUnit = 20.sp,
+    unselectedFontSize: androidx.compose.ui.unit.TextUnit = 16.sp,
+    itemContentDescription: ((Int) -> String)? = null
 ) {
     val count = values.size
-    val totalVirtualItems = count * WHEEL_LOOP_CYCLES
-    val midCycleBase = (WHEEL_LOOP_CYCLES / 2) * count
+    val totalVirtualItems = if (looping) count * WHEEL_LOOP_CYCLES else count
+    val midCycleBase = if (looping) (WHEEL_LOOP_CYCLES / 2) * count else 0
     val initialSlotOffset = values.indexOf(selectedValue).coerceAtLeast(0)
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = midCycleBase + initialSlotOffset)
     val snapFlingBehavior = rememberSnapFlingBehavior(lazyListState = listState)
@@ -546,12 +550,16 @@ private fun CombinationWheelColumn(
             if (targetOffset >= 0) {
                 val curIdx = computeCenteredVirtualIndex(listState).coerceIn(0, totalVirtualItems - 1)
                 if (values[curIdx % count] != selectedValue) {
-                    val nearestTarget = nearestVirtualIndex(
-                        currentIndex = curIdx,
-                        targetMod = targetOffset,
-                        cycleSize = count,
-                        totalItems = totalVirtualItems
-                    )
+                    val nearestTarget = if (looping) {
+                        nearestVirtualIndex(
+                            currentIndex = curIdx,
+                            targetMod = targetOffset,
+                            cycleSize = count,
+                            totalItems = totalVirtualItems
+                        )
+                    } else {
+                        targetOffset
+                    }
                     isProgrammaticScroll = true
                     try {
                         listState.animateScrollToItem(nearestTarget)
@@ -612,6 +620,12 @@ private fun CombinationWheelColumn(
                             latestOnValueSelected(tappedValue)
                         }
                     }
+                    .semantics {
+                        semanticsSelected = isCentered
+                        if (itemContentDescription != null) {
+                            contentDescription = itemContentDescription(itemValue)
+                        }
+                    }
                     .graphicsLayer {
                         alpha = itemAlpha
                         scaleX = itemScale
@@ -624,7 +638,7 @@ private fun CombinationWheelColumn(
                 Text(
                     text = formatted,
                     style = MaterialTheme.typography.titleMedium.copy(
-                        fontSize = if (isCentered) 20.sp else 16.sp,
+                        fontSize = if (isCentered) selectedFontSize else unselectedFontSize,
                         fontWeight = if (isCentered) FontWeight.Bold else FontWeight.Medium,
                         fontFeatureSettings = "tnum"
                     ),

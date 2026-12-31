@@ -72,6 +72,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.zIndex
+import com.example.data.focus.FocusSession
+import com.example.data.focus.FocusSessionEngine
+import com.example.data.focus.FocusSessionStatus
 import com.example.data.model.BlockIcon
 import com.example.data.model.GoalActivity
 import com.example.data.model.GoalActivityStatus
@@ -116,7 +119,7 @@ internal fun parseDurationMinutesFallback(label: String): Int {
     val hours = Regex("""(\d+)h""").find(label)?.groupValues?.get(1)?.toIntOrNull() ?: 0
     val mins = Regex("""(\d+)m""").find(label)?.groupValues?.get(1)?.toIntOrNull() ?: 0
     val total = hours * 60 + mins
-    return if (total > 0) total.coerceIn(1, 360) else 30
+    return if (total > 0) total.coerceIn(1, MAX_WHEEL_DURATION_MINS) else 30
 }
 
 @Composable
@@ -318,17 +321,18 @@ private fun ScheduleEditorModal(
         mutableStateOf(syncStartWithCurrentTime)
     }
     var autoSyncDurationMins by remember(headerTitle, initialStartMins, initialEndMins) {
-        mutableIntStateOf((initialEndMins - initialStartMins).coerceIn(1, 360))
+        mutableIntStateOf((initialEndMins - initialStartMins).coerceIn(1, MAX_WHEEL_DURATION_MINS))
     }
     var selectedColor by remember(headerTitle, initialColor) { mutableLongStateOf(initialColor) }
     var selectedIcon by remember(headerTitle, initialIcon) { mutableStateOf(initialIcon) }
+    var showDurationPicker by remember(headerTitle, initialStartMins, initialEndMins) { mutableStateOf(false) }
 
     LaunchedEffect(pickedGoalActivity) {
         val gAct = pickedGoalActivity ?: return@LaunchedEffect
         title = gAct.title
         selectedColor = gAct.fillHex
         selectedIcon = gAct.icon
-        autoSyncDurationMins = gAct.defaultDurationMins.coerceIn(1, 360)
+        autoSyncDurationMins = gAct.defaultDurationMins.coerceIn(1, MAX_WHEEL_DURATION_MINS)
         endMins = (startMins + autoSyncDurationMins).coerceIn(startMins + 1, 1440)
     }
 
@@ -531,18 +535,13 @@ private fun ScheduleEditorModal(
                             style = MaterialTheme.typography.labelMedium,
                             color = InkNavy.copy(alpha = 0.78f)
                         )
-                        Surface(
-                            shape = CircleShape,
-                            color = Color(selectedColor).copy(alpha = 0.35f),
-                            border = BorderStroke(1.dp, InkNavy.copy(alpha = 0.55f))
-                        ) {
-                            Text(
-                                text = "Duration: ${formatDurationShort(endMins - startMins)}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = InkNavy,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                            )
-                        }
+                        ClickableDurationChip(
+                            durationMins = (endMins - startMins).coerceAtLeast(1),
+                            accentColor = Color(selectedColor),
+                            labelPrefix = "Duration: ",
+                            testTag = "edit_duration_button",
+                            onClick = { showDurationPicker = true }
+                        )
                     }
 
                     TimeWheelPickerCard(
@@ -698,6 +697,23 @@ private fun ScheduleEditorModal(
             }
             }
         }
+    }
+
+    if (showDurationPicker) {
+        val maxSchedulable = (1440 - startMins).coerceIn(1, MAX_WHEEL_DURATION_MINS)
+        val minSchedulable = if (maxSchedulable < 5) 1 else 5
+        DurationWheelPickerDialog(
+            initialDurationMins = (endMins - startMins).coerceAtLeast(1),
+            accentColor = Color(selectedColor),
+            minDurationMins = minSchedulable,
+            maxDurationMins = maxSchedulable,
+            onConfirm = { chosenMins ->
+                autoSyncDurationMins = chosenMins
+                endMins = (startMins + chosenMins).coerceIn(startMins + 1, 1440)
+                showDurationPicker = false
+            },
+            onDismiss = { showDurationPicker = false }
+        )
     }
 }
 
@@ -909,7 +925,11 @@ internal fun AllActivitiesDialog(
     onDismiss: () -> Unit,
     onOpenGoalBag: (() -> Unit)? = null,
     onOpenCreateActivity: (() -> Unit)? = null,
-    goalNodes: List<GoalNode> = emptyList()
+    goalNodes: List<GoalNode> = emptyList(),
+    focusSessionsByBlockId: Map<String, FocusSession> = emptyMap(),
+    nowEpochMillis: Long = System.currentTimeMillis(),
+    nowElapsedRealtimeMs: Long? = null,
+    currentBootCount: Int? = null
 ) {
     var showInlineAdd by remember { mutableStateOf(false) }
     val sortedBlocks = remember(blocks) { blocks.sortedBy { it.startMins } }
@@ -1214,7 +1234,23 @@ internal fun AllActivitiesDialog(
                                     }
                                 }
 
-                                Row(
+                                val session = focusSessionsByBlockId[block.id]?.takeIf {
+                                    it.status != FocusSessionStatus.NOT_STARTED &&
+                                        it.firstStartWallMs != null &&
+                                        it.intervals.isNotEmpty()
+                                }
+                                val sessionMetrics = session?.let { s ->
+                                    FocusSessionEngine.computeMetrics(
+                                        session = s,
+                                        nowWallMs = nowEpochMillis,
+                                        nowElapsedRealtimeMs = nowElapsedRealtimeMs,
+                                        currentBootCount = currentBootCount
+                                    )
+                                }
+                                val hasPausedIntervals = sessionMetrics != null &&
+                                    (sessionMetrics.totalPausedMs > 0L || sessionMetrics.status == FocusSessionStatus.PAUSED)
+
+                                Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .testTag("clock_block_row_${block.id}")
@@ -1244,16 +1280,20 @@ internal fun AllActivitiesDialog(
                                         )
                                         .clickable(enabled = draggingBlockId == null) { onEditBlock(block) }
                                         .padding(horizontal = 8.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
+                                    verticalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
                                     Row(
                                         modifier = Modifier.weight(1f),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(7.dp)
                                     ) {
                                         SketchBlockIconView(icon = block.icon, size = 18.dp, tint = InkNavy)
-                                        Column {
+                                        Column(modifier = Modifier.weight(1f)) {
                                             Text(
                                                 text = block.label,
                                                 style = MaterialTheme.typography.bodyMedium,
@@ -1261,11 +1301,29 @@ internal fun AllActivitiesDialog(
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
-                                            Text(
-                                                text = "${block.start}–${block.end} • ${formatDurationShort(block.durationMins)}",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = InkNavy.copy(alpha = 0.78f)
-                                            )
+                                            if (session != null && sessionMetrics != null && hasPausedIntervals) {
+                                                val startWallStr = formatWallClockTime(sessionMetrics.timelineStartWallMs)
+                                                val endWallStr = formatWallClockTime(sessionMetrics.timelineEndWallMs)
+                                                val actualFocusMins = (sessionMetrics.trackedActiveFocusMs / 60_000L).toInt().coerceAtLeast(0)
+                                                val pausedSecs = (sessionMetrics.totalPausedMs / 1_000L).toInt().coerceAtLeast(0)
+                                                val plannedMins = (session.plannedDurationMs / 60_000L).toInt()
+                                                    .takeIf { it > 0 }
+                                                    ?: block.durationMins.coerceAtLeast(1)
+                                                Text(
+                                                    text = "$startWallStr–$endWallStr • Focus ${formatDurationShort(actualFocusMins)} • Paused ${formatPauseDurationCompact(pausedSecs)} (Plan ${formatDurationShort(plannedMins)})",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = InkNavy.copy(alpha = 0.80f),
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.testTag("clock_block_focus_summary_${block.id}")
+                                                )
+                                            } else {
+                                                Text(
+                                                    text = "${block.start}–${block.end} • ${formatDurationShort(block.durationMins)}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = InkNavy.copy(alpha = 0.78f)
+                                                )
+                                            }
                                         }
                                     }
 
@@ -1433,6 +1491,16 @@ internal fun AllActivitiesDialog(
                                             )
                                         }
                                     }
+                                    }
+                                    if (sessionMetrics != null && hasPausedIntervals) {
+                                        val pausedSecs = (sessionMetrics.totalPausedMs / 1_000L).toInt().coerceAtLeast(0)
+                                        FocusSegmentedTimelineBar(
+                                            segments = sessionMetrics.timelineSegments,
+                                            isPaused = sessionMetrics.status == FocusSessionStatus.PAUSED,
+                                            totalPausedSeconds = pausedSecs,
+                                            modifier = Modifier.padding(horizontal = 2.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1512,7 +1580,7 @@ internal fun ManualFocusDialog(
                     label = clean,
                     fillHex = act.fillHex,
                     icon = act.icon,
-                    suggestedDurationMins = parseDurationMinutesFallback(act.durationLabel).coerceIn(1, 180)
+                    suggestedDurationMins = parseDurationMinutesFallback(act.durationLabel).coerceIn(1, MAX_WHEEL_DURATION_MINS)
                 )
             }
         }
@@ -1526,7 +1594,7 @@ internal fun ManualFocusDialog(
                     label = clean,
                     fillHex = blk.fillHex,
                     icon = blk.icon,
-                    suggestedDurationMins = blk.durationMins.coerceIn(1, 180)
+                    suggestedDurationMins = blk.durationMins.coerceIn(1, MAX_WHEEL_DURATION_MINS)
                 )
             }
         }
@@ -1540,6 +1608,7 @@ internal fun ManualFocusDialog(
     var pickedOptionKey by remember { mutableStateOf<String?>(null) }
     var pickedGoalActivityTitle by remember { mutableStateOf<String?>(null) }
     var showGoalBagDialog by remember { mutableStateOf(false) }
+    var showDurationPicker by remember { mutableStateOf(false) }
 
     val colorChoices = remember(selectedColor) {
         if (ActivityColorPalette.contains(selectedColor)) ActivityColorPalette
@@ -1547,7 +1616,7 @@ internal fun ManualFocusDialog(
     }
 
     val clampedStart = nowMins24.coerceIn(0, 1439)
-    val maxPossibleDuration = (1440 - clampedStart).coerceIn(1, 240)
+    val maxPossibleDuration = (1440 - clampedStart).coerceIn(1, MAX_WHEEL_DURATION_MINS)
     val effectiveDuration = durationMins.coerceIn(1, maxPossibleDuration)
     val plannedEnd = (clampedStart + effectiveDuration).coerceAtMost(1440)
     val presetDurations = remember(maxPossibleDuration) {
@@ -1778,18 +1847,13 @@ internal fun ManualFocusDialog(
                             SmallStepPill("-1m", "manual_focus_dur_minus_1") {
                                 durationMins = (effectiveDuration - 1).coerceAtLeast(1)
                             }
-                            Surface(
-                                shape = CircleShape,
-                                color = Color(selectedColor).copy(alpha = 0.30f),
-                                border = BorderStroke(1.dp, SoftBorderBlue)
-                            ) {
-                                Text(
-                                    text = formatDurationShort(effectiveDuration),
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = InkNavy,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                )
-                            }
+                            ClickableDurationChip(
+                                durationMins = effectiveDuration,
+                                accentColor = Color(selectedColor),
+                                labelPrefix = "",
+                                testTag = "manual_focus_duration_button",
+                                onClick = { showDurationPicker = true }
+                            )
                             SmallStepPill("+1m", "manual_focus_dur_plus_1") {
                                 durationMins = (effectiveDuration + 1).coerceAtMost(maxPossibleDuration)
                             }
@@ -1920,6 +1984,21 @@ internal fun ManualFocusDialog(
             onDismiss = { showGoalBagDialog = false }
         )
     }
+
+    if (showDurationPicker) {
+        val minSchedulable = if (maxPossibleDuration < 5) 1 else 5
+        DurationWheelPickerDialog(
+            initialDurationMins = effectiveDuration,
+            accentColor = Color(selectedColor),
+            minDurationMins = minSchedulable,
+            maxDurationMins = maxPossibleDuration,
+            onConfirm = { chosenMins ->
+                durationMins = chosenMins.coerceIn(1, maxPossibleDuration)
+                showDurationPicker = false
+            },
+            onDismiss = { showDurationPicker = false }
+        )
+    }
 }
 
 @Composable
@@ -1933,9 +2012,11 @@ internal fun InlineAddActivityForm(
     var newTitle by remember { mutableStateOf("") }
     var autoSyncTime by remember { mutableStateOf(true) }
     var newStartMins by remember { mutableIntStateOf(currentLocalTimeMins24()) }
+    var autoSyncDurationMins by remember { mutableIntStateOf(45) }
     var newEndMins by remember { mutableIntStateOf((newStartMins + 45).coerceIn(newStartMins + 1, 1440)) }
     var selectedColor by remember { mutableLongStateOf(0xFFE5BC63L) }
     var selectedIcon by remember { mutableStateOf(BlockIcon.BOOK) }
+    var showDurationPicker by remember { mutableStateOf(false) }
 
     val submitTag = if (testTagPrefix == "new") "submit_new_activity" else "submit_${testTagPrefix}_activity"
 
@@ -2024,18 +2105,13 @@ internal fun InlineAddActivityForm(
                 style = MaterialTheme.typography.labelMedium,
                 color = InkNavy.copy(alpha = 0.78f)
             )
-            Surface(
-                shape = CircleShape,
-                color = Color(selectedColor).copy(alpha = 0.35f),
-                border = BorderStroke(1.dp, InkNavy.copy(alpha = 0.55f))
-            ) {
-                Text(
-                    text = "Duration: ${formatDurationShort(newEndMins - newStartMins)}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = InkNavy,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                )
-            }
+            ClickableDurationChip(
+                durationMins = (newEndMins - newStartMins).coerceAtLeast(1),
+                accentColor = Color(selectedColor),
+                labelPrefix = "Duration: ",
+                testTag = "${testTagPrefix}_duration_button",
+                onClick = { showDurationPicker = true }
+            )
         }
 
         TimeWheelPickerCard(
@@ -2050,7 +2126,7 @@ internal fun InlineAddActivityForm(
             syncWithCurrentTime = autoSyncTime,
             onAutoSyncTimeChanged = { nextStart ->
                 newStartMins = nextStart
-                newEndMins = (nextStart + 45).coerceIn(nextStart + 1, 1440)
+                newEndMins = (nextStart + autoSyncDurationMins).coerceIn(nextStart + 1, 1440)
             },
             onManualInteraction = { autoSyncTime = false },
             onTimeChanged = { nextStart ->
@@ -2145,5 +2221,22 @@ internal fun InlineAddActivityForm(
                 }
             }
         }
+    }
+
+    if (showDurationPicker) {
+        val maxSchedulable = (1440 - newStartMins).coerceIn(1, MAX_WHEEL_DURATION_MINS)
+        val minSchedulable = if (maxSchedulable < 5) 1 else 5
+        DurationWheelPickerDialog(
+            initialDurationMins = (newEndMins - newStartMins).coerceAtLeast(1),
+            accentColor = Color(selectedColor),
+            minDurationMins = minSchedulable,
+            maxDurationMins = maxSchedulable,
+            onConfirm = { chosenMins ->
+                autoSyncDurationMins = chosenMins
+                newEndMins = (newStartMins + chosenMins).coerceIn(newStartMins + 1, 1440)
+                showDurationPicker = false
+            },
+            onDismiss = { showDurationPicker = false }
+        )
     }
 }

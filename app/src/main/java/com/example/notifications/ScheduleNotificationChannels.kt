@@ -13,6 +13,8 @@ import android.media.AudioAttributes
 import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
+import android.view.View
 import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -264,6 +266,52 @@ object ScheduleNotificationChannels {
         )
     }
 
+    fun formatRemainingSecondsLabel(seconds: Int): String {
+        val safeSec = seconds.coerceAtLeast(0)
+        return if (safeSec == 1) "1 second remaining" else "$safeSec seconds remaining"
+    }
+
+    private fun applyCountdownToRemoteViews(
+        views: RemoteViews,
+        remainingFocusMs: Long?,
+        isPaused: Boolean,
+        elapsedRealtimeMs: Long
+    ) {
+        if (remainingFocusMs == null) {
+            views.setViewVisibility(R.id.notif_end_chronometer, View.GONE)
+            views.setViewVisibility(R.id.notif_end_countdown_paused, View.GONE)
+            return
+        }
+        val safeRemainingMs = remainingFocusMs.coerceAtLeast(0L)
+        val remainingSec = ((safeRemainingMs + 999L) / 1000L).toInt().coerceAtLeast(0)
+        val baseElapsedMs = elapsedRealtimeMs + safeRemainingMs
+        when {
+            isPaused -> {
+                views.setChronometer(R.id.notif_end_chronometer, baseElapsedMs, "%s remaining", false)
+                views.setViewVisibility(R.id.notif_end_chronometer, View.GONE)
+                views.setViewVisibility(R.id.notif_end_countdown_paused, View.VISIBLE)
+                views.setTextViewText(
+                    R.id.notif_end_countdown_paused,
+                    "Paused • ${formatRemainingSecondsLabel(remainingSec)}"
+                )
+            }
+            safeRemainingMs <= 0L -> {
+                views.setChronometer(R.id.notif_end_chronometer, elapsedRealtimeMs, "%s remaining", false)
+                views.setViewVisibility(R.id.notif_end_chronometer, View.GONE)
+                views.setViewVisibility(R.id.notif_end_countdown_paused, View.VISIBLE)
+                views.setTextViewText(
+                    R.id.notif_end_countdown_paused,
+                    formatRemainingSecondsLabel(0)
+                )
+            }
+            else -> {
+                views.setChronometer(R.id.notif_end_chronometer, baseElapsedMs, "%s remaining", true)
+                views.setViewVisibility(R.id.notif_end_chronometer, View.VISIBLE)
+                views.setViewVisibility(R.id.notif_end_countdown_paused, View.GONE)
+            }
+        }
+    }
+
     @SuppressLint("MissingPermission")
     fun showActivityEndNotification(
         context: Context,
@@ -273,7 +321,12 @@ object ScheduleNotificationChannels {
         endTime: String,
         dateKey: String,
         allowFullScreenIntent: Boolean = true,
-        ownerKey: String? = null
+        ownerKey: String? = null,
+        remainingFocusMs: Long? = null,
+        targetEndWallMs: Long? = null,
+        isPaused: Boolean = false,
+        elapsedRealtimeMs: Long = SystemClock.elapsedRealtime(),
+        nowWallMs: Long = System.currentTimeMillis()
     ) {
         ensureChannels(context)
         if (!hasNotificationPermission(context)) return
@@ -298,18 +351,40 @@ object ScheduleNotificationChannels {
         val extend60Pi = buildExtendPendingIntent(context, dateKey, blockId, 60, ownerKey)
         val dismissedPi = buildEndDismissedPendingIntent(context, dateKey, blockId, ownerKey)
 
-        val titleText = "$blockLabel • Ending Soon"
-        val promptText = "Have you finished this activity or do you need more time? ($startTime – $endTime)"
-        val shortPromptText = "Finished or need more time? ($startTime – $endTime)"
+        val safeRemainingMs = remainingFocusMs?.coerceAtLeast(0L)
+        val remainingSec = safeRemainingMs?.let { ((it + 999L) / 1000L).toInt().coerceAtLeast(0) }
+        val effectiveTargetWallMs = when {
+            targetEndWallMs != null -> targetEndWallMs
+            safeRemainingMs != null -> nowWallMs + safeRemainingMs
+            else -> null
+        }
+
+        val titleText = if (isPaused) "$blockLabel • Paused" else "$blockLabel • Ending Soon"
+        val countdownLabel = remainingSec?.let { formatRemainingSecondsLabel(it) }
+        val promptText = when {
+            isPaused && countdownLabel != null ->
+                "Paused • $countdownLabel ($startTime – $endTime)"
+            countdownLabel != null ->
+                "$countdownLabel • Finished or need more time? ($startTime – $endTime)"
+            else ->
+                "Have you finished this activity or do you need more time? ($startTime – $endTime)"
+        }
+        val shortPromptText = when {
+            isPaused && countdownLabel != null -> "Paused • $countdownLabel"
+            countdownLabel != null -> "$countdownLabel ($startTime – $endTime)"
+            else -> "Finished or need more time? ($startTime – $endTime)"
+        }
 
         val compactViews = RemoteViews(context.packageName, R.layout.notification_activity_end_compact).apply {
             setTextViewText(R.id.notif_end_title, titleText)
             setTextViewText(R.id.notif_end_subtitle, shortPromptText)
+            applyCountdownToRemoteViews(this, safeRemainingMs, isPaused, elapsedRealtimeMs)
         }
 
         val headsUpViews = RemoteViews(context.packageName, R.layout.notification_activity_end_heads_up).apply {
             setTextViewText(R.id.notif_end_title, titleText)
             setTextViewText(R.id.notif_end_subtitle, shortPromptText)
+            applyCountdownToRemoteViews(this, safeRemainingMs, isPaused, elapsedRealtimeMs)
             setOnClickPendingIntent(R.id.btn_end_complete, finishPi)
             setOnClickPendingIntent(R.id.btn_end_extend_15, extend15Pi)
             setOnClickPendingIntent(R.id.btn_end_extend_30, extend30Pi)
@@ -319,6 +394,7 @@ object ScheduleNotificationChannels {
         val expandedViews = RemoteViews(context.packageName, R.layout.notification_activity_end_expanded).apply {
             setTextViewText(R.id.notif_end_title, titleText)
             setTextViewText(R.id.notif_end_subtitle, promptText)
+            applyCountdownToRemoteViews(this, safeRemainingMs, isPaused, elapsedRealtimeMs)
             setOnClickPendingIntent(R.id.btn_end_complete, finishPi)
             setOnClickPendingIntent(R.id.btn_end_extend_15, extend15Pi)
             setOnClickPendingIntent(R.id.btn_end_extend_30, extend30Pi)
@@ -327,7 +403,7 @@ object ScheduleNotificationChannels {
 
         val builder = NotificationCompat.Builder(context, CHANNEL_ACTIVITY_END)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setSubText("Focus Ending")
+            .setSubText(if (isPaused) "Focus Paused" else "Focus Ending")
             .setContentTitle(titleText)
             .setContentText(promptText)
             .setStyle(NotificationCompat.DecoratedCustomViewStyle())
@@ -344,6 +420,24 @@ object ScheduleNotificationChannels {
             .setContentIntent(contentPi)
             .setDeleteIntent(dismissedPi)
 
+        if (!isPaused && safeRemainingMs != null && safeRemainingMs > 0L && effectiveTargetWallMs != null) {
+            builder
+                .setShowWhen(true)
+                .setWhen(effectiveTargetWallMs)
+                .setUsesChronometer(true)
+                .setChronometerCountDown(true)
+        } else if (safeRemainingMs != null && safeRemainingMs <= 0L) {
+            builder
+                .setShowWhen(true)
+                .setWhen(effectiveTargetWallMs ?: nowWallMs)
+                .setUsesChronometer(false)
+                .setChronometerCountDown(true)
+        } else if (isPaused) {
+            builder
+                .setShowWhen(false)
+                .setUsesChronometer(false)
+        }
+
         if (allowFullScreenIntent && canUseFullScreenIntent(context)) {
             builder.setFullScreenIntent(fullScreenPi, true)
         }
@@ -351,6 +445,38 @@ object ScheduleNotificationChannels {
         runCatching {
             NotificationManagerCompat.from(context).notify(endNotificationId(blockId), builder.build())
         }
+    }
+
+    fun updateActivityEndNotificationIfActive(
+        context: Context,
+        blockId: String,
+        blockLabel: String,
+        startTime: String,
+        endTime: String,
+        dateKey: String,
+        remainingFocusMs: Long,
+        targetEndWallMs: Long?,
+        isPaused: Boolean,
+        ownerKey: String? = null,
+        elapsedRealtimeMs: Long = SystemClock.elapsedRealtime(),
+        nowWallMs: Long = System.currentTimeMillis()
+    ) {
+        if (!isEndNotificationActive(context, blockId)) return
+        showActivityEndNotification(
+            context = context,
+            blockId = blockId,
+            blockLabel = blockLabel,
+            startTime = startTime,
+            endTime = endTime,
+            dateKey = dateKey,
+            allowFullScreenIntent = false,
+            ownerKey = ownerKey,
+            remainingFocusMs = remainingFocusMs,
+            targetEndWallMs = targetEndWallMs,
+            isPaused = isPaused,
+            elapsedRealtimeMs = elapsedRealtimeMs,
+            nowWallMs = nowWallMs
+        )
     }
 
     fun isEndNotificationActive(context: Context, blockId: String): Boolean {

@@ -170,9 +170,9 @@ class FocusEndNotificationTest {
         )
         val endSpec = specs.firstOrNull { it.kind == AlarmSpecKind.END_WARNING && it.blockId == "b-60s" }
         assertNotNull(endSpec)
-        assertEquals(endEpoch - 60_000L, endSpec!!.triggerAtEpochMillis)
+        assertEquals(endEpoch - 15_000L, endSpec!!.triggerAtEpochMillis)
 
-        val triggerAt = endEpoch - 60_000L
+        val triggerAt = endEpoch - 15_000L
         val receiver = ScheduleAlarmReceiver()
         receiver.handleAction(
             appCtx = app,
@@ -228,7 +228,7 @@ class FocusEndNotificationTest {
 
         // Duplicate trigger does NOT reset deadline
         val firstDeadline = ScheduleNotificationScheduler.getEndPromptDeadline(app, dk, "b-60s")
-        assertEquals(triggerAt + 120_000L, firstDeadline)
+        assertEquals(triggerAt + 15_000L, firstDeadline)
 
         receiver.handleAction(
             appCtx = app,
@@ -237,17 +237,17 @@ class FocusEndNotificationTest {
             blockId = "b-60s",
             dateKey = dk,
             intent = Intent(ScheduleNotificationChannels.ACTION_TRIGGER_END),
-            nowMillis = triggerAt + 30_000L
+            nowMillis = triggerAt + 5_000L
         )
         assertEquals(firstDeadline, ScheduleNotificationScheduler.getEndPromptDeadline(app, dk, "b-60s"))
 
-        // Timeout alarm is scheduled for triggerAt + 120s
+        // Timeout alarm is scheduled for triggerAt + 15s (exact end time)
         val shadowAlarm = Shadows.shadowOf(alarmManager)
         val timeoutAlarm = shadowAlarm.scheduledAlarms.firstOrNull {
             Shadows.shadowOf(it.operation).savedIntent.action == ScheduleNotificationChannels.ACTION_END_TIMEOUT_AUTO_FINISH
         }
         assertNotNull(timeoutAlarm)
-        assertEquals(triggerAt + 120_000L, timeoutAlarm!!.triggerAtTime)
+        assertEquals(triggerAt + 15_000L, timeoutAlarm!!.triggerAtTime)
     }
 
     @Test
@@ -345,7 +345,7 @@ class FocusEndNotificationTest {
             )
             val nextWarning = specs.firstOrNull { it.kind == AlarmSpecKind.END_WARNING && it.blockId == "b-ext" }
             assertNotNull(nextWarning)
-            assertEquals(newEndEpoch - 60_000L, nextWarning!!.triggerAtEpochMillis)
+            assertEquals(newEndEpoch - 15_000L, nextWarning!!.triggerAtEpochMillis)
         }
     }
 
@@ -372,7 +372,7 @@ class FocusEndNotificationTest {
             blockId = "b-timeout",
             dateKey = dk,
             intent = Intent(ScheduleNotificationChannels.ACTION_END_TIMEOUT_AUTO_FINISH),
-            nowMillis = 5_120_000L
+            nowMillis = 5_015_000L
         )
 
         val completed = repo.getBlockOnce("b-timeout")!!
@@ -465,14 +465,14 @@ class FocusEndNotificationTest {
         advanceUntilIdle()
 
         val endEpoch = ScheduleNotificationScheduler.blockMinsToEpochMillis(today, 10 * 60, zone)
-        vm.evaluateSchedulingForTest(today.atTime(9, 59, 0), endEpoch - 60_000L)
+        vm.evaluateSchedulingForTest(today.atTime(9, 59, 45), endEpoch - 15_000L)
         advanceUntilIdle()
 
-        // Native notification AND in-app overlay are both active, and 120s deadline is persisted
+        // Native notification AND in-app overlay are both active, and 15s deadline is persisted
         assertNotNull(vm.uiState.value.activeEndPrompt)
         assertNotNull(Shadows.shadowOf(notificationManager).getNotification(ScheduleNotificationChannels.endNotificationId("b-fg")))
         assertEquals(
-            (endEpoch - 60_000L) + 120_000L,
+            endEpoch,
             ScheduleNotificationScheduler.getEndPromptDeadline(app, dk, "b-fg")
         )
 

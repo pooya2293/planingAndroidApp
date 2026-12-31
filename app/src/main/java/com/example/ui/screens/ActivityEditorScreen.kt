@@ -89,8 +89,11 @@ import com.example.data.model.formatDurationShort
 import com.example.data.model.minsToHHMM
 import com.example.icons.IconSearchRepository
 import com.example.ui.components.ActivityColorPalette
+import com.example.ui.components.ClickableDurationChip
 import com.example.ui.components.DeleteActivityConfirmDialog
+import com.example.ui.components.DurationWheelPickerDialog
 import com.example.ui.components.GoalBagDialog
+import com.example.ui.components.MAX_WHEEL_DURATION_MINS
 import com.example.ui.components.SemanticIconPickerSection
 import com.example.ui.components.SharedIconSearchProvider
 import com.example.ui.components.SketchBlockIconView
@@ -203,6 +206,7 @@ fun ActivityEditorScreen(
 
     var pickedGoalActivity by remember(sessionKey) { mutableStateOf<GoalActivity?>(null) }
     var showGoalBagDialog by remember { mutableStateOf(false) }
+    var showDurationPicker by rememberSaveable(sessionKey) { mutableStateOf(false) }
     var showTitleError by remember(sessionKey) { mutableStateOf(false) }
     var showDiscardDialog by remember { mutableStateOf(false) }
     var showDeleteConfirmDialog by remember { mutableStateOf(false) }
@@ -280,7 +284,7 @@ fun ActivityEditorScreen(
         }
     }
 
-    BackHandler(enabled = !showDiscardDialog && !showDeleteConfirmDialog && !showGoalBagDialog) {
+    BackHandler(enabled = !showDiscardDialog && !showDeleteConfirmDialog && !showGoalBagDialog && !showDurationPicker) {
         handleAttemptBack()
     }
 
@@ -438,20 +442,16 @@ fun ActivityEditorScreen(
                             }
                         }
 
-                        Surface(
-                            shape = CircleShape,
-                            color = CardWhite,
-                            border = BorderStroke(1.dp, SoftBorderBlue)
-                        ) {
-                            Text(
-                                text = formatDurationShort(endMins - startMins),
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                color = InkNavy,
-                                modifier = Modifier
-                                    .testTag("activity_editor_duration_badge")
-                                    .padding(horizontal = 12.dp, vertical = 6.dp)
-                            )
-                        }
+                        ClickableDurationChip(
+                            durationMins = (endMins - startMins).coerceAtLeast(1),
+                            accentColor = Color(selectedColor),
+                            labelPrefix = "",
+                            testTag = "activity_editor_duration_badge",
+                            onClick = {
+                                focusManager.clearFocus()
+                                showDurationPicker = true
+                            }
+                        )
                     }
                 }
 
@@ -649,18 +649,16 @@ fun ActivityEditorScreen(
                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                 color = InkNavy
                             )
-                            Surface(
-                                shape = CircleShape,
-                                color = Color(selectedColor).copy(alpha = 0.28f),
-                                border = BorderStroke(1.dp, SoftBorderBlue)
-                            ) {
-                                Text(
-                                    text = "Duration: ${formatDurationShort(endMins - startMins)}",
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = InkNavy,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                )
-                            }
+                            ClickableDurationChip(
+                                durationMins = (endMins - startMins).coerceAtLeast(1),
+                                accentColor = Color(selectedColor),
+                                labelPrefix = "Duration: ",
+                                testTag = "activity_editor_schedule_duration_button",
+                                onClick = {
+                                    focusManager.clearFocus()
+                                    showDurationPicker = true
+                                }
+                            )
                         }
 
                         TimeWheelPickerCard(
@@ -1114,12 +1112,30 @@ fun ActivityEditorScreen(
                 title = chosen.title
                 selectedColor = chosen.fillHex
                 selectedIconKey = chosen.icon.key
-                autoSyncDurationMins = chosen.defaultDurationMins.coerceIn(1, 360)
+                autoSyncDurationMins = chosen.defaultDurationMins.coerceIn(1, MAX_WHEEL_DURATION_MINS)
                 endMins = (startMins + autoSyncDurationMins).coerceIn(startMins + 1, 1440)
                 showTitleError = false
                 showGoalBagDialog = false
             },
             onDismiss = { showGoalBagDialog = false }
+        )
+    }
+
+    if (showDurationPicker) {
+        val currentDuration = (endMins - startMins).coerceAtLeast(1)
+        val maxSchedulable = (1440 - startMins).coerceIn(1, MAX_WHEEL_DURATION_MINS)
+        val minSchedulable = if (maxSchedulable < 5) 1 else 5
+        DurationWheelPickerDialog(
+            initialDurationMins = currentDuration,
+            accentColor = Color(selectedColor),
+            minDurationMins = minSchedulable,
+            maxDurationMins = maxSchedulable,
+            onConfirm = { chosenMins ->
+                autoSyncDurationMins = chosenMins
+                endMins = (startMins + chosenMins).coerceIn(startMins + 1, 1440)
+                showDurationPicker = false
+            },
+            onDismiss = { showDurationPicker = false }
         )
     }
 

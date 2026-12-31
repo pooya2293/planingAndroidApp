@@ -291,7 +291,9 @@ fun FocusModeScreen(
     zoneId: ZoneId = ZoneId.systemDefault(),
     focusSession: FocusSession? = null,
     nowElapsedRealtimeMs: Long? = null,
-    currentBootCount: Int? = null
+    currentBootCount: Int? = null,
+    endTopAlert: FocusEndTopAlertState? = null,
+    onDismissEndTopAlert: () -> Unit = {}
 ) {
     val metrics = computeFocusTimingMetrics(
         block = block,
@@ -331,7 +333,13 @@ fun FocusModeScreen(
         pmWeather = emptyList(),
         sleepBoundaryMins24 = sleepBoundaryMins24,
         nowMinutes = nowMinutes,
-        nowSeconds = nowSeconds
+        nowSeconds = nowSeconds,
+        focusSessionsByBlockId = if (focusSession != null) mapOf(block.id to focusSession) else emptyMap(),
+        nowEpochMillis = nowEpochMillis,
+        nowElapsedRealtimeMs = nowElapsedRealtimeMs,
+        currentBootCount = currentBootCount,
+        zoneId = zoneId,
+        displayDateKey = scheduledDateKey
     )
 
     Dialog(
@@ -745,6 +753,14 @@ fun FocusModeScreen(
                         }
                     }
                 }
+
+                FocusEndTopAlertBanner(
+                    state = endTopAlert,
+                    onDismiss = onDismissEndTopAlert,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 10.dp)
+                )
             }
         }
     }

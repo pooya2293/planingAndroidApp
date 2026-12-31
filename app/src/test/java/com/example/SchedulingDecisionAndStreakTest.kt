@@ -306,10 +306,10 @@ class SchedulingDecisionAndStreakTest {
         )
         val endSpec = specs.firstOrNull { it.kind == AlarmSpecKind.END_WARNING && it.blockId == "b1" }
         assertNotNull(endSpec)
-        assertEquals(endEpoch - 60_000L, endSpec!!.triggerAtEpochMillis)
+        assertEquals(endEpoch - 15_000L, endSpec!!.triggerAtEpochMillis)
 
-        // 4. Trigger 60s-before-end warning
-        vm.evaluateSchedulingForTest(today.atTime(9, 59, 0), endEpoch - 60_000L)
+        // 4. Trigger 15s-before-end warning
+        vm.evaluateSchedulingForTest(today.atTime(9, 59, 45), endEpoch - 15_000L)
         advanceUntilIdle()
         assertNotNull(vm.uiState.value.activeEndPrompt)
 
@@ -334,13 +334,13 @@ class SchedulingDecisionAndStreakTest {
         assertEquals("10:30", shiftedB2.startTime)
         assertEquals("11:30", shiftedB2.endTime)
 
-        // 7. New end - 60s warning fires at 10:29:00; ignoring for 120s auto-finishes & increments streak
+        // 7. New end - 15s warning fires at 10:29:45; ignoring for 15s auto-finishes & increments streak
         val newEndEpoch = ScheduleNotificationScheduler.blockMinsToEpochMillis(today, 10 * 60 + 30, zone)
-        vm.evaluateSchedulingForTest(today.atTime(10, 29, 0), newEndEpoch - 60_000L)
+        vm.evaluateSchedulingForTest(today.atTime(10, 29, 45), newEndEpoch - 15_000L)
         advanceUntilIdle()
         assertNotNull(vm.uiState.value.activeEndPrompt)
 
-        vm.evaluateSchedulingForTest(today.atTime(10, 31, 1), (newEndEpoch - 60_000L) + 121_000L)
+        vm.evaluateSchedulingForTest(today.atTime(10, 30, 1), newEndEpoch + 1_000L)
         advanceUntilIdle()
         assertNull(vm.uiState.value.activeEndPrompt)
         assertFalse(vm.uiState.value.isFocusScreenVisible)
@@ -543,7 +543,7 @@ class SchedulingDecisionAndStreakTest {
                             endPromptState = ActivityEndPromptState(
                                 dateKey = "2026-12-13",
                                 block = sampleBlock,
-                                remainingTimeoutSeconds = 120
+                                remainingTimeoutSeconds = 15
                             )
                         },
                         onSelectAmbientSound = { selectedSound = it },
@@ -606,7 +606,7 @@ class SchedulingDecisionAndStreakTest {
         composeTestRule.onNodeWithTag("focus_stop_finish").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("activity_end_decision_overlay").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("end_prompt_countdown_label").assertTextContains("120s", substring = true)
+        composeTestRule.onNodeWithTag("end_prompt_countdown_label").assertTextContains("15s", substring = true)
         composeTestRule.onNodeWithTag("end_decision_continue").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("end_extend_15").performClick()

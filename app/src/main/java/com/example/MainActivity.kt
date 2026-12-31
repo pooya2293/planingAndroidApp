@@ -14,7 +14,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -63,6 +65,7 @@ import com.example.ui.components.ActivityStartDecisionOverlay
 import com.example.ui.components.AiCoachDrawer
 import com.example.ui.components.AmbientSoundPlayer
 import com.example.ui.components.ExpandedClockOverlay
+import com.example.ui.components.FocusEndTopAlertBanner
 import com.example.ui.components.FocusModeScreen
 import com.example.ui.components.NotebookPaperBackground
 import com.example.ui.components.ScheduleConflictDialog
@@ -790,19 +793,31 @@ private fun AuthenticatedSketchbookShell(
                 }
             }
 
-            ScheduleStatusBanner(
-                message = uiState.statusBanner,
-                canUndo = uiState.canUndoBanner,
-                onUndo = viewModel::undoLastScheduleAction,
+            Column(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .padding(top = 8.dp)
-            )
+                    .padding(top = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (!uiState.isFocusScreenVisible && uiState.activeEndPrompt == null) {
+                    FocusEndTopAlertBanner(
+                        state = uiState.activeFocusEndTopAlert,
+                        onDismiss = viewModel::dismissFocusEndTopAlert
+                    )
+                }
+                ScheduleStatusBanner(
+                    message = uiState.statusBanner,
+                    canUndo = uiState.canUndoBanner,
+                    onUndo = viewModel::undoLastScheduleAction
+                )
+            }
         }
     }
 
     if (uiState.isExpandedClockOpen) {
-        val selectedBlock = (uiState.amBlocks + uiState.pmBlocks).firstOrNull { it.id == uiState.selectedBlockId }
+        val selectedBlock = (uiState.amBlocks + uiState.pmBlocks + uiState.selectedDateSpilloverBlocks)
+            .firstOrNull { it.id == uiState.selectedBlockId }
 
         ExpandedClockOverlay(
             locationName = uiState.metrics.locationName,
@@ -837,7 +852,14 @@ private fun AuthenticatedSketchbookShell(
             nowSeconds = uiState.nowSeconds,
             isCurrentDay = uiState.isSelectedDateToday &&
                 (uiState.selectedDateKey.isBlank() || uiState.selectedDateKey == uiState.todayKey),
-            sleepIntervals = uiState.selectedDateSleepArcs
+            sleepIntervals = uiState.selectedDateSleepArcs,
+            focusSessionsByBlockId = uiState.selectedDateFocusSessions,
+            nowEpochMillis = uiState.nowEpochMillis,
+            nowElapsedRealtimeMs = uiState.nowElapsedRealtimeMs,
+            currentBootCount = uiState.currentBootCount,
+            displayDateKey = uiState.selectedDateKey,
+            spilloverBlocks = uiState.selectedDateSpilloverBlocks,
+            spilloverFocusSessions = uiState.selectedDateSpilloverSessions
         )
     }
 
@@ -882,7 +904,6 @@ private fun AuthenticatedSketchbookShell(
             onTogglePause = {
                 if (!focusBlock.isFocusPaused) {
                     ScheduleNotificationScheduler.cancelEndTimeoutAutoFinish(context, uiState.todayKey, focusBlock.id)
-                    ScheduleNotificationChannels.cancelNotificationsForBlock(context, focusBlock.id)
                 }
                 viewModel.toggleFocusPause()
             },
@@ -896,7 +917,9 @@ private fun AuthenticatedSketchbookShell(
             scheduledDateKey = focusBlock.dateKey ?: uiState.todayKey,
             focusSession = uiState.activeFocusSession,
             nowElapsedRealtimeMs = uiState.nowElapsedRealtimeMs,
-            currentBootCount = uiState.currentBootCount
+            currentBootCount = uiState.currentBootCount,
+            endTopAlert = uiState.activeFocusEndTopAlert,
+            onDismissEndTopAlert = viewModel::dismissFocusEndTopAlert
         )
     }
 

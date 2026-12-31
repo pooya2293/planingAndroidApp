@@ -29,6 +29,9 @@ interface FocusSessionDao {
     @Query("SELECT * FROM focus_intervals WHERE ownerKey = :ownerKey AND sessionId = :sessionId ORDER BY sequenceOrder ASC, startWallMs ASC")
     suspend fun getIntervalsForSessionOnce(ownerKey: String, sessionId: String): List<FocusIntervalEntity>
 
+    @Query("SELECT * FROM focus_intervals WHERE ownerKey = :ownerKey AND sessionId IN (:sessionIds) ORDER BY sequenceOrder ASC, startWallMs ASC")
+    fun observeIntervalsForSessions(ownerKey: String, sessionIds: List<String>): Flow<List<FocusIntervalEntity>>
+
     @Query("SELECT * FROM focus_intervals WHERE ownerKey = :ownerKey AND blockId = :blockId ORDER BY sequenceOrder ASC, startWallMs ASC")
     fun observeIntervalsForBlock(ownerKey: String, blockId: String): Flow<List<FocusIntervalEntity>>
 
@@ -98,6 +101,18 @@ class InMemoryFocusSessionDao : FocusSessionDao {
         intervalsFlow.value.values
             .filter { it.ownerKey == ownerKey && it.sessionId == sessionId }
             .sortedWith(compareBy<FocusIntervalEntity> { it.sequenceOrder }.thenBy { it.startWallMs })
+
+    override fun observeIntervalsForSessions(ownerKey: String, sessionIds: List<String>): Flow<List<FocusIntervalEntity>> =
+        kotlinx.coroutines.flow.flow {
+            val idSet = sessionIds.toSet()
+            intervalsFlow.collect { map ->
+                emit(
+                    map.values
+                        .filter { it.ownerKey == ownerKey && it.sessionId in idSet }
+                        .sortedWith(compareBy<FocusIntervalEntity> { it.sequenceOrder }.thenBy { it.startWallMs })
+                )
+            }
+        }
 
     override fun observeIntervalsForBlock(ownerKey: String, blockId: String): Flow<List<FocusIntervalEntity>> =
         kotlinx.coroutines.flow.flow {
