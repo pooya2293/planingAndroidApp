@@ -69,9 +69,15 @@ internal data class DurationWheelParts(
     val minutes: Int
 )
 
+internal fun durationMinuteValuesForMax(maxDurationMins: Int): List<Int> {
+    val safeMax = maxDurationMins.coerceIn(1, MAX_WHEEL_DURATION_MINS)
+    return if (safeMax < 5) (0..safeMax).toList() else DURATION_MINUTE_VALUES
+}
+
 /**
- * Converts a canonical duration in minutes into Hours (0..23) and 5-minute stepped Minutes (0..55),
- * rounding to the nearest 5-minute slot while respecting positive minimum duration rules.
+ * Converts a canonical duration in minutes into Hours (0..23) and stepped Minutes,
+ * preserving exact values when [maxDurationMins] is below 5 minutes and rounding to
+ * the nearest 5-minute slot for normal durations while respecting positive minimums.
  */
 internal fun toDurationWheelParts(
     totalMinutes: Int,
@@ -80,6 +86,10 @@ internal fun toDurationWheelParts(
 ): DurationWheelParts {
     val safeMax = maxDurationMins.coerceIn(0, MAX_WHEEL_DURATION_MINS)
     val clamped = totalMinutes.coerceIn(0, safeMax)
+    if (safeMax in 1..4) {
+        val exact = clamped.coerceIn(minDurationMins.coerceIn(0, safeMax), safeMax)
+        return DurationWheelParts(hours = 0, minutes = exact)
+    }
     val rounded = ((clamped + 2) / 5) * 5
     val flooredToValid = if (rounded < minDurationMins && minDurationMins > 0) {
         ((minDurationMins + 4) / 5) * 5
@@ -171,16 +181,17 @@ fun DurationWheelPickerDialog(
     onDismiss: () -> Unit
 ) {
     val safeMax = maxDurationMins.coerceIn(minDurationMins.coerceAtLeast(1), MAX_WHEEL_DURATION_MINS)
+    val minuteValues = durationMinuteValuesForMax(safeMax)
     val initialParts = toDurationWheelParts(
         totalMinutes = initialDurationMins,
         minDurationMins = minDurationMins,
         maxDurationMins = safeMax
     )
 
-    var selectedHours by rememberSaveable(initialDurationMins) {
+    var selectedHours by rememberSaveable(initialDurationMins, safeMax) {
         mutableIntStateOf(initialParts.hours)
     }
-    var selectedMinutes by rememberSaveable(initialDurationMins) {
+    var selectedMinutes by rememberSaveable(initialDurationMins, safeMax) {
         mutableIntStateOf(initialParts.minutes)
     }
 
@@ -335,12 +346,16 @@ fun DurationWheelPickerDialog(
                                     )
 
                                     CombinationWheelColumn(
-                                        values = DURATION_MINUTE_VALUES,
+                                        values = minuteValues,
                                         selectedValue = selectedMinutes,
                                         formatValue = { String.format(Locale.US, "%02d", it) },
                                         itemHeight = itemHeight,
                                         testTag = "duration_picker_minute_wheel",
-                                        accessibilityLabel = "Duration minutes, 0 to 55 in 5-minute increments",
+                                        accessibilityLabel = if (safeMax < 5) {
+                                            "Duration minutes, 0 to $safeMax"
+                                        } else {
+                                            "Duration minutes, 0 to 55 in 5-minute increments"
+                                        },
                                         onUserInteraction = {},
                                         onValueSelected = { newMin -> selectedMinutes = newMin },
                                         looping = false,

@@ -30,9 +30,11 @@ import com.example.data.model.ScheduleBlock
 import com.example.data.model.UpcomingActivity
 import com.example.data.repository.NoOpFirestoreWellnessDataSource
 import com.example.data.repository.WellnessRepository
+import com.example.ui.components.DURATION_MINUTE_VALUES
 import com.example.ui.components.DurationWheelPickerDialog
 import com.example.ui.components.GoalActivityEditorDialog
 import com.example.ui.components.MAX_WHEEL_DURATION_MINS
+import com.example.ui.components.durationMinuteValuesForMax
 import com.example.ui.components.formatDurationWheelDigits
 import com.example.ui.components.fromDurationWheelParts
 import com.example.ui.components.parseDurationMinutesFallback
@@ -581,6 +583,103 @@ class DurationWheelPickerTest {
             assertEquals("24:00", manualBlock.end)
             val manualSession = repo.getFocusSessionForBlockOnce(manualBlock.id)!!
             assertEquals(45L * 60_000L, manualSession.plannedDurationMs)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun subFiveMinuteBoundaries_2355Through2359_allowExactSelection_preventZeroAndOverMax_andKeepNormal5mWheel() {
+        // Ordinary durations (>= 5m) keep the exact 5-minute wheel increments unchanged
+        assertEquals(DURATION_MINUTE_VALUES, durationMinuteValuesForMax(5))
+        assertEquals(DURATION_MINUTE_VALUES, durationMinuteValuesForMax(30))
+        assertEquals(DURATION_MINUTE_VALUES, durationMinuteValuesForMax(MAX_WHEEL_DURATION_MINS))
+
+        // Sub-5-minute boundaries expose exact minute slots with zero rounding
+        assertEquals(listOf(0, 1, 2, 3, 4), durationMinuteValuesForMax(4)) // 23:56
+        assertEquals(listOf(0, 1, 2, 3), durationMinuteValuesForMax(3))    // 23:57
+        assertEquals(listOf(0, 1, 2), durationMinuteValuesForMax(2))       // 23:58
+        assertEquals(listOf(0, 1), durationMinuteValuesForMax(1))          // 23:59
+
+        val exactCases = listOf(4, 3, 2, 1)
+        exactCases.forEach { maxMins ->
+            val parts = toDurationWheelParts(totalMinutes = maxMins, minDurationMins = 1, maxDurationMins = maxMins)
+            assertEquals(0, parts.hours)
+            assertEquals(maxMins, parts.minutes)
+        }
+
+        // Verify Compose dialog interaction for Start 23:56 (max 4m) and Start 23:58 (max 2m)
+        var confirmed: Int? = null
+        composeTestRule.setContent {
+            SketchbookTheme {
+                DurationWheelPickerDialog(
+                    initialDurationMins = 4,
+                    minDurationMins = 1,
+                    maxDurationMins = 4,
+                    onConfirm = { confirmed = it },
+                    onDismiss = {}
+                )
+            }
+        }
+        composeTestRule.onNodeWithTag("duration_picker_preview_digits").assertTextEquals("00 : 04")
+        composeTestRule.onNodeWithTag("duration_picker_confirm_button").assertIsEnabled()
+
+        // Selecting 00 : 00 disables Confirm with validation error
+        composeTestRule.onNodeWithTag("duration_picker_minute_wheel").performScrollToIndex(0)
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("duration_picker_preview_digits").assertTextEquals("00 : 00")
+        composeTestRule.onNodeWithTag("duration_picker_error").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("duration_picker_confirm_button").assertIsNotEnabled()
+
+        // Selecting exact max 00 : 04 re-enables Confirm and returns 4 exactly (no rounding)
+        composeTestRule.onNodeWithTag("duration_picker_minute_wheel").performScrollToIndex(4)
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("duration_picker_preview_digits").assertTextEquals("00 : 04")
+        composeTestRule.onNodeWithTag("duration_picker_confirm_button").assertIsEnabled().performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(4, confirmed)
+    }
+
+    @Test
+    fun subFiveMinuteBoundaries_2355Through2359_persistExactEndTimesInRepository() = runTest {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val db = Room.inMemoryDatabaseBuilder(app, WellnessDatabase::class.java)
+            .allowMainThreadQueries()
+            .setQueryExecutor { it.run() }
+            .setTransactionExecutor { it.run() }
+            .build()
+        try {
+            val dk = "2026-12-31"
+            val utc = ZoneId.of("UTC")
+            val clock = FakeClock(wallMs = 0L, elapsedMs = 1_000L)
+            val repo = WellnessRepository(
+                dao = db.wellnessDao(),
+                goalDao = db.goalTreeDao(),
+                syncOutboxDao = db.syncOutboxDao(),
+                ownerKey = "google:uid-late",
+                remoteDataSource = NoOpFirestoreWellnessDataSource,
+                database = db,
+                focusClock = clock
+            )
+            // Start 23:55 -> 5m, 23:56 -> 4m, 23:57 -> 3m, 23:58 -> 2m, 23:59 -> 1m
+            listOf(55 to 5, 56 to 4, 57 to 3, 58 to 2, 59 to 1).forEach { (startMin, durMins) ->
+                val wall = LocalDate.parse(dk).atTime(23, startMin).atZone(utc).toInstant().toEpochMilli()
+                clock.wallMs = wall
+                val block = repo.startManualFocusSession(
+                    dateKey = dk,
+                    title = "Late-$startMin",
+                    startMins24 = 23 * 60 + startMin,
+                    durationMins = durMins,
+                    fillHex = 0xFFE5BC63L,
+                    icon = BlockIcon.BOOK,
+                    nowEpochMillis = wall,
+                    nowElapsedRealtimeMs = 1_000L
+                )
+                assertNotNull(block)
+                assertEquals("23:$startMin", block!!.start)
+                assertEquals("24:00", block.end)
+                assertEquals(durMins, block.durationMins)
+            }
         } finally {
             db.close()
         }

@@ -81,6 +81,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
@@ -126,6 +127,10 @@ import com.example.ui.theme.ToggleActiveThumbNavy
 import com.example.ui.theme.ToggleSunGold
 import com.example.ui.theme.WarmCreamBorder
 import com.example.ui.theme.WarmCreamSurface
+import com.example.ui.screens.wheel.MyGoalsViewMode
+import com.example.ui.screens.wheel.MyGoalsViewPreferences
+import com.example.ui.screens.wheel.MyGoalsViewSwitcher
+import com.example.ui.screens.wheel.MyGoalsWheelView
 import com.example.ui.viewmodel.WellnessUiState
 import kotlin.math.hypot
 import kotlin.math.roundToInt
@@ -156,10 +161,16 @@ fun GoalsMindMapScreen(
     onBackHome: () -> Unit,
     onOpenProfile: () -> Unit,
     onPlayGoalActivity: (GoalActivity) -> Unit = {},
+    initialViewMode: MyGoalsViewMode? = null,
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBackHome)
 
+    val context = LocalContext.current
+    var viewMode by rememberSaveable {
+        mutableStateOf(initialViewMode ?: MyGoalsViewPreferences.getViewMode(context))
+    }
+    var selectedGoalId by rememberSaveable { mutableStateOf<String?>(null) }
     var interactionMode by rememberSaveable { mutableStateOf(GoalTreeInteractionMode.EDIT) }
     var zoom by rememberSaveable { mutableFloatStateOf(DEFAULT_GOALS_ZOOM) }
     var panX by rememberSaveable { mutableFloatStateOf(0f) }
@@ -199,6 +210,36 @@ fun GoalsMindMapScreen(
             .fillMaxSize()
             .testTag("goals_mind_map_screen")
     ) {
+        if (viewMode == MyGoalsViewMode.WHEEL) {
+            MyGoalsWheelView(
+                goalNodes = nodes,
+                goalActivities = activities,
+                inFlightFocusActivityIds = uiState.inFlightFocusActivityIds,
+                selectedGoalId = selectedGoalId,
+                interactionMode = interactionMode,
+                userAvatarModel = userAvatarModel,
+                isDarkTheme = isDarkTheme,
+                onSelectGoalId = { selectedGoalId = it },
+                onOpenProfile = onOpenProfile,
+                onAddRootGoal = {
+                    if (rootNodes.size >= WellnessRepository.MAX_MAIN_GOALS) {
+                        showRootLimitNotice = true
+                    } else {
+                        showCreateRootGoalDialog = true
+                    }
+                },
+                onOpenGoalDetails = { target ->
+                    selectedGoalId = target.id
+                    inspectingGoalId = target.id
+                },
+                onOpenAddChooser = { target -> chooserTargetGoal = target },
+                onEditGoal = { target -> editingGoal = target },
+                onEditGoalActivity = { act -> editingGoalActivity = act },
+                onPlayGoalActivity = onPlayGoalActivity,
+                onOpenHabitsLedger = { showHabitsLedgerSheet = true },
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
         // Subtle dot-matrix grid & atmospheric corner sparkles matching the reference screenshots
         Canvas(modifier = Modifier.fillMaxSize()) {
             val spacingPx = 18.dp.toPx()
@@ -357,7 +398,10 @@ fun GoalsMindMapScreen(
                     GoalMindMapNodeItem(
                         node = node,
                         diameterDp = nodeDiameter,
-                        onOpenDetail = { inspectingGoalId = node.id },
+                        onOpenDetail = {
+                            selectedGoalId = node.id
+                            inspectingGoalId = node.id
+                        },
                         onClickPlus = { chooserTargetGoal = node },
                         modifier = Modifier.offset { IntOffset(xPx, yPx + labelHalfOffsetPx) }
                     )
@@ -438,8 +482,9 @@ fun GoalsMindMapScreen(
             @Suppress("UNUSED_VARIABLE")
             val _viewportCenter = centerXPx + centerYPx
         }
+        }
 
-        // Upper Section matching reference: Day/Night theme toggle (left), centered "My Goals" with curved underline, circular (+) button (right)
+        // Upper Section matching reference: Day/Night theme toggle (left), centered "My Goals" with curved underline, mode / add actions (right)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -480,26 +525,58 @@ fun GoalsMindMapScreen(
                 }
             }
 
-            GoalInteractionModeToggleButton(
-                mode = interactionMode,
-                isDarkTheme = isDarkTheme,
-                tag = "goals_mode_toggle_button",
-                onToggle = {
-                    interactionMode = if (interactionMode == GoalTreeInteractionMode.EDIT) {
-                        GoalTreeInteractionMode.PLAY
-                    } else {
-                        GoalTreeInteractionMode.EDIT
+            Row(
+                modifier = Modifier.align(Alignment.CenterEnd),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (viewMode == MyGoalsViewMode.WHEEL) {
+                    TopCircleFloatingButton(
+                        icon = Icons.Rounded.Add,
+                        contentDescription = "Add main goal",
+                        tag = "wheel_add_root_button",
+                        onClick = {
+                            if (rootNodes.size >= WellnessRepository.MAX_MAIN_GOALS) {
+                                showRootLimitNotice = true
+                            } else {
+                                showCreateRootGoalDialog = true
+                            }
+                        }
+                    )
+                }
+                GoalInteractionModeToggleButton(
+                    mode = interactionMode,
+                    isDarkTheme = isDarkTheme,
+                    tag = "goals_mode_toggle_button",
+                    onToggle = {
+                        interactionMode = if (interactionMode == GoalTreeInteractionMode.EDIT) {
+                            GoalTreeInteractionMode.PLAY
+                        } else {
+                            GoalTreeInteractionMode.EDIT
+                        }
                     }
-                },
-                modifier = Modifier.align(Alignment.CenterEnd)
-            )
+                )
+            }
         }
+
+        // Segmented toggle switching instantaneously between Orbit View and Wheel View
+        MyGoalsViewSwitcher(
+            selectedMode = viewMode,
+            isDarkTheme = isDarkTheme,
+            onSelectMode = { nextMode ->
+                viewMode = nextMode
+                MyGoalsViewPreferences.setViewMode(context, nextMode)
+            },
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 68.dp)
+        )
 
         if (showRootLimitNotice) {
             Surface(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .padding(top = 68.dp, start = 24.dp, end = 24.dp)
+                    .padding(top = 122.dp, start = 24.dp, end = 24.dp)
                     .testTag("root_goal_limit_banner")
                     .clickable { showRootLimitNotice = false },
                 shape = RoundedCornerShape(16.dp),
@@ -516,82 +593,84 @@ fun GoalsMindMapScreen(
             }
         }
 
-        // Bottom-Left Mini-Map Preview
-        GoalsMiniMapPreview(
-            positionedNodes = positionedNodes,
-            activityBadges = activityBadges,
-            maxExtentRadiusDp = layout.maxExtentRadiusDp,
-            zoom = zoom,
-            panX = panX,
-            panY = panY,
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .padding(start = 16.dp, bottom = 14.dp)
-                .testTag("goals_minimap")
-        )
-
-        // Bottom-Right Controls: Habits Ledger + Zoom Pill (- 68% +)
-        Row(
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(end = 16.dp, bottom = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            TopCircleFloatingButton(
-                icon = Icons.Rounded.Bedtime,
-                contentDescription = "Open daily habits ledger",
-                tag = "goals_habits_sheet_button",
-                onClick = { showHabitsLedgerSheet = true }
+        if (viewMode == MyGoalsViewMode.ORBIT) {
+            // Bottom-Left Mini-Map Preview
+            GoalsMiniMapPreview(
+                positionedNodes = positionedNodes,
+                activityBadges = activityBadges,
+                maxExtentRadiusDp = layout.maxExtentRadiusDp,
+                zoom = zoom,
+                panX = panX,
+                panY = panY,
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(start = 16.dp, bottom = 14.dp)
+                    .testTag("goals_minimap")
             )
-            Surface(
-                shape = RoundedCornerShape(24.dp),
-                color = CardWhite.copy(alpha = 0.96f),
-                border = BorderStroke(1.dp, SoftBorderBlue),
-                shadowElevation = 6.dp
+
+            // Bottom-Right Controls: Habits Ledger + Zoom Pill (- 68% +)
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 16.dp, bottom = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                TopCircleFloatingButton(
+                    icon = Icons.Rounded.Bedtime,
+                    contentDescription = "Open daily habits ledger",
+                    tag = "goals_habits_sheet_button",
+                    onClick = { showHabitsLedgerSheet = true }
+                )
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = CardWhite.copy(alpha = 0.96f),
+                    border = BorderStroke(1.dp, SoftBorderBlue),
+                    shadowElevation = 6.dp
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(32.dp)
-                            .testTag("goals_zoom_out")
-                            .clip(CircleShape)
-                            .clickable {
-                                zoom = (zoom - 0.1f).coerceIn(MIN_GOALS_ZOOM, MAX_GOALS_ZOOM)
-                            },
-                        contentAlignment = Alignment.Center
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Icon(Icons.Rounded.Remove, contentDescription = "Zoom out", tint = InkNavy, modifier = Modifier.size(18.dp))
-                    }
-                    Text(
-                        text = "${(zoom * 100f).roundToInt()}%",
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = InkNavy,
-                        modifier = Modifier
-                            .testTag("goals_zoom_label")
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable {
-                                zoom = DEFAULT_GOALS_ZOOM
-                                panX = 0f
-                                panY = 0f
-                            }
-                            .padding(horizontal = 6.dp, vertical = 4.dp)
-                    )
-                    Box(
-                        modifier = Modifier
-                            .size(32.dp)
-                            .testTag("goals_zoom_in")
-                            .clip(CircleShape)
-                            .clickable {
-                                zoom = (zoom + 0.1f).coerceIn(MIN_GOALS_ZOOM, MAX_GOALS_ZOOM)
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Rounded.Add, contentDescription = "Zoom in", tint = InkNavy, modifier = Modifier.size(18.dp))
+                        Box(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .testTag("goals_zoom_out")
+                                .clip(CircleShape)
+                                .clickable {
+                                    zoom = (zoom - 0.1f).coerceIn(MIN_GOALS_ZOOM, MAX_GOALS_ZOOM)
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Rounded.Remove, contentDescription = "Zoom out", tint = InkNavy, modifier = Modifier.size(18.dp))
+                        }
+                        Text(
+                            text = "${(zoom * 100f).roundToInt()}%",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = InkNavy,
+                            modifier = Modifier
+                                .testTag("goals_zoom_label")
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable {
+                                    zoom = DEFAULT_GOALS_ZOOM
+                                    panX = 0f
+                                    panY = 0f
+                                }
+                                .padding(horizontal = 6.dp, vertical = 4.dp)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .testTag("goals_zoom_in")
+                                .clip(CircleShape)
+                                .clickable {
+                                    zoom = (zoom + 0.1f).coerceIn(MIN_GOALS_ZOOM, MAX_GOALS_ZOOM)
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = "Zoom in", tint = InkNavy, modifier = Modifier.size(18.dp))
+                        }
                     }
                 }
             }
